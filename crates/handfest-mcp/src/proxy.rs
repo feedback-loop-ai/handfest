@@ -13,8 +13,8 @@ use handfest_core::gate::{
 };
 use handfest_core::trust::TrustBinding;
 pub use handfest_ledger::ReceiptLedger;
-use handfest_ledger::{SqliteLedger, TrustPolicyLedger};
-use handfest_pep::{GateDecision, GateEngine, PepError};
+use handfest_ledger::{DecisionReadsLedger, SqliteLedger, TrustPolicyLedger};
+use handfest_pep::{Capture, CaptureFailure, ChainEnvelopes, GateDecision, GateEngine, PepError};
 
 pub use crate::adapters::{
     verify_mandate_chain, verify_mandate_chain_with, verify_revocations, verify_revocations_with,
@@ -148,6 +148,26 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
     {
         self.engine = self.engine.with_trust_policy(binding);
         self
+    }
+
+    /// Installs a capture, which then writes a record of every decision on a `tools/call` that
+    /// reaches the evaluation. A permit without its record is answered with an error and is not
+    /// forwarded. See [`GateEngine::with_capture`].
+    #[must_use]
+    pub fn with_capture(mut self, capture: Capture) -> Self
+    where
+        L: DecisionReadsLedger,
+    {
+        self.engine = self.engine.with_capture(capture);
+        self
+    }
+
+    /// The signed mandates in force, for a capture. They follow every chain reload. `None` unless
+    /// this proxy loaded its chain from files.
+    #[must_use]
+    pub fn chain_envelopes(&self) -> Option<ChainEnvelopes> {
+        let reloader = self.chain_reloader.as_ref()?;
+        Some(reloader.envelopes().clone())
     }
 
     /// Overrides the maximum accepted JSON-RPC frame line length in bytes.
@@ -285,17 +305,7 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
 
         let decision = match self.engine.authorize_at(&request, &facts, now) {
             Ok(outcome) => outcome,
-            Err(PepError::Ledger(err)) => {
-                write_jsonrpc_error(
-                    ctx.client_out,
-                    Some(&req_id),
-                    JSONRPC_INTERNAL_ERROR,
-                    &format!("handfest ledger evaluation failed: {err}"),
-                    None,
-                )?;
-                return Err(ProxyError::Ledger(err));
-            }
-            Err(err) => return Err(err.into()),
+            Err(err) => return answer_failed_authorize(err, &req_id, ctx.client_out),
         };
 
         match decision {
@@ -619,6 +629,50 @@ fn extract_tool_call_params(
         return Err("tools/call params.name must not be empty".to_string());
     }
     Ok((name, params.get("arguments")))
+}
+
+/// Answers a call that has no usable ruling. An error ends the proxy, which a record that is only
+/// too large does not.
+fn answer_failed_authorize<CW: Write>(
+    err: PepError,
+    req_id: &JsonRpcId,
+    client_out: &mut CW,
+) -> Result<(), ProxyError> {
+    match err {
+        PepError::Ledger(err) => {
+            write_jsonrpc_error(
+                client_out,
+                Some(req_id),
+                JSONRPC_INTERNAL_ERROR,
+                &format!("handfest ledger evaluation failed: {err}"),
+                None,
+            )?;
+            Err(ProxyError::Ledger(err))
+        }
+        PepError::Capture(failure) => {
+            write_jsonrpc_error(
+                client_out,
+                Some(req_id),
+                JSONRPC_INTERNAL_ERROR,
+                failure.message(),
+                Some(&capture_failure_data(&failure)),
+            )?;
+            if failure.fault().stops_the_program() {
+                return Err(ProxyError::Capture(failure));
+            }
+            Ok(())
+        }
+        other => Err(other.into()),
+    }
+}
+
+fn capture_failure_data(failure: &CaptureFailure) -> ExactJson {
+    let code = ExactJson::Str(failure.fault().code().to_string());
+    let receipt_hash = ExactJson::Str(failure.receipt_hash().to_string());
+    ExactJson::Object(BTreeMap::from([
+        ("code".to_string(), code),
+        ("receipt_hash".to_string(), receipt_hash),
+    ]))
 }
 
 pub(crate) fn write_chain_reload_denied<CW: Write>(

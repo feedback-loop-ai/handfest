@@ -34,6 +34,10 @@ pub(crate) enum InputFailure {
 /// The sole consuming reader of one admitted descriptor.
 pub(crate) trait InputSource {
     fn kind(&self) -> InputKind;
+    /// Byte that ends an open terminal reply as end of input. Popup sources have none.
+    fn end_of_input(&self) -> Option<u8> {
+        None
+    }
     /// One nonblocking read into the whole buffer.
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, InputFailure>;
     /// Bounded readiness wait on an open source. A timeout is success.
@@ -76,8 +80,9 @@ struct Sample {
     open: bool,
 }
 
-/// Progress after the affirmative line.
-struct Quiet {
+/// Progress of a quiet window. The default is a window without an earlier line.
+#[derive(Debug, Default)]
+pub(crate) struct Quiet {
     /// Completion of a bare terminal CR that may still be the first half of CRLF.
     carriage_return: Option<Tick>,
     /// Completion of the first verified empty sample.
@@ -103,19 +108,42 @@ pub(crate) fn observe_reply<S: InputSource>(
         clock,
         limit,
     };
-    match observation.read_line() {
-        Ok(quiet) => observation
-            .observe_quiet(quiet)
-            .unwrap_or_else(|decision| decision),
-        Err(decision) => decision,
+    let line = observation.read_line();
+    let kept = line.and_then(|quiet| keep_quiet(source, clock, limit, quiet));
+    kept.map_or_else(|refusal| refusal, |()| closed_quietly(source.kind()))
+}
+
+/// Requires that nothing arrives for one complete quiet window that ends by `limit`. Success says
+/// only that, so it can never be read as an approval.
+pub(crate) fn keep_quiet<S: InputSource>(
+    source: &mut S,
+    clock: &Clock,
+    limit: Tick,
+    quiet: Quiet,
+) -> Result<(), PopupDecision> {
+    let mut observation = Observation {
+        source,
+        clock,
+        limit,
+    };
+    observation.observe_quiet(quiet)
+}
+
+/// Decision after an affirmative line and its complete quiet window.
+fn closed_quietly(kind: InputKind) -> PopupDecision {
+    match kind {
+        InputKind::Terminal { .. } | InputKind::Fifo => PopupDecision::Approved,
+        InputKind::Finite => PopupDecision::Io(
+            "popup input source cannot prove that no further input arrived".to_string(),
+        ),
     }
 }
 
-/// Splits a terminal slice at its first delimiter, or at the active interrupt byte.
-fn terminal_break(slice: &[u8], interrupt: Option<u8>) -> Option<usize> {
+/// Splits a terminal slice at its first delimiter, or at one of the active `keys`.
+fn terminal_break(slice: &[u8], keys: [Option<u8>; 2]) -> Option<usize> {
     slice
         .iter()
-        .position(|&byte| byte == b'\n' || byte == b'\r' || Some(byte) == interrupt)
+        .position(|&byte| byte == b'\n' || byte == b'\r' || keys.contains(&Some(byte)))
 }
 
 impl<S: InputSource> Observation<'_, S> {
@@ -202,13 +230,17 @@ impl<S: InputSource> Observation<'_, S> {
         sample: &Sample,
         interrupt: Option<u8>,
     ) -> Step<Option<Quiet>> {
-        let Some(end) = terminal_break(&sample.bytes, interrupt) else {
+        let end_of_input = self.source.end_of_input();
+        let Some(end) = terminal_break(&sample.bytes, [interrupt, end_of_input]) else {
             reply.push(&sample.bytes);
             return Ok(None);
         };
         reply.push(&sample.bytes[..end]);
         if Some(sample.bytes[end]) == interrupt {
             return self.end_line(interrupted(), sample.at, false).map(Some);
+        }
+        if Some(sample.bytes[end]) == end_of_input {
+            return self.end_line(reply.closed(), sample.at, false).map(Some);
         }
         let bare_return = &sample.bytes[end..] == b"\r";
         let complete = bare_return || matches!(&sample.bytes[end..], b"\n" | b"\r\n");
@@ -238,8 +270,11 @@ impl<S: InputSource> Observation<'_, S> {
             .ok_or(PopupDecision::TimedOut)
     }
 
-    fn observe_quiet(&mut self, mut quiet: Quiet) -> Step<PopupDecision> {
+    /// Only a read that began at or after the end closes the window. The time of an earlier read can
+    /// pass that end while its reader stalls, with a further byte unseen.
+    fn observe_quiet(&mut self, mut quiet: Quiet) -> Step<()> {
         loop {
+            let began = self.clock.now();
             let sample = self.next_slice()?;
             if !sample.bytes.is_empty() {
                 quiet = self.finish_crlf(&quiet, &sample)?;
@@ -248,12 +283,12 @@ impl<S: InputSource> Observation<'_, S> {
             let first = quiet.since.is_none();
             let since = *quiet.since.get_or_insert(sample.at);
             let end = self.window_after(since)?;
-            let closing = !sample.at.is_before(end);
+            let closing = !began.is_before(end);
             if first || closing {
                 self.require_no_foreign_bytes()?;
             }
             if closing {
-                return Ok(self.closed_quietly());
+                return Ok(());
             }
             let next = sample.at.plus(POLL_INTERVAL).unwrap_or(end);
             self.wait(sample.open, next.min(end))?;
@@ -277,15 +312,6 @@ impl<S: InputSource> Observation<'_, S> {
         match self.admit(observed)? {
             Some(true) => Err(PopupDecision::DeniedTail),
             Some(false) | None => Ok(()),
-        }
-    }
-
-    fn closed_quietly(&self) -> PopupDecision {
-        match self.source.kind() {
-            InputKind::Terminal { .. } | InputKind::Fifo => PopupDecision::Approved,
-            InputKind::Finite => PopupDecision::Io(
-                "popup input source cannot prove that no further input arrived".to_string(),
-            ),
         }
     }
 }

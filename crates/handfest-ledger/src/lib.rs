@@ -1,5 +1,5 @@
 //! Hash-chained receipt ledger abstraction, transactional SQLite store, atomic chain-wide quota
-//! tracking, and offline audit replay.
+//! tracking, operations that are decided once for each identity, and offline audit replay.
 
 #[cfg(test)]
 extern crate self as handfest_ledger;
@@ -13,16 +13,19 @@ mod list;
 #[cfg(all(test, unix))]
 mod lock_probe_test_util;
 mod log_files;
+mod operations;
 #[cfg(feature = "witness-ots")]
 mod ots;
 mod preflight;
 mod preflight_open;
 mod quotas;
 mod read_gate;
+mod reads;
 mod reconcile;
 mod repair;
 mod resource;
 mod retained;
+mod revocation_read;
 mod revocations;
 mod schema;
 mod select;
@@ -37,6 +40,8 @@ mod staged;
 #[path = "../tests/common/mod.rs"]
 mod test_common;
 mod transition;
+mod upgrade;
+mod window;
 mod witness;
 mod witness_audit;
 mod write;
@@ -64,12 +69,17 @@ pub use handfest_core::Verdict;
 pub use history::RecordedDecision;
 pub use list::{ListCall, ListLedger, ListScreening, TransactionalListLedger};
 pub use log_files::{checkpoint_staged_paths, CheckpointStagedPaths};
+pub use operations::{
+    Authorization, DispatchAuthority, FreshAuthorityError, OperationCall, OperationError,
+    OperationLedger, OperationRecord, TransactionalOperationLedger,
+};
 #[cfg(feature = "witness-ots")]
 pub use ots::{
     CommandOutput, CommandRunner, OtsWitness, SystemCommandRunner, MAX_OTS_PROOF_BYTES,
     OTS_PROOF_MAGIC, OTS_WITNESS_KIND,
 };
 pub use preflight_open::open_no_follow_write_no_trunc;
+pub use reads::{DecisionReads, DecisionReadsLedger, TransactionalDecisionReadsLedger};
 pub use reconcile::{
     BoundaryPosition, CallCoverage, CommittedSum, HistoryState, LedgerCoverage, LedgerFormat,
     SumCoverage,
@@ -81,12 +91,14 @@ pub use resource::{
     Recorded, ResourceCall, ResourceLedger, Screening, TransactionalResourceLedger, UnverifiedCall,
 };
 pub use retained::{LostRecord, RetainedCopyFault};
+pub use revocation_read::StoredRevocationReader;
 pub use revocations::StoredRevocation;
 pub use schema::{json_file_name, printed_command, quote_path, JsonFileName};
 pub use select::{AtomicSelectRequest, SelectError, SelectionLedger, TransactionalSelectionLedger};
-pub use sqlite::SqliteLedger;
+pub use sqlite::{ReplayEntry, ReplayReadError, ReplaySnapshot, SqliteLedger};
 pub use staged::{StagedKind, UnpublishedCheckpoint, UnpublishedState};
 pub use transition::{TransitionRefusal, TransitionRequest};
+pub use upgrade::UpgradeError;
 pub use witness::{
     canonical_checkpoint_sidecar_path, default_checkpoint_sidecar_path, validate_witness_kind,
     validate_witness_proof, CheckpointWitness, LedgerCheckpoint, StoredCheckpoint, WitnessError,
@@ -121,7 +133,8 @@ pub enum LedgerError {
     TransitionRequired(PathBuf),
     /// The ledger at this path has no revocation history and cannot be transitioned.
     PreRevocation(PathBuf),
-    /// An unpublished checkpoint is beside this log, so no witnessed write is accepted.
+    /// An unpublished checkpoint is beside this log, so no witnessed write, replay of an identified
+    /// call or check for fresh authority is accepted.
     RepairRequired {
         log: PathBuf,
     },
@@ -271,7 +284,8 @@ pub struct LedgerChainHashes {
     pub v2: Option<V2ChainHashes>,
 }
 
-/// The chain that commits v2 records with their reasons and everything carried from v1.
+/// The chain that commits v2 records with their reasons, their operation identities and keyed
+/// commitments, and everything carried from v1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct V2ChainHashes {
     /// The global position of the last v1 record, or 0.
@@ -319,6 +333,9 @@ pub struct AuditSnapshot {
     pub stored_revocations: Vec<StoredRevocation>,
     pub chain_hashes: Option<LedgerChainHashes>,
     pub coverage: LedgerCoverage,
+    /// The number of decisions that have an operation identity. Zero on a ledger that was not
+    /// upgraded for them.
+    pub identified_operations: usize,
 }
 
 /// Actor track-record projection derived from the persisted decisions.
@@ -341,7 +358,8 @@ pub struct TrackRecord {
 /// accounting, and offline integrity replay.
 ///
 /// Every implementation must uphold the same fail-closed contract:
-/// - `evaluate_and_record` atomically loads prior quotas, evaluates via
+/// - `evaluate_and_record` atomically loads the quota counters, derives the usage of each limit over
+///   a period from its recorded charges or supplies none (the gate then refuses), evaluates via
 ///   `handfest_core::gate::authorize_v2_with_reason`, persists the hash-chained receipt, and updates quotas
 ///   across every `MandateId` in `chain` only on `Verdict::Permit`.
 /// - `record_denial` atomically persists a hash-chained pre-gate denial receipt constructed via
@@ -383,8 +401,8 @@ pub trait ReceiptLedger {
         )
     }
 
-    /// Atomically loads and authenticates persisted revocations, loads prior quotas, merges
-    /// `extra_revocations`, evaluates `chain` via
+    /// Atomically loads and authenticates persisted revocations, loads the quota counters
+    /// and the usage of limits over a period, merges `extra_revocations`, evaluates `chain` via
     /// `handfest_core::gate::authorize_v2_with_reason`, records the resulting hash-chained
     /// [`ReceiptV2`], and on `Verdict::Permit` increments quotas across every `MandateId` in
     /// `chain`.
@@ -408,7 +426,8 @@ pub trait ReceiptLedger {
     ) -> Result<RevocationId, LedgerError>;
 
     /// Loads, integrity-verifies and authenticates all persisted revocations as a
-    /// [`RevocationSnapshot`].
+    /// [`RevocationSnapshot`]. It takes no lock that excludes readers, because every ledger is also a
+    /// [`StoredRevocationReader`].
     fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError>;
 
     /// Loads and integrity-verifies all persisted [`StoredRevocation`] records in canonical order.
@@ -454,7 +473,8 @@ pub trait ReceiptLedger {
     /// `quota_sums` must equal the carried amounts plus the charges of every v2 receipt. A v1 ledger
     /// records no charge, so there only structural invariants are checked (valid `MandateId` backed
     /// by at least one persisted `Permit`, valid `unit`/`field` syntax, non-negative canonical
-    /// `Decimal` total, and no duplicate keys).
+    /// `Decimal` total, and no duplicate keys). Each identity record of an upgraded ledger must
+    /// belong to exactly one decision of the same actor.
     fn verify_integrity(&self) -> Result<usize, LedgerError> {
         self.audit_snapshot(None).map(|(count, _)| count)
     }

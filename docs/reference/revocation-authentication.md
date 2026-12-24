@@ -51,9 +51,9 @@ The `paper2_bench` example, whose revocation case now attaches the real authenti
 ## What was decided
 
 * **One contract.** `RevocationAuthenticator` in `handfest-core` turns stored envelope fields and signature text into a verified value or a typed reason. `AnchorRevocationAuthenticator` in `handfest-anchors` adapts one selected verifier to it and never falls back to the default registry. The CLI, the engine and all three hosts use this adapter.
-* **One loader.** `SqliteLedger` authenticates every stored row, in sequence order, inside the transaction that uses the result: the decision, the early denial and `load_revocations`. It admits a result only if it is the row's own statement and proof, and if any attached evidence binds the row's exact envelope.
+* **One loader.** `SqliteLedger` authenticates every stored row, in sequence order, inside the transaction that uses the result: the decision, the early denial, `load_revocations`, a replay of an [identified call](operations.md), a check for fresh authority and the ledger upgrade. It admits a result only if it is the row's own statement and proof, and if any attached evidence binds the row's exact envelope.
 * **A refusing default.** A `SqliteLedger` without an authenticator refuses once it holds a stored revocation. `with_revocation_authenticator` attaches one.
-* **Structural operations stay available and structural:** `list_stored_revocations`, `verify_integrity`, `audit_snapshot`, `audit_full_snapshot`, `track_record`, `list_receipts` and `verified_chain_hashes`. Their result asserts encoding, hashes and sequence, not that any signature is genuine.
+* **Structural operations stay available and structural:** `list_stored_revocations`, `verify_integrity`, `audit_snapshot`, `audit_full_snapshot`, `track_record`, `list_receipts`, `verified_chain_hashes` and `find_operation`. Their result asserts encoding, hashes and sequence, not that any signature is genuine.
 * **No trait signature changed.** The schema, the receipt format and the manifests are also unchanged.
 
 | Alternative | Why it was not chosen |
@@ -226,6 +226,9 @@ HF-110 moves the ledger to version 2 records. Its branch contains this story sin
 | Early denial with a chain | Authenticated likewise | `write.rs` `record_denial_with_revocations_atomic` |
 | `load_revocations`, on a version 1 or version 2 ledger | Authenticated inside its read transaction, which on a read-only handle the read gate of HF-910 admits | `sqlite_read.rs` |
 | `SqliteLedger::transition` and `handfest transition-ledger` | Every row authenticated inside the one upgrade transaction, after the version 1 audit and before anything is rebuilt. The first that fails refuses with its id and sequence number, and no row or log byte changes. Only the journal mode of a ledger in write-ahead-log mode may have been set back | `transition.rs` |
+| Identified call, its replay and the check for fresh authority, plain or witnessed | Authenticated inside the write transaction, before the ledger is verified and the identity is looked up | `write_operation.rs` |
+| `SqliteLedger::upgrade` and `handfest upgrade-ledger` | Every row authenticated after the audit, once before anything is written and again inside the one upgrade transaction, before the table is added. The first that fails refuses, and no row changes | `upgrade.rs` |
+| `find_operation` | Structure only. It gives no authority | `operation_read.rs` |
 | `repair_checkpoint` and `handfest repair-checkpoint` | Structure only. It completes a checkpoint and says nothing about signatures | `repair.rs` |
 | Library audits, `list_stored_revocations` and witness verification | Structure only | `reconcile.rs`, `witness_audit.rs` |
 | `handfest audit`, `verify --ledger` and `init` | Structure in the ledger's transaction, then every signature with the default registry | CLI `revoke.rs` |

@@ -169,5 +169,17 @@ fn write_quota(out: &mut String, quota: &Quota) {
         Quota::Sum { max, unit, field } => {
             let _ = write!(out, "{max} {unit} sum({field})");
         }
+        Quota::WindowCalls { window, max } => {
+            let word = if max.get() == 1 { "call" } else { "calls" };
+            let _ = write!(out, "{max} {word} in any {window}");
+        }
+        Quota::WindowSum {
+            window,
+            unit,
+            field,
+            max,
+        } => {
+            let _ = write!(out, "{max} {unit} sum({field}) in any {window}");
+        }
     }
 }

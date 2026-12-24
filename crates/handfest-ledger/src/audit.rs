@@ -77,6 +77,7 @@ where
         stored_revocations: audited.revocations,
         chain_hashes: include_chain_hashes.then_some(audited.chain_hashes),
         coverage: audited.coverage,
+        identified_operations: audited.identified,
     };
     Ok((snapshot, extra))
 }

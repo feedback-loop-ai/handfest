@@ -31,7 +31,7 @@ use crate::{
     TransactionalLedger,
 };
 
-const IN_MEMORY_PATH: &str = ":memory:";
+pub(crate) const IN_MEMORY_PATH: &str = ":memory:";
 /// Longest time a writable handle waits for another connection's lock.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// Short enough to meet the gaps between back-to-back transactions of other writers.
@@ -186,7 +186,7 @@ impl SqliteLedger<NoRevocationAuthenticator> {
     }
 
     /// Classifies the file before any statement that can write, then sets the journal mode and
-    /// checks or creates the v2 layout.
+    /// checks the v2 or the upgraded layout or creates the v2 layout.
     fn init(
         mut self,
         expected_journal_mode: &str,
@@ -345,7 +345,8 @@ impl<A> SqliteLedger<A> {
 /// Enforcing operations. Each authenticates every stored revocation, on the rows its own
 /// transaction read, and refuses with [`LedgerError::RevocationAuthentication`] if one fails.
 impl<A: RevocationAuthenticator> SqliteLedger<A> {
-    /// Atomically loads prior quotas, evaluates `chain` via `handfest_core::gate::authorize_v2_with_reason`,
+    /// Atomically loads the quota counters and the usage of limits over a period, evaluates `chain`
+    /// via `handfest_core::gate::authorize_v2_with_reason`,
     /// persists the hash-chained `ReceiptV2`, and on `Permit` increments quotas across
     /// every `MandateId` in `chain`.
     ///
@@ -367,7 +368,8 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
     }
 
     /// Atomically loads persisted revocations (verifying integrity and signatures), merges
-    /// `extra_revocations`, loads prior quotas, evaluates `chain` via
+    /// `extra_revocations`, loads the quota counters and the usage of limits over a period,
+    /// evaluates `chain` via
     /// `handfest_core::gate::authorize_v2_with_reason`, persists the hash-chained
     /// `ReceiptV2`, and on `Permit` increments quotas across every `MandateId` in `chain`.
     ///
@@ -602,6 +604,10 @@ fn wait_for_lock(earlier_attempts: i32) -> bool {
 
 #[path = "sqlite_read.rs"]
 mod read;
+#[path = "replay_read.rs"]
+mod replay_read;
+
+pub use replay_read::{ReplayEntry, ReplayReadError, ReplaySnapshot};
 
 #[cfg(test)]
 #[path = "sqlite_tests.rs"]

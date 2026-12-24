@@ -306,8 +306,13 @@ pub(crate) mod faults {
         /// Before a write takes its lock.
         Begin,
         RevocationsRead,
+        /// After the whole ledger is verified for an identified call or a fresh check.
+        OperationVerified,
+        /// After the lookup of an identity, whatever it found.
+        OperationLookedUp,
         EntryInserted,
         CountersApplied,
+        OperationInserted,
         SetMode,
         StageWrite,
         StageSync,

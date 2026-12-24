@@ -1,6 +1,6 @@
 # List gate delivery record (HF-204)
 
-What the list gate delivery proves, what it leaves open, and what other stories must check again. The [guide](../guides/embedding-facts.md#10-list-and-search-your-own-resources) describes the use, and the [plan](../../specs/077-hf-204/plan.md) the design.
+What the list gate delivery proves, what it leaves open, and what other stories must check again. The [guide](../guides/embedding-facts.md#11-list-and-search-your-own-resources) describes the use, and the [plan](../../specs/077-hf-204/plan.md) the design.
 
 | Revision | Full SHA |
 | --- | --- |
@@ -249,7 +249,29 @@ The review of `5ab724a9` found three guards whose removal no list test noticed. 
 
 The document check shows the same for each statement, false sentence and macro with `--self-test`.
 
+## Joined with the stories before it
+
+The story was joined with HF-206, HF-207, HF-208, HF-211, HF-212 and HF-911. Its results, coverage and guard removals above are those of the story alone, at the named revisions. This was settled in the join:
+
+| Story | Settled |
+| --- | --- |
+| HF-206 | A list holds call and sum limits over a period. The ledger counts them in the transaction that charges, at the decision time of the list, and returns what it counted. A field of such a sum must agree between the actions of a row. A field under a lifetime limit and one over a period is held to both and charged once |
+| HF-207 | A list decides on an upgraded ledger as on any other, and takes no operation identity. A repeated list is a new decision with a new charge. The core has one HMAC-SHA-256, `operation::hmac_sha256`, which the call secret and the cursor use |
+| HF-208 | The wait gate takes a resource gate and decides no list. A cursor or a returned page gives no authority for a later event |
+| HF-211 | The run broker example has no list operation, and refuses one as unmapped |
+| HF-212 | A list decision is not captured, and the page on replay says so. The host has the inputs in `ListRecord` |
+
+Each of these removals was made on the joined tree, and the named test failed. Without an edit, the same tree passed.
+
+| Removed | Failing test |
+| --- | --- |
+| Load no usage of periods for a list | `hf206_a_list_holds_limits_over_a_period` |
+| Leave the field of a sum over a period out of the totalled fields | `hf206_a_page_is_held_to_limits_over_a_period` |
+| Skip a call limit over a period | the same |
+
 ## Rechecks with other stories
+
+The rows below are as the story left them. The section above says how those of the joined stories were settled. The row of HF-103 is open.
 
 Read from the unmerged refs at the revisions that the table names, and again at the end of this delivery, when none of the three had moved. No code was copied. HF-103, HF-208 and HF-211 have none.
 

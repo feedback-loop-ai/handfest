@@ -10,7 +10,7 @@ use handfest_anchors::{AnchorError, AnchorVerifier, SignedMandate, SignedRevocat
 use handfest_core::ast::MandateId;
 use handfest_core::gate::{ChainStructureError, RevocationSnapshot, VerifiedMandate};
 use handfest_ledger::LedgerError;
-use handfest_pep::PepError;
+use handfest_pep::{CaptureFailure, PepError};
 
 pub use handfest_pep::{Clock, FixedClock, SystemClock};
 
@@ -25,10 +25,16 @@ pub enum ProxyError {
     Mapping(MappingError),
     Ledger(LedgerError),
     Io(std::io::Error),
-    FrameTooLarge { max_bytes: usize },
-    UpstreamFrameTooLarge { max_bytes: usize },
+    FrameTooLarge {
+        max_bytes: usize,
+    },
+    UpstreamFrameTooLarge {
+        max_bytes: usize,
+    },
     UpstreamEof,
     UpstreamProtocol(String),
+    /// A permit without a record. The call was answered with an error and not forwarded.
+    Capture(CaptureFailure),
 }
 
 impl fmt::Display for ProxyError {
@@ -54,6 +60,7 @@ impl fmt::Display for ProxyError {
             }
             Self::UpstreamEof => f.write_str("upstream MCP server closed stdout unexpectedly"),
             Self::UpstreamProtocol(msg) => write!(f, "upstream MCP protocol error: {msg}"),
+            Self::Capture(err) => write!(f, "{err}"),
         }
     }
 }
@@ -66,6 +73,7 @@ impl std::error::Error for ProxyError {
             Self::Mapping(err) => Some(err),
             Self::Ledger(err) => Some(err),
             Self::Io(err) => Some(err),
+            Self::Capture(err) => Some(err),
             Self::InvalidChain(_)
             | Self::FrameTooLarge { .. }
             | Self::UpstreamFrameTooLarge { .. }
@@ -84,6 +92,7 @@ impl From<PepError> for ProxyError {
             PepError::Ledger(e) => Self::Ledger(e),
             PepError::Secret(e) => Self::InvalidChain(e.to_string()),
             PepError::Io(e) => Self::Io(e),
+            PepError::Capture(e) => Self::Capture(e),
         }
     }
 }

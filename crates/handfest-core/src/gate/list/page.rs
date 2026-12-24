@@ -147,8 +147,8 @@ pub(super) fn check_limits(
     {
         for (ordinal, limit) in vm.ast.limits().iter().enumerate() {
             match limit {
-                Quota::Calls(_) => {}
-                Quota::Sum { field, .. } => {
+                Quota::Calls(_) | Quota::WindowCalls { .. } => {}
+                Quota::Sum { field, .. } | Quota::WindowSum { field, .. } => {
                     let total = selection.total(field).ok_or_else(|| ProfileRefusal {
                         code: ProfileRefusalCode::SumOverflow,
                         hop: Some(hop),

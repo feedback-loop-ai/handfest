@@ -3,8 +3,9 @@
 //! [`authorize_list`](super::authorize_list).
 //!
 //! Every function is pure and stores nothing. An enforcing ledger calls them inside its exclusive
-//! transaction, and a replay calls them again with the recorded inputs. The first failing row
-//! gives the refusal:
+//! transaction, and a replay calls them again with the recorded inputs. A wait gate also calls
+//! [`screen_resource`] and [`authorize_resource`] outside a transaction, to end a registration or to
+//! withhold a use and never to permit. The first failing row gives the refusal:
 //!
 //! | Row | Refused when |
 //! | --- | --- |
@@ -84,7 +85,8 @@ impl RefusalCause {
 pub struct ResourceRefusal {
     /// The code that the receipt carries.
     pub code: RefusalCode,
-    /// The text recorded beside the receipt. It may quote the request's own identifiers.
+    /// The reason of this judgment. A ledger that records its receipt records this text beside it.
+    /// It may quote the request's own identifiers.
     pub reason: String,
     pub cause: RefusalCause,
 }
@@ -113,7 +115,9 @@ pub struct ResourceQuestion<'a> {
     pub blinding: EvidenceBlinding,
 }
 
-/// What one moment reads. An enforcing ledger reads it in the transaction that records the result.
+/// What one judgment reads. An enforcing ledger reads it in the transaction that records the
+/// result. A wait gate judges once more on the usage and revocations that this transaction read, at
+/// a later time, and records nothing.
 #[derive(Clone, Copy)]
 pub struct ResourceState<'a> {
     /// True prior consumption of every mandate of the chain.

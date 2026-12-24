@@ -140,7 +140,9 @@ impl SqliteLedger {
 fn require_v1(layout: LedgerLayout, path: &Path) -> Result<(), LedgerError> {
     match layout {
         LedgerLayout::V1 => Ok(()),
-        LedgerLayout::V2 => Err(refuse(TransitionRefusal::AlreadyTransitioned)),
+        LedgerLayout::V2 | LedgerLayout::V2Operations => {
+            Err(refuse(TransitionRefusal::AlreadyTransitioned))
+        }
         LedgerLayout::Empty | LedgerLayout::PreRevocation => layout.require_readable(path),
     }
 }

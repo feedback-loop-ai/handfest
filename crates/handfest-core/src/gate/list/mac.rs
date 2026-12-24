@@ -1,30 +1,6 @@
-//! HMAC-SHA-256 for 32-byte keys (RFC 2104) over the hash that the rest of the core uses.
+//! Codes of the list judgment, made with the one HMAC-SHA-256 of the core.
 
-use sha2::{Digest, Sha256};
-
-/// Block size of SHA-256 in bytes.
-const BLOCK: usize = 64;
-
-/// The authentication code of `message` under `key`.
-pub(super) fn hmac_sha256(key: &[u8; 32], message: &[u8]) -> [u8; 32] {
-    let inner = Sha256::new()
-        .chain_update(pad(key, 0x36))
-        .chain_update(message)
-        .finalize();
-    Sha256::new()
-        .chain_update(pad(key, 0x5c))
-        .chain_update(inner)
-        .finalize()
-        .into()
-}
-
-fn pad(key: &[u8; 32], byte: u8) -> [u8; BLOCK] {
-    let mut block = [byte; BLOCK];
-    for (at, key) in block.iter_mut().zip(key) {
-        *at ^= key;
-    }
-    block
-}
+pub(super) use crate::operation::hmac_sha256;
 
 /// Compares two codes without stopping at the first byte that differs.
 pub(super) fn same_code(one: &[u8; 32], two: &[u8; 32]) -> bool {

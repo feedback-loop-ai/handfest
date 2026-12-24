@@ -20,13 +20,19 @@ use crate::history::{entry_hash, load_tip};
 #[cfg(test)]
 use crate::log_files::faults::{self, Step};
 use crate::quotas::{apply_quota_updates, compute_quota_updates, load_quota_snapshot};
-use crate::revocations::{load_authenticated_revocations, record_revocation_tx};
+use crate::revocations::{
+    load_authenticated_records, load_authenticated_revocations, record_revocation_tx,
+};
 use crate::schema::{verify_schema_integrity, LedgerLayout};
+use crate::window::load_window_usage;
 use crate::{
     resolve_pre_gate_denial_reason, AtomicDenialWithRevocations, AtomicEvalRequest, CommitOutcome,
-    LedgerChainHashes, LedgerError, LoadChainHashes, RevocationAuthenticator, SqliteLedger,
+    DecisionReads, LedgerChainHashes, LedgerError, LoadChainHashes, RevocationAuthenticator,
+    SqliteLedger,
 };
 
+#[path = "write_operation.rs"]
+mod operation;
 #[path = "write_resource.rs"]
 mod resource;
 #[path = "write_select.rs"]
@@ -72,12 +78,13 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
         FAfter: FnOnce(G, CommitOutcome) -> Result<(), LedgerError>,
     {
         self.evaluate_in_transaction(eval, None, before_insert, before_commit, after_commit)
-            .map(|ruling| (ruling.verdict, ruling.receipt))
+            .map(|(ruling, _)| (ruling.verdict, ruling.receipt))
     }
 
     /// The one transaction of the `evaluate_and_record` calls: authenticates every stored
     /// revocation, rules on `eval`, under `binding` when there is one, records the receipt with its
-    /// reason and applies the receipt's own charges. A selection and a resource gate have their own.
+    /// reason and applies the receipt's own charges. A selection, an identified call and a resource
+    /// gate have their own. What it read is returned with the ruling.
     pub(crate) fn evaluate_in_transaction<P, G, FPre, FPost, FAfter>(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -85,7 +92,7 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
         before_insert: FPre,
         before_commit: FPost,
         after_commit: FAfter,
-    ) -> Result<TrustRuling, LedgerError>
+    ) -> Result<(TrustRuling, DecisionReads), LedgerError>
     where
         FPre: FnOnce(LoadChainHashes<'_>) -> Result<P, LedgerError>,
         FPost: FnOnce(
@@ -102,9 +109,10 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
                 let pre_state = before_insert(load_hashes)?;
                 let tip = load_tip(tx)?;
                 let chain_ids: Vec<MandateId> = eval.chain.iter().map(mandate_id).collect();
-                let usage = load_quota_snapshot(tx, &chain_ids)?;
-                let mut revocations =
-                    load_authenticated_revocations(tx, LedgerLayout::V2, authenticator)?;
+                let mut usage = load_quota_snapshot(tx, &chain_ids)?;
+                load_window_usage(tx, [eval.chain], eval.now, &mut usage)?;
+                let (mut revocations, stored) =
+                    load_authenticated_records(tx, LedgerLayout::V2, authenticator)?;
                 revocations.extend_from(eval.extra_revocations);
                 #[cfg(test)]
                 faults::check(Step::RevocationsRead)?;
@@ -125,7 +133,12 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
                 let hash = *entry.entry_hash.as_bytes();
                 let guard = before_commit(pre_state, verdict, receipt, hash, load_hashes)?;
                 let pending = guard.map(|guard| PendingWrite { entry, guard });
-                Ok((ruling, pending))
+                let reads = DecisionReads {
+                    usage,
+                    revocations: stored,
+                    previous_receipt_hash: tip.receipt_hash,
+                };
+                Ok(((ruling, reads), pending))
             },
             after_commit,
         )
@@ -233,7 +246,8 @@ impl<A> SqliteLedger<A> {
         )
     }
 
-    /// Runs `body` in one exclusive transaction of a v2 ledger and commits it.
+    /// Runs `body` in one exclusive transaction of a ledger that a current writer may write and
+    /// commits it.
     ///
     /// Without a pending write the commit is a plain one. With one the write lock outlasts the
     /// commit, so that `after_commit` settles the pending write before anyone reads the result.
@@ -312,11 +326,21 @@ fn record_ruling(
     usage: &QuotaSnapshot,
     previous_entry: MandateId,
 ) -> Result<InsertedEntry, LedgerError> {
-    let detail = match &ruling.verdict {
+    append_and_charge(
+        tx,
+        &ruling.receipt,
+        recorded_reason(ruling),
+        previous_entry,
+        usage,
+    )
+}
+
+/// The reason that the ledger keeps beside the receipt of `ruling`.
+fn recorded_reason(ruling: &TrustRuling) -> Option<&str> {
+    match &ruling.verdict {
         Verdict::Permit => None,
-        Verdict::Deny { reason } => Some(reason.as_str()),
-    };
-    append_and_charge(tx, &ruling.receipt, detail, previous_entry, usage)
+        Verdict::Deny { reason } => Some(reason),
+    }
 }
 
 fn commit(tx: &Transaction<'_>) -> Result<(), LedgerError> {
@@ -385,8 +409,20 @@ fn append_and_charge(
     previous_entry: MandateId,
     usage: &QuotaSnapshot,
 ) -> Result<InsertedEntry, LedgerError> {
+    let entry_hash = entry_hash(previous_entry, receipt.receipt_hash(), detail);
+    append_and_charge_under(tx, receipt, detail, entry_hash, usage)
+}
+
+/// [`append_and_charge`] under an entry hash that the caller computed.
+fn append_and_charge_under(
+    tx: &Transaction<'_>,
+    receipt: &ReceiptV2,
+    detail: Option<&str>,
+    entry_hash: MandateId,
+    usage: &QuotaSnapshot,
+) -> Result<InsertedEntry, LedgerError> {
     let updates = compute_quota_updates(receipt.charges(), usage)?;
-    let entry = append_decision(tx, receipt, detail, previous_entry)?;
+    let entry = insert_entry(tx, receipt, detail, entry_hash)?;
     #[cfg(test)]
     faults::check(Step::EntryInserted)?;
     apply_quota_updates(tx, &updates)?;
@@ -403,6 +439,15 @@ pub(crate) fn append_decision(
     previous_entry: MandateId,
 ) -> Result<InsertedEntry, LedgerError> {
     let entry_hash = entry_hash(previous_entry, receipt.receipt_hash(), detail);
+    insert_entry(tx, receipt, detail, entry_hash)
+}
+
+fn insert_entry(
+    tx: &Transaction<'_>,
+    receipt: &ReceiptV2,
+    detail: Option<&str>,
+    entry_hash: MandateId,
+) -> Result<InsertedEntry, LedgerError> {
     tx.execute(
         "INSERT INTO receipts_v2 (frame, detail, entry_hash) VALUES (?1, ?2, ?3)",
         params![receipt.encode(), detail, entry_hash.to_string()],

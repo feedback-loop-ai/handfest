@@ -13,6 +13,7 @@ use super::super::{append_and_charge, invalid_receipt, mandate_id, PendingWrite}
 use super::Read;
 use crate::history::LedgerTip;
 use crate::quotas::load_quota_snapshot;
+use crate::window::load_window_usage;
 use crate::{
     CommitOutcome, LedgerError, ListCall, ListLedger, ListScreening, LoadChainHashes, Recorded,
     RevocationAuthenticator, SqliteLedger, TransactionalListLedger,
@@ -127,7 +128,9 @@ impl<A: RevocationAuthenticator> TransactionalListLedger for SqliteLedger<A> {
             |tx, load_hashes, authenticator| {
                 let ids: Vec<MandateId> = call.question.chain.iter().map(mandate_id).collect();
                 let usage = load_quota_snapshot(tx, &ids)?;
-                let read = Read::for_list(tx, authenticator, &call, usage)?;
+                let mut read = Read::for_list(tx, authenticator, &call, usage)?;
+                // What still counts in a period depends on the decision time.
+                load_window_usage(tx, [call.question.chain], read.now, &mut read.usage)?;
                 let ruling = authorize_list(&call.question, candidates, &read.state())
                     .map_err(|err| invalid_receipt(&err))?;
                 let (receipt, reason) = match &ruling {

@@ -1,4 +1,4 @@
-//! Reading of the recorded decisions in global order, the coverage boundary and the two
+//! Reading of the recorded decisions in global order, the coverage boundary and the three
 //! domain-separated ledger hashes.
 
 use std::collections::BTreeMap;
@@ -14,13 +14,14 @@ use handfest_core::Verdict;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::codec::{
-    col_i64, col_opt_text, col_text, format_resource, parse_chain_ids_json,
+    col_i64, col_opt_i64, col_opt_text, col_text, format_resource, parse_chain_ids_json,
     parse_optional_mandate_id, parse_verdict,
 };
 use crate::schema::LedgerLayout;
 use crate::LedgerError;
 
 const ENTRY_HASH_PREFIX: &[u8] = b"HANDFEST-LEDGER-ENTRY-v1\0";
+const OPERATION_ENTRY_HASH_PREFIX: &[u8] = b"HANDFEST-LEDGER-OPERATION-ENTRY-v1\0";
 const BOUNDARY_HASH_PREFIX: &[u8] = b"HANDFEST-LEDGER-BOUNDARY-v1\0";
 
 /// One verified decision of the ledger with the reason text that its caller received.
@@ -103,13 +104,48 @@ impl Boundary {
     }
 }
 
-/// The hash that commits a v2 record, its reason text and everything before it.
+/// The hash that commits a v2 record without an identity, its reason text and everything before it.
 pub(crate) fn entry_hash(
     previous: MandateId,
     receipt_hash: MandateId,
     detail: Option<&str>,
 ) -> MandateId {
-    let mut buf = ENTRY_HASH_PREFIX.to_vec();
+    MandateId::sha256(&entry_parts(
+        ENTRY_HASH_PREFIX,
+        previous,
+        receipt_hash,
+        detail,
+    ))
+}
+
+/// What the ledger keeps of the operation identity of one decision and of the request behind it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct IdentityRecord {
+    pub(crate) identity_digest: [u8; 32],
+    pub(crate) commitment: [u8; 32],
+}
+
+/// The hash of an entry whose decision has an operation identity. It commits the identity record
+/// beside everything that [`entry_hash`] commits.
+pub(crate) fn operation_entry_hash(
+    previous: MandateId,
+    receipt_hash: MandateId,
+    detail: Option<&str>,
+    identity: &IdentityRecord,
+) -> MandateId {
+    let mut buf = entry_parts(OPERATION_ENTRY_HASH_PREFIX, previous, receipt_hash, detail);
+    buf.extend_from_slice(&identity.identity_digest);
+    buf.extend_from_slice(&identity.commitment);
+    MandateId::sha256(&buf)
+}
+
+fn entry_parts(
+    prefix: &[u8],
+    previous: MandateId,
+    receipt_hash: MandateId,
+    detail: Option<&str>,
+) -> Vec<u8> {
+    let mut buf = prefix.to_vec();
     buf.extend_from_slice(previous.as_bytes());
     buf.extend_from_slice(receipt_hash.as_bytes());
     match detail {
@@ -119,7 +155,7 @@ pub(crate) fn entry_hash(
             push_text(&mut buf, text);
         }
     }
-    MandateId::sha256(&buf)
+    buf
 }
 
 fn push_u64(buf: &mut Vec<u8>, value: u64) {
@@ -239,6 +275,8 @@ pub(crate) struct HistoryTips {
     pub(crate) v2_count: i64,
     /// The entry hash of every v2 record, in order.
     pub(crate) entry_hashes: Vec<[u8; 32]>,
+    /// The number of v2 records with an operation identity.
+    pub(crate) identified: usize,
 }
 
 /// Receives each verified decision with its global position.
@@ -255,21 +293,22 @@ pub(crate) fn scan_history(
 ) -> Result<HistoryTips, LedgerError> {
     let mut cursor = ReceiptCursor::new();
     let v1_table = match layout {
-        LedgerLayout::V2 => "receipts_v1",
+        LedgerLayout::V2 | LedgerLayout::V2Operations => "receipts_v1",
         LedgerLayout::Empty | LedgerLayout::PreRevocation | LedgerLayout::V1 => "receipts",
     };
     let v1_count = scan_v1_rows(conn, v1_table, &mut cursor, visit)?;
     let v1_tip = cursor.last_hash();
-    let (v2_count, entry_hashes) = match entry_root {
-        Some(root) => scan_v2_frames(conn, (v1_count, root), &mut cursor, visit)?,
-        None => (0, Vec::new()),
-    };
-    Ok(HistoryTips {
+    let mut tips = HistoryTips {
         v1_count,
         v1_tip,
-        v2_count,
-        entry_hashes,
-    })
+        v2_count: 0,
+        entry_hashes: Vec::new(),
+        identified: 0,
+    };
+    if let Some(root) = entry_root {
+        scan_v2_frames(conn, layout, root, &mut cursor, &mut tips, visit)?;
+    }
+    Ok(tips)
 }
 
 fn position(seq: i64) -> Result<u64, LedgerError> {
@@ -331,20 +370,28 @@ fn v1_receipt_error(seq: i64, receipt: &DecisionReceipt, err: ReceiptError) -> L
     })
 }
 
+/// Reads the v2 records and, on the upgraded layout, the identity row that each one may have.
 fn scan_v2_frames(
     conn: &Connection,
-    (v1_count, root): (i64, MandateId),
+    layout: LedgerLayout,
+    root: MandateId,
     cursor: &mut ReceiptCursor,
+    tips: &mut HistoryTips,
     visit: &mut Visit<'_>,
-) -> Result<(i64, Vec<[u8; 32]>), LedgerError> {
-    let mut stmt =
-        conn.prepare("SELECT seq, frame, detail, entry_hash FROM receipts_v2 ORDER BY seq ASC")?;
+) -> Result<(), LedgerError> {
+    let identified = layout == LedgerLayout::V2Operations;
+    let mut stmt = conn.prepare(if identified {
+        "SELECT seq, frame, detail, entry_hash, entry_seq, actor_key, identity_digest, commitment
+         FROM receipts_v2 LEFT JOIN operations ON entry_seq = seq ORDER BY seq ASC"
+    } else {
+        "SELECT seq, frame, detail, entry_hash FROM receipts_v2 ORDER BY seq ASC"
+    })?;
     let mut rows = stmt.query([])?;
-    let (mut count, mut previous, mut entry_hashes) = (0, root, Vec::new());
+    let mut previous = root;
     while let Some(row) = rows.next()? {
         let table_seq = col_i64(row, 0, "receipts_v2.seq")?;
-        require_next_seq(count + 1, table_seq)?;
-        let seq = v1_count + table_seq;
+        require_next_seq(tips.v2_count + 1, table_seq)?;
+        let seq = tips.v1_count + table_seq;
         let frame: Vec<u8> = row.get(1).map_err(|err| {
             LedgerError::Integrity(format!("invalid BLOB value in receipts_v2.frame: {err}"))
         })?;
@@ -354,7 +401,16 @@ fn scan_v2_frames(
         let receipt = cursor
             .append(ReceiptInput::V2(&frame))
             .map_err(|err| LedgerError::Integrity(format!("seq {seq}: {err}")))?;
-        let computed = entry_hash(previous, receipt.receipt_hash(), reason.as_deref());
+        let identity = if identified {
+            read_identity(row, seq, receipt.actor_key())?
+        } else {
+            None
+        };
+        let (receipt_hash, detail) = (receipt.receipt_hash(), reason.as_deref());
+        let computed = match &identity {
+            None => entry_hash(previous, receipt_hash, detail),
+            Some(identity) => operation_entry_hash(previous, receipt_hash, detail, identity),
+        };
         if stored != computed.to_string() {
             return Err(LedgerError::Integrity(format!(
                 "seq {seq}: entry_hash mismatch (stored {stored}, computed {computed})"
@@ -363,11 +419,38 @@ fn scan_v2_frames(
         let decision = RecordedDecision { receipt, reason };
         require_reason_on_denials_only(seq, &decision)?;
         visit(position(seq)?, decision)?;
-        entry_hashes.push(*computed.as_bytes());
+        tips.entry_hashes.push(*computed.as_bytes());
+        tips.identified += usize::from(identity.is_some());
         previous = computed;
-        count = table_seq;
+        tips.v2_count = table_seq;
     }
-    Ok((count, entry_hashes))
+    Ok(())
+}
+
+/// Reads the joined columns of `operations` beside record `seq`, whose receipt names `actor`.
+fn read_identity(
+    row: &Row<'_>,
+    seq: i64,
+    actor: &KeyId,
+) -> Result<Option<IdentityRecord>, LedgerError> {
+    if col_opt_i64(row, 4, "operations.entry_seq")?.is_none() {
+        return Ok(None);
+    }
+    let stored = col_text(row, 5, "operations.actor_key")?;
+    if stored != actor.to_string() {
+        return Err(LedgerError::Integrity(format!(
+            "seq {seq}: operation identity of another actor than the receipt's"
+        )));
+    }
+    let digest = |at: usize, label: &str| {
+        row.get::<_, [u8; 32]>(at).map_err(|err| {
+            LedgerError::Integrity(format!("seq {seq}: invalid operations.{label}: {err}"))
+        })
+    };
+    Ok(Some(IdentityRecord {
+        identity_digest: digest(6, "identity_digest")?,
+        commitment: digest(7, "commitment")?,
+    }))
 }
 
 /// A check of its own, since every hash also fits a record whose reason was added or dropped before
@@ -451,6 +534,35 @@ mod tests {
         expected.extend_from_slice("né".as_bytes());
         assert_eq!(hash(Some("né")), MandateId::sha256(&expected));
         assert_ne!(hash(None), hash(Some("")));
+    }
+
+    /// The identity record follows everything that the plain hash commits, under a prefix of its own.
+    #[test]
+    fn hf207_operation_entry_hash_binds_the_identity_record_too() {
+        let mut plain = b"HANDFEST-LEDGER-OPERATION-ENTRY-v1\0".to_vec();
+        plain.extend_from_slice(&[1; 32]);
+        plain.extend_from_slice(&[2; 32]);
+        let mut permit = plain.clone();
+        permit.push(0);
+        let mut denial = plain;
+        denial.push(1);
+        denial.extend_from_slice(&3u64.to_be_bytes());
+        denial.extend_from_slice("né".as_bytes());
+        let identity = IdentityRecord {
+            identity_digest: [3; 32],
+            commitment: [4; 32],
+        };
+        for (reason, mut expected) in [(None, permit), (Some("né"), denial)] {
+            expected.extend_from_slice(&[3; 32]);
+            expected.extend_from_slice(&[4; 32]);
+            let hash = operation_entry_hash(id(1), id(2), reason, &identity);
+            assert_eq!(hash, MandateId::sha256(&expected));
+            assert_ne!(hash, entry_hash(id(1), id(2), reason));
+        }
+        assert_eq!(
+            operation_entry_hash(id(1), id(2), None, &identity).to_string(),
+            "sha256:9d3090ff90fea2704563486a661d5fb68efe6b31e160107877b1d20e466fe2f5"
+        );
     }
 
     #[test]

@@ -63,20 +63,30 @@ pub(crate) struct Inbox {
 
 impl Inbox {
     pub(crate) fn permitted() -> Self {
+        let limits = |calls: u32| {
+            format!(
+                "{calls} calls\n  AND 9.0 rows sum(message.count)\n  AND 9.0 USD sum(message.cost)"
+            )
+        };
+        Self::limited([&limits(10), &limits(5)])
+    }
+
+    /// The permitted call under these limits of its two grants, the root's first.
+    pub(crate) fn limited(limits: [&str; 2]) -> Self {
         let digest = ProfileDigest::sha256(BOX.as_bytes());
         let pin = ProfileRef::new("box.v1", digest).unwrap();
-        let terms = |calls: u32| {
+        let terms = |limits: &str| {
             format!(
-                "ALLOW mail.*\nON folder \"box/in\", message \"box/in/*\"\nWHERE message.label == \"signin\"\n  AND context.time < {UNTIL}\nLIMIT {calls} calls\n  AND 9.0 rows sum(message.count)\n  AND 9.0 USD sum(message.cost)"
+                "ALLOW mail.*\nON folder \"box/in\", message \"box/in/*\"\nWHERE message.label == \"signin\"\n  AND context.time < {UNTIL}\nLIMIT {limits}"
             )
         };
         let root = verified(&format!(
             "HANDFEST v1\nPROFILE {pin}\nFROM org \"acme\" (key: {ROOT})\nTO agent \"mail\" (key: {MIDDLE})\nDELEGATION max 1 hop\n{}\n",
-            terms(10)
+            terms(limits[0])
         ));
         let child = verified(&format!(
             "HANDFEST v1\nPROFILE {pin}\nPARENT {}\nFROM agent \"mail\" (key: {MIDDLE})\nTO agent \"worker\" (key: {LEAF})\nDELEGATION max 0 hops\n{}\n",
-            root.ast.mandate_id(), terms(5)
+            root.ast.mandate_id(), terms(limits[1])
         ));
         let rule = |kind: &str| {
             format!(

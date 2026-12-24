@@ -224,6 +224,12 @@ pub struct TrustBinding {
 }
 
 impl TrustBinding {
+    /// Returns the tenant that the policy is applied for: one under a multi-tenant policy only.
+    #[must_use]
+    pub const fn tenant(&self) -> Option<&TenantId> {
+        self.tenant.as_ref()
+    }
+
     /// Rules on one request: the existing gate first, then this policy on a permit.
     ///
     /// A denial of the existing gate is returned unchanged. A refusal by the policy is a denial
@@ -239,11 +245,6 @@ impl TrustBinding {
             receipt,
             denial,
         }
-    }
-
-    /// The tenant this policy is applied for, or `None` for a single-tenant policy.
-    pub(crate) const fn tenant(&self) -> Option<&TenantId> {
-        self.tenant.as_ref()
     }
 
     /// Rules on `request` by this policy alone. `chain` must not be empty.

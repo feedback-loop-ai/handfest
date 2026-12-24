@@ -1,6 +1,6 @@
 # Decide in Your Own Server with Your Own Facts
 
-A resource server knows things about a request that the caller must not be able to state: how large an object is, who the recipient of a message is, whether a build passed. This guide shows how such a server decides a request on a grant that pins a [domain profile](domain-profiles.md), with facts it read from its own state, and how it [enforces the decision](#9-enforce-on-your-own-resource) on a resource of its own. Lists and searches over many resources have [a gate of their own](#10-list-and-search-your-own-resources).
+A resource server knows things about a request that the caller must not be able to state: how large an object is, who the recipient of a message is, whether a build passed. This guide shows how such a server decides a request on a grant that pins a [domain profile](domain-profiles.md), with facts it read from its own state, and how it [enforces the decision](#9-enforce-on-your-own-resource) on a resource of its own. Lists and searches over many resources have [a gate of their own](#11-list-and-search-your-own-resources).
 
 ## 1. Is this a supported use?
 
@@ -8,7 +8,7 @@ A resource server knows things about a request that the caller must not be able 
 
 **The decision call alone enforces nothing.** `decide_profiled` records no receipt, charges no quota and does not hold the resource still between the observation and its use. It also does not check who may own the resource. A permit from this call is an answer to a question and not an enforced permission.
 
-**Enforcement goes through the resource gate.** `ResourceGate` decides before your server opens the resource, records and charges the decision, and only then runs your use of it. It filters no rows: **lists and searches go through the list gate**, `ListGate`, in [section 10](#10-list-and-search-your-own-resources). [Section 9](#9-enforce-on-your-own-resource) has its order, your duties and what it leaves unproved.
+**Enforcement goes through the resource gate.** `ResourceGate` decides before your server opens the resource, records and charges the decision, and only then runs your use of it. It filters no rows: **lists and searches go through the list gate**, `ListGate`, in [section 11](#11-list-and-search-your-own-resources). [Section 9](#9-enforce-on-your-own-resource) has its order, your duties and what it leaves unproved. For a caller who waits, a stream or a queued effect, [section 10](#10-recheck-waits-streams-and-queued-effects) adds the wait gate.
 
 **The shipped commands refuse profiled grants.** `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest request` and `handfest-approver` have no profile definitions and refuse such a chain. Nothing in this guide changes that.
 
@@ -78,7 +78,7 @@ Types keep other values out. A `VerifiedFacts` map, a bare value, a request fiel
 
 ## 4. Your duties
 
-These hold for `decide_profiled`. With the resource gate, those about the source, its values, the lookup and the blinding value hold too. The gate takes over the others: it reads usage and stored revocations itself, asks a trust policy who may own the resource, and enforces its permit. [Section 9](#9-enforce-on-your-own-resource) adds the duties that it brings. The same duties hold with the list gate, which takes over the same others. [Section 10](#10-list-and-search-your-own-resources) adds its own.
+These hold for `decide_profiled`. With the resource gate, those about the source, its values, the lookup and the blinding value hold too. The gate takes over the others: it reads usage and stored revocations itself, asks a trust policy who may own the resource, and enforces its permit. [Section 9](#9-enforce-on-your-own-resource) adds the duties that it brings. The same duties hold with the list gate, which takes over the same others. [Section 11](#11-list-and-search-your-own-resources) adds its own.
 
 * **Authenticate the source** before you name it.
 * **Read values from your own authoritative state,** never from the caller.
@@ -87,7 +87,7 @@ These hold for `decide_profiled`. With the resource gate, those about the source
 * **Ask every source you rely on,** not only the one whose answer you prefer.
 * **Treat identifiers in the request as untrusted** when you look them up.
 * **Let a lookup change nothing and reveal nothing to the caller.** `decide_profiled` judges the signed `ALLOW` and `ON` terms after the observations, so your source can be asked about a request that the grant does not allow. The resource gate judges them first. The list gate judges them first for the action of each field that it reads. Its question for the list action names a row on which they were not judged for that action.
-* **Pass current, authenticated revocations and true prior usage.** The call uses the ones you passed in before the lookup. A revocation that arrives during the lookup is not seen.
+* **Pass current, authenticated revocations and true prior usage.** The call uses the ones you passed in before the lookup. A revocation that arrives during the lookup is not seen. A grant with a [limit over a period](../reference/windowed-limits.md#library-use) also needs the usage of that period, or the call refuses it. Build it for a time no later than the decision, such as your clock's reading before the call.
 * **Accept only chains whose root signers you trust.** The loader and the decision do not check who may own the resource.
 * **Do not treat a permit as enforced.** Two decisions on the same prior usage can both permit.
 * **Check what a value depends on.** An observation names only the resource. If its value depends on the actor or the action, read it for the actor and the action of this request. In a list, "this request" is the question put to you. It names one judged action, which can be the list action on a row. The answer holds for that action and no other, and a value that a signed sum reads must be the same for every judged action.
@@ -120,7 +120,7 @@ For a grant without a profile, facts travel as `VerifiedFacts`. **No type separa
 
 ## 8. Reproduce a decision later
 
-Keep the inputs listed in the [receipt reference](../reference/decision-receipts.md#recorded-inputs-of-a-profiled-decision). For a decision of `decide_profiled` they reproduce the receipt byte for byte, with no clock, source or network. A decision of the resource gate needs the further inputs that the same section lists. A decision of the list gate also needs its query, its call record, its call secret and the cursor key. They hold confidential values, so protect them as such. Handfest does not store them for you.
+Keep the inputs listed in the [receipt reference](../reference/decision-receipts.md#recorded-inputs-of-a-profiled-decision). For a decision of `decide_profiled` they reproduce the receipt byte for byte, with no clock, source or network. A decision of the resource gate needs the further inputs that the same section lists. A decision of the list gate also needs its query, its call record, its call secret and the cursor key. They hold confidential values, so protect them as such. Handfest does not store them for you. [`profiled_record`](../reference/decision-replay.md) builds a record of a `decide_profiled` decision for your own store. There is none for the gate.
 
 The proof runs offline with disposable keys:
 
@@ -196,7 +196,7 @@ The gate cannot check any of these.
 * **Do exactly what was decided.** Perform the action of the permit on the resource of the permit, and return only what that action covers.
 * **Take the actor's key and the tenant from your own authentication,** through a mapping that you control, and never from the request.
 * **Draw a fresh blinding value for each call.**
-* **Keep one ledger for all writers of a grant.** Limits count only what that ledger holds.
+* **Keep one ledger for all writers of a grant.** Limits count only what that ledger holds. Under a [limit over a period](../reference/windowed-limits.md#what-a-decision-costs) each call reads the receipts of the whole ledger, while you hold the view and the ledger is locked.
 * **Control every other path to the resource.** The gate cannot see a read that does not go through it.
 * **Register only a definition whose meanings your code implements.** One gate enforces one definition. A new revision needs a second gate.
 
@@ -214,7 +214,9 @@ The gate cannot check any of these.
 | `FactsUnavailable`, and the grants need no field | The decision, as if the source had answered. **It can be a permit** | As the receipt says | Runs once after a permit |
 | `LedgerError` | **Unknown.** An error during or after a commit does not say that nothing was recorded | Unknown | Did not run |
 
-Grants need a field when one of them has a condition on a field other than `context.time`, or a limit on a sum. Grants with no such condition whose only limit is a number of calls need none, so a source that fails does not stop them. If the failure means that the resource itself cannot be used, let your use return an error, which keeps the charge, or check it when you open the view and return `ViewUnavailable`.
+**These rows are for a single call.** In a [wait gate](#10-recheck-waits-streams-and-queued-effects) a committed permit does not yet mean that the use runs: a last judgment can still withhold it.
+
+Grants need a field when one of them has a condition on a field other than `context.time`, or a limit on a sum. Grants with no such condition whose only limit is a number of calls need none, so a source that fails does not stop a single call; a wait gate delivery is withheld, and its permit and charge stand. If the failure means that the resource itself cannot be used, let your use return an error, which keeps the charge, or check it when you open the view and return `ViewUnavailable`.
 
 A second call is a new decision with a new charge. Match on the cause of a refusal and do not parse its reason. The gate records no text of your view, your source or your use, and shows none of what the use returns.
 
@@ -245,7 +247,144 @@ cargo run --offline --locked -p handfest-pep --example resource_server
 cargo test --offline --locked -p handfest-pep --test resource_gate_tests --test resource_gate_order_tests --test resource_example_tests
 ```
 
-## 10. List and search your own resources
+## 10. Recheck waits, streams and queued effects
+
+A caller who waits for a message, reads a stream or has a send queued is allowed at the start and can lose the grant before anything happens. **One permit is never enough for what comes later.** `WaitGate` in `handfest-pep` takes a `ResourceGate` for itself and decides every event anew.
+
+```rust
+use handfest_pep::{
+    Attempt, Event, Outcome, Registering, ServerRevocations, SystemMonotonicClock, WaitGate, WaitLimits,
+};
+
+// Once: the numbers and the lifetime have no default. The maximum revocation age is one second.
+let limits = WaitLimits::new(10_000, 20, 3_600)?;
+let monotonic = SystemMonotonicClock::new();
+let mut waits = WaitGate::new(gate, monotonic, limits, ServerRevocations::StoredOnly);
+
+// The caller starts to wait. `call` names the watched resource, here `mailbox/pilot/inbox/`.
+let Registering { outcome, ended } = waits.register(call);
+wake(ended);
+let Ok(id) = outcome else {
+    return Ok(deny());
+};
+
+// For each event that arrives for this registration:
+let event = Event { resource_id: "mailbox/pilot/inbox/17", blinding };
+let Attempt { outcome, ended } = waits.deliver(id, event, open, use_view);
+wake(ended);
+match outcome {
+    Outcome::Used { used, record } => { /* `used` is what your use returned */ }
+    not_shown => log(not_shown),
+}
+
+// At least once in each maximum revocation age:
+wake(waits.check(|_| fresh_blinding()).ended);
+```
+
+`open` and `use_view` are those of [section 9](#9-enforce-on-your-own-resource). A registration permits nothing and charges nothing, and one that opens records nothing. It binds the caller, the chain, one action and one watched resource. A watched ID that ends in `/` covers every ID that begins with it, and any other covers itself alone. The grants and the trust policy must cover the watched ID itself: a grant `ON message "mailbox/pilot/inbox/*"` covers `mailbox/pilot/inbox/`.
+
+* **A wait or a stream** is one `deliver` for each event. Each has its own receipt and its own charge.
+* **A queued effect that cannot be taken back**, such as a send, is one `handoff`. It is attempted at most once.
+* **An idle caller** is rechecked by `check`, which discloses and charges nothing.
+
+### The order of a delivery
+
+| Step | What stops it | Recorded | Charged | The registration |
+| --- | --- | --- | --- | --- |
+| 1. Look up | The registration is unknown or has ended | Nothing | Nothing | |
+| 2. Clocks | Its lifetime has passed, or a clock went back | Nothing | Nothing | Ends. A clock that went back ends all |
+| 3. Watched resource | The event's resource is outside it | Nothing | Nothing | Stays |
+| 4. Revocation source | It cannot answer, or its answer is too old or states a later time than your wall clock | Nothing | Nothing | Stays |
+| 5. Resource gate | Any refusal in [its order](#the-order) | The denial | Nothing | Ends on a standing refusal, stays on an event refusal |
+| 6. Last judgment | See below | The permit | As the receipt says | Ends on a cancellation, its lifetime, a clock that went back or a standing refusal. Stays otherwise |
+| 7. Use | Nothing any more. It runs once | | | Stays |
+
+**The last judgment comes after the commit.** It withholds the use if the registration was cancelled, its lifetime has passed, a clock went back, a reading of the revocations has grown too old or your fact source failed. It also asks the gate's whole judgment once more, on exactly what the committing transaction read and at the present time. It records nothing: a refusal found here has no receipt in the ledger, and **the charge of the withheld permit stands**.
+
+A handoff follows the same order. It ends its registration as soon as the resource gate has been asked, whatever the outcome, and also if your code panics.
+
+### What each result means
+
+| Result | Recorded | Charged | Your use |
+| --- | --- | --- | --- |
+| `NotAttempted` | Nothing | Nothing | Did not run |
+| `Refused` | The denial, with its reason | Nothing | Did not run |
+| `LedgerUnknown` | **Unknown** | Unknown | Did not run |
+| `Withheld` | The permit | As the receipt says. There is no refund | Did not run |
+| `Used` | The permit | As the receipt says | Ran once, with its own success or error |
+
+**No receipt shows that anything was delivered or sent.** The ledger does not tell a withheld permit from a used one, or from one whose host stopped before the use.
+
+A refusal is of one of two kinds.
+
+* **A standing refusal ends the registration for good:** the tenant, the grants or their proofs, a revocation, the trust policy, or an exhausted limit on the number of calls. A limit on calls [over a period](../reference/windowed-limits.md) counts too, although it admits calls again later: the caller then registers again.
+* **An event refusal leaves a wait open:** the event's resource, its facts, a condition, a limit on a sum, also over a period, or a resource that could not be opened.
+
+**Every ending is reported once.** `register`, `deliver`, `handoff` and `check` each return every registration that has ended and was not yet reported, with the cause. `EndCause::Refused` has its denial in the ledger, and `EndCause::Unrecorded` has none that is known. A cancellation answers for itself and is not listed.
+
+### How soon a revocation counts
+
+* **Before the commit.** A revocation that is in effect and was recorded before the committing transaction took the ledger's lock refuses the delivery, at any configured age.
+* **At the use.** No use starts on a reading of the revocations that is older than the maximum revocation age. The default is one second, and no smaller value is accepted. The limit on whole seconds below applies.
+* **A passed window.** No use starts when, at the last judgment, a grant has expired, a revocation that the transaction read has taken effect or an observation is no longer current.
+* **An idle wait** ends at the first check after the revocation is recorded and in effect. If the check can read the ledger and you check at least once in each maximum revocation age, that is within this age and the duration of one check.
+
+These limits remain:
+
+* A revocation that is recorded after the committing transaction does not stop that delivery. The use still starts within the maximum revocation age. How long it runs is up to you.
+* A revocation that your revocation source learns of after it answered does not stop that delivery.
+* A revocation that nobody recorded or reported is not seen, and a wrong reading time from your source is believed.
+* A pause of the host between the last judgment and the first instruction of the use is not seen.
+* A wait gate serves one call at a time. While one observation or use runs, or your revocation source answers, no other registration is checked.
+* The wall clock counts whole seconds, so the age of an answer from a cache, and any age across a suspend, can be understated by less than one second.
+* Two wrong clocks that agree are not detected.
+* Under a [limit over a period](../reference/windowed-limits.md#what-a-decision-costs) the ledger counts its receipts after it has read the clock. On a ledger so large that this takes longer than the maximum revocation age, every delivery is charged and then withheld. Raise the age or start a new ledger.
+
+### Clocks and contact
+
+**Age is the greater of two elapsed times,** one on the wall clock and one on the monotonic clock. A monotonic clock can stand still while the host is suspended, and the wall clock can be set. The age of the stored revocations counts from the clock reading inside the committing transaction. The age of your source's answer counts on the wall clock from the time that the answer states, and on the monotonic clock from the moment the wait gate asked. An elapsed time that cannot be computed is over every bound.
+
+**A clock that goes back ends every registration.** Nothing opens and nothing is used while a clock reads below the highest value seen.
+
+**Lost contact stops delivery and ends no wait.** A ledger error, a revocation source that cannot answer, a resource that cannot be opened and a fact source that fails each prevent the use. Unlike a single call, a delivery is withheld when the fact source fails also where no grant needs a fact. The registration stays open until its lifetime ends it. The wait gate keeps no event and delivers nothing later: offer the event again, and it is decided and charged from the start.
+
+**A revocation from your source is remembered.** A revocation is permanent, so every one that an answer has given stays in force for the life of the wait gate. This includes one from an answer that was refused as too old. A later answer that leaves it out restores nothing.
+
+**A check goes on without the source.** It reads the stored revocations once, without the ledger's exclusive lock, and judges on what it could read. It reports a failed source and a failed ledger in two fields. If the stored revocations cannot be read, it judges nothing. If a denial cannot be recorded, the registration ends all the same.
+
+### The point of no return
+
+**Once the use has started, nothing in Handfest can stop it or take it back.** A cancellation that arrives then says so with `use_may_be_running`. Only your server can know whether the effect of a handoff happened. If your host stops during the use, the ledger does not tell, and Handfest repeats nothing.
+
+`Canceller` cancels from any thread. It does not wait for the ledger or for a delivery in progress, and it writes no record. A caller can cancel only what they registered. For another caller's registration they get the answer for an unknown one.
+
+### Your duties to the wait gate
+
+The [duties to the gate](#your-duties-to-the-gate) hold for every delivery. These come on top, and the wait gate cannot check them.
+
+* **Check at least once in each maximum revocation age,** and at once after a suspend. `next_due` gives the time on your monotonic clock.
+* **Bound every observation, every use and every answer of your revocation source,** so that checks can run. A source that cannot answer in time says so.
+* **Cancel a registration when its session ends** or its authentication does.
+* **Wake the callers whose registrations ended.** Every call returns them.
+* **Offer only events of the watched resource,** and one event in each delivery. Disclose that event and no other.
+* **Show the caller no difference between a withheld event and none.** The difference would tell them that something arrived.
+* **Never disclose a withheld event without a new delivery.**
+* **Answer from the revocation source with its whole set,** authenticated by you, and never only with the news.
+* **State the time of the original reading,** also for an answer from a cache.
+* **Supply two honest clocks** that return at once and never wait for the view or the ledger. Both run inside the ledger's transaction.
+* **Keep the whole effect of a handoff inside its use.**
+* **Build a new wait gate after a change** of the trust policy or the definition, and have callers register again.
+
+### Example of a waiting caller
+
+[`examples/wait_server`](../../crates/handfest-pep/examples/wait_server/main.rs) shows two deliveries, a revocation before the third event, a check that ends an idle wait and a queued send that stays unsent. It opens no connection and prints no item.
+
+```bash
+cargo run --offline --locked -p handfest-pep --example wait_server
+cargo test --offline --locked -p handfest-pep --test wait_example_tests
+```
+
+## 11. List and search your own resources
 
 `ListGate` in `handfest-pep` is for a server that lists or searches rows that it owns: the messages of a folder, the objects under a prefix, the pull requests of a repository. The resource gate decides one operation on one resource and filters no rows. A server that lists through it gives every row to whoever may list.
 

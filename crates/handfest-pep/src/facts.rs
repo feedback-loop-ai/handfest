@@ -36,7 +36,7 @@ pub struct FactQuery<'a> {
 /// Every field the grants need is then unknown. A decision on one request refuses it. A
 /// [`ListGate`](crate::ListGate) leaves the row out that it asked about, and can still permit the
 /// list. Grants that need no field are decided as if the source had answered, so this alone does not
-/// stop their permit.
+/// stop their permit. A [`WaitGate`](crate::WaitGate) then withholds the use of that permit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FactsUnavailable;
 

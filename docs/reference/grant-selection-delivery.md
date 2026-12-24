@@ -192,7 +192,7 @@ The specification read HF-907 and HF-904 at `09dfeb0` and `cc90a34`. None of the
 | HF-203 | Both stories change `write.rs` (`record_ruling`, `judge_chain`, the module line and `Step::Begin`), `anchored.rs`, the exports of the ledger, core and pep `lib.rs`, and `engine.rs`. `anchored_select.rs` passes the hooks of `anchored.rs`. Add a new step of the single-chain transaction to `write_select.rs` too, or the two paths drift. Its contract must say that the host chooses the candidates. Read the merged security model, status page, CLI reference and receipt reference again |
 | HF-212 | A replay must report the choice behind a permit as incomplete, and a no match as not evaluated. The entry hash of both stays |
 | HF-206 | Windows must reach the one usage load in `write_select.rs` and `SelectionInputs::usage`. A selection still charges one chain |
-| HF-207 | The lookup of an earlier result belongs in `write_select.rs` before the choice. A retry never chooses again |
+| HF-207 | The lookup of an earlier result went into a transaction of its own, `write_operation.rs`, which shares the choice of `write_select.rs`. A retry never chooses again |
 | HF-907 | No approver code or statement changed here. Read the security model, status page and CLI reference again after the merge |
 | HF-904 | It edits the command's `main.rs` and the CLI reference. This story leaves `main.rs` and the first lines of that reference alone. Run its installer, hook and guidance checks. Their `check --chain` argument lists stay valid |
 | HF-911 | No prompt code or statement changed here. The existing statements stay |

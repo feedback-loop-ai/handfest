@@ -16,6 +16,23 @@ use rustix::termios::{
 use super::tmux_stream_identity::{admit_streams, Endpoint, StreamClass};
 use crate::prompt::PromptError;
 
+/// Words and character framing of the prompt that uses a snapshot.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Surface {
+    /// Noun of every stream and terminal diagnostic.
+    pub(crate) noun: &'static str,
+    /// Whether the image keeps the character size and parity that the terminal had.
+    pub(crate) keeps_framing: bool,
+}
+
+const POPUP: Surface = Surface {
+    noun: "popup",
+    keeps_framing: false,
+};
+
+/// Verifies the identity and direction of an input and an output without changing either.
+type Admission = fn(&OwnedFd, &OwnedFd) -> Result<(Endpoint, Endpoint), PromptError>;
+
 /// Character value that disables a special input code on this host.
 #[cfg(target_os = "linux")]
 const DISABLED_CODE: u8 = 0;
@@ -99,26 +116,48 @@ struct Saved {
 
 /// Original state of both streams on retained duplicates.
 pub(crate) struct StreamSnapshot {
+    surface: Surface,
     adapter: Arc<dyn DescriptorAdapter>,
     input: Saved,
     output: Saved,
 }
 
-fn stream_error(action: &str, err: Errno) -> PromptError {
-    PromptError::Io(format!("failed to {action} popup stream state: {err}"))
+impl Surface {
+    fn stream_error(self, action: &str, err: Errno) -> PromptError {
+        let noun = self.noun;
+        PromptError::Io(format!("failed to {action} {noun} stream state: {err}"))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn require_ordinary_discipline(self, attributes: &Termios) -> Result<(), PromptError> {
+        if attributes.line_discipline == 0 {
+            Ok(())
+        } else {
+            let noun = self.noun;
+            Err(PromptError::Io(format!(
+                "{noun} terminal does not use the ordinary line discipline"
+            )))
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    const fn require_ordinary_discipline(self, _attributes: &Termios) -> Result<(), PromptError> {
+        Ok(())
+    }
 }
 
 impl Saved {
     fn capture(
+        surface: Surface,
         adapter: &dyn DescriptorAdapter,
         fd: OwnedFd,
         endpoint: Endpoint,
     ) -> Result<Self, PromptError> {
-        let read_error = |err| stream_error("read", err);
+        let read_error = |err| surface.stream_error("read", err);
         let flags = adapter.flags(&fd).map_err(read_error)?;
         let attributes = if endpoint.class == StreamClass::Terminal {
             let attributes = adapter.attributes(&fd).map_err(read_error)?;
-            require_ordinary_discipline(&attributes)?;
+            surface.require_ordinary_discipline(&attributes)?;
             Some(attributes)
         } else {
             None
@@ -130,22 +169,6 @@ impl Saved {
             attributes,
         })
     }
-}
-
-#[cfg(target_os = "linux")]
-fn require_ordinary_discipline(attributes: &Termios) -> Result<(), PromptError> {
-    if attributes.line_discipline == 0 {
-        Ok(())
-    } else {
-        Err(PromptError::Io(
-            "popup terminal does not use the ordinary line discipline".to_string(),
-        ))
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-const fn require_ordinary_discipline(_attributes: &Termios) -> Result<(), PromptError> {
-    Ok(())
 }
 
 fn same_attributes(left: &Termios, right: &Termios) -> bool {
@@ -176,15 +199,17 @@ fn altering_input_modes() -> InputModes {
     modes
 }
 
-fn make_input_faithful(image: &mut Termios) {
+fn make_input_faithful(image: &mut Termios, keeps_framing: bool) {
     image.input_modes.remove(altering_input_modes());
     image
         .local_modes
         .remove(LocalModes::ICANON | LocalModes::ISIG | LocalModes::IEXTEN);
-    image
-        .control_modes
-        .remove(ControlModes::CSIZE | ControlModes::PARENB);
-    image.control_modes.insert(ControlModes::CS8);
+    if !keeps_framing {
+        image
+            .control_modes
+            .remove(ControlModes::CSIZE | ControlModes::PARENB);
+        image.control_modes.insert(ControlModes::CS8);
+    }
     image.special_codes[SpecialCodeIndex::VMIN] = 1;
     image.special_codes[SpecialCodeIndex::VTIME] = 0;
 }
@@ -207,19 +232,31 @@ fn make_output_faithful(image: &mut Termios) {
 }
 
 impl StreamSnapshot {
-    /// Verifies identity and direction, then records the originals without changing anything.
+    /// Records the streams of a popup. See [`Self::capture_for`].
     pub(crate) fn capture(
         adapter: Arc<dyn DescriptorAdapter>,
         input: OwnedFd,
         output: OwnedFd,
     ) -> Result<Self, CaptureRefused> {
-        let saved = admit_streams(&input, &output).and_then(|(source, sink)| {
-            let input = Saved::capture(adapter.as_ref(), input, source)?;
-            let output = Saved::capture(adapter.as_ref(), output, sink)?;
+        Self::capture_for(POPUP, admit_streams, adapter, input, output)
+    }
+
+    /// Verifies identity and direction, then records the originals without changing anything.
+    pub(crate) fn capture_for(
+        surface: Surface,
+        admission: Admission,
+        adapter: Arc<dyn DescriptorAdapter>,
+        input: OwnedFd,
+        output: OwnedFd,
+    ) -> Result<Self, CaptureRefused> {
+        let saved = admission(&input, &output).and_then(|(source, sink)| {
+            let input = Saved::capture(surface, adapter.as_ref(), input, source)?;
+            let output = Saved::capture(surface, adapter.as_ref(), output, sink)?;
             Ok((input, output))
         });
         match saved {
             Ok((input, output)) => Ok(Self {
+                surface,
                 adapter,
                 input,
                 output,
@@ -229,6 +266,10 @@ impl StreamSnapshot {
                 unchanged: Restored(()),
             }),
         }
+    }
+
+    pub(crate) const fn surface(&self) -> Surface {
+        self.surface
     }
 
     pub(crate) const fn input(&self) -> &OwnedFd {
@@ -250,8 +291,15 @@ impl StreamSnapshot {
     /// Interrupt byte that was active before any mode change, if signals were enabled.
     pub(crate) fn active_interrupt(&self) -> Option<u8> {
         let original = self.input.attributes.as_ref()?;
-        let code = original.special_codes[SpecialCodeIndex::VINTR];
-        (original.local_modes.contains(LocalModes::ISIG) && code != DISABLED_CODE).then_some(code)
+        let has_signals = original.local_modes.contains(LocalModes::ISIG);
+        self.enabled_code(SpecialCodeIndex::VINTR)
+            .filter(|_| has_signals)
+    }
+
+    /// Special character of the original settings, unless it was disabled there.
+    pub(crate) fn enabled_code(&self, index: SpecialCodeIndex) -> Option<u8> {
+        let code = self.input.attributes.as_ref()?.special_codes[index];
+        (code != DISABLED_CODE).then_some(code)
     }
 
     /// Image required while the prompt owns the streams. A shared terminal gets both halves.
@@ -259,7 +307,7 @@ impl StreamSnapshot {
         let mut image = saved.attributes.clone()?;
         silence_echo(&mut image);
         if saved.endpoint == self.input.endpoint {
-            make_input_faithful(&mut image);
+            make_input_faithful(&mut image, self.surface.keeps_framing);
         }
         if saved.endpoint == self.output.endpoint {
             make_output_faithful(&mut image);
@@ -269,7 +317,7 @@ impl StreamSnapshot {
 
     /// Applies both images and requires each one to read back exactly.
     pub(crate) fn configure(&self) -> Result<(), PromptError> {
-        let change_error = |err| stream_error("change", err);
+        let change_error = |err| self.surface.stream_error("change", err);
         for saved in [&self.input, &self.output] {
             self.adapter
                 .set_flags(&saved.fd, saved.flags | OFlags::NONBLOCK)
@@ -286,19 +334,20 @@ impl StreamSnapshot {
     /// Rechecks the identity and the complete effective image of both streams.
     pub(crate) fn require_configured(&self) -> Result<(), PromptError> {
         for saved in [&self.input, &self.output] {
-            let verify_error = |err| stream_error("verify", err);
+            let verify_error = |err| self.surface.stream_error("verify", err);
             let flags = self.adapter.flags(&saved.fd).map_err(verify_error)?;
             let mut faithful =
                 flags.contains(OFlags::NONBLOCK) && saved.endpoint.is_unchanged(&saved.fd);
             if let Some(image) = self.image(saved) {
                 let current = self.adapter.attributes(&saved.fd).map_err(verify_error)?;
-                require_ordinary_discipline(&current)?;
+                self.surface.require_ordinary_discipline(&current)?;
                 faithful &= same_attributes(&current, &image);
             }
             if !faithful {
-                return Err(PromptError::Io(
-                    "popup stream does not have the required faithful settings".to_string(),
-                ));
+                let noun = self.surface.noun;
+                return Err(PromptError::Io(format!(
+                    "{noun} stream does not have the required faithful settings"
+                )));
             }
         }
         Ok(())
@@ -311,7 +360,7 @@ impl StreamSnapshot {
         }
         self.adapter
             .discard_input(&self.input.fd)
-            .map_err(|err| stream_error("arm", err))
+            .map_err(|err| self.surface.stream_error("arm", err))
     }
 
     /// Attempts every restore, whatever failed before. [`Self::verify`] completes the proof.
@@ -344,7 +393,7 @@ impl StreamSnapshot {
                 .map(|current| faults.equal(current == saved.flags));
             faults.flags(result);
         }
-        faults.finish()
+        faults.finish(self.surface)
     }
 
     fn is_input_terminal(&self, saved: &Saved) -> bool {
@@ -362,8 +411,7 @@ pub(crate) struct Faults {
 
 impl Faults {
     fn fail(&mut self, detail: impl std::fmt::Display) {
-        self.failure
-            .get_or_insert_with(|| format!("popup stream restoration failed: {detail}"));
+        self.failure.get_or_insert_with(|| detail.to_string());
     }
 
     fn equal(&mut self, equal: bool) {
@@ -386,9 +434,12 @@ impl Faults {
         }
     }
 
-    fn finish(self) -> Restoration {
+    fn finish(self, surface: Surface) -> Restoration {
+        let noun = surface.noun;
         match self.failure {
-            Some(detail) => Restoration::Failed(detail),
+            Some(detail) => {
+                Restoration::Failed(format!("{noun} stream restoration failed: {detail}"))
+            }
             None if self.lost => Restoration::InputTerminalLost,
             None => Restoration::Verified(Restored(())),
         }

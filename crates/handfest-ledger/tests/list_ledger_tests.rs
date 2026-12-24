@@ -14,7 +14,7 @@ use handfest_core::receipt::ReceiptV2;
 use handfest_core::revocation::{DenyReason, RevocationTarget};
 use handfest_ledger::{
     AnchoredLedger, CheckpointWitness, LedgerCheckpoint, LedgerError, ListLedger, ListScreening,
-    Recorded, WitnessError, WitnessPolicy, WitnessProof,
+    Recorded, SqliteLedger, WitnessError, WitnessPolicy, WitnessProof,
 };
 
 #[expect(
@@ -241,6 +241,54 @@ fn a_thousand_candidates_are_judged_in_one_call_and_one_more_is_a_recorded_fault
     assert_eq!(refused.refusal.reason, "too_many_candidates");
     assert_eq!(recorded(&site).1, [1, 1]);
     site.audit().unwrap();
+}
+
+/// The list counts in the transaction that charges, at the time that it decides on, and returns what
+/// it counted, so that its receipt can be made again.
+#[test]
+fn hf206_a_list_holds_limits_over_a_period() {
+    fn decide(ledger: &mut impl ListLedger, inbox: &Inbox) -> Option<String> {
+        let recorded = inbox.decide(ledger).unwrap();
+        let receipt = match &recorded.outcome {
+            ListRuling::Permit { receipt, .. } => receipt,
+            ListRuling::Refused { refused, .. } => &refused.receipt,
+        };
+        let state = state(&recorded, receipt);
+        let again = authorize_list(&inbox.question(), &inbox.candidates, &state);
+        assert!(again.unwrap() == recorded.outcome);
+        match recorded.outcome {
+            ListRuling::Permit { .. } => None,
+            ListRuling::Refused { refused, .. } => Some(refused.refusal.reason),
+        }
+    }
+    let rows = "4.0 rows sum(message.count) in any 30 seconds";
+    for (limit, refused) in [
+        ("2 calls in any 30 seconds", "profile_calls_exhausted"),
+        (rows, "profile_sum_exceeded"),
+    ] {
+        for (is_witnessed, is_upgraded) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let site = Site::new();
+            if is_upgraded {
+                drop(site.plain());
+                SqliteLedger::upgrade(&site.ledger, &common::UnverifiedStandIn).unwrap();
+            }
+            for (after, reason) in [(0, None), (10, None), (30, Some(refused)), (31, None)] {
+                let mut inbox = Inbox::limited([limit; 2]);
+                inbox.now = NOW + after;
+                let decided = if is_witnessed {
+                    decide(&mut site.strict(), &inbox)
+                } else {
+                    decide(&mut site.plain(), &inbox)
+                };
+                assert_eq!(decided.as_deref(), reason, "{limit} after {after} s");
+            }
+            let (receipts, calls, _) = recorded(&site);
+            assert_eq!((receipts, calls), (4, vec![3, 3]));
+            common::audited(&site.ledger).unwrap();
+        }
+    }
 }
 
 /// What a replay reads again: the recorded state of one call.

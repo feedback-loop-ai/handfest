@@ -13,7 +13,7 @@ mod list_cases;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cases::{key, proof, END, NOW};
-use handfest_core::ast::{encode_lower_hex, ActorDecl, Decimal, Scalar};
+use handfest_core::ast::{encode_lower_hex, ActorDecl, Decimal, Quota, Scalar};
 use handfest_core::gate::{
     admit_row, judge_row, DenyReason, ListCause, ListDescription, ListDescriptionError as Shape,
     ListPage, ListRequestError as Request, ListRuling, ListSourceFault, ListTerms, Preparation,
@@ -913,6 +913,119 @@ fn a_page_over_a_limit_is_refused_whole_and_a_smaller_one_passes() {
             matches!(crowded.rule(), ListRuling::Refused { left_out, .. } if left_out.len() == 1)
         );
     }
+}
+
+/// A limit over a period reads what still counts in it, and unknown usage refuses the page.
+#[test]
+fn hf206_a_page_is_held_to_limits_over_a_period() {
+    let limits = "LIMIT 2 calls in any 1 hour\n  AND 5.0 rows sum(message.count) in any 1 hour\n  AND 7.0 USD sum(message.cost) in any 1 day";
+    let case = Listing::new(&[ALL, &grant(limits)], numbered(4));
+    let used = |calls: Option<u64>, rows: Option<&str>, cost: Option<&str>| {
+        case.changed(|case| {
+            let id = case.id(1);
+            let limits = case.chain[1].ast.limits().to_vec();
+            let window = |at: usize| limits[at].window().unwrap();
+            if let Some(calls) = calls {
+                case.usage.set_window_calls(id, window(0), calls);
+            }
+            for (at, unit, field, amount) in [(1, "rows", COUNT, rows), (2, "USD", COST, cost)] {
+                if let Some(amount) = amount {
+                    let amount = Decimal::parse(amount).unwrap();
+                    case.usage
+                        .set_window_sum(id, unit, field, window(at), amount);
+                }
+            }
+        })
+    };
+    let zero = Some("0.0");
+    let fits = used(Some(1), Some("1.0"), Some("1.0"));
+    assert_eq!(fits.names().len(), 4);
+    let (receipt, ..) = fits.permit();
+    let totals = vec![
+        "6.0 USD message.cost".into(),
+        "4.0 rows message.count".into(),
+    ];
+    assert_eq!(fits.charges(&receipt)[1], (1, totals));
+    for (what, case, code, reason) in [
+        (
+            "calls",
+            used(Some(2), zero, zero),
+            21,
+            "profile_calls_exhausted",
+        ),
+        (
+            "rows",
+            used(Some(0), Some("1.000000000000000001"), zero),
+            28,
+            "profile_sum_exceeded",
+        ),
+        (
+            "cost",
+            used(Some(0), zero, Some("1.000000000000000001")),
+            28,
+            "profile_sum_exceeded",
+        ),
+        (
+            "unknown calls",
+            used(None, zero, zero),
+            21,
+            "profile_calls_exhausted",
+        ),
+        (
+            "unknown rows",
+            used(Some(0), None, zero),
+            28,
+            "profile_sum_exceeded",
+        ),
+        (
+            "unknown cost",
+            used(Some(0), zero, None),
+            28,
+            "profile_sum_exceeded",
+        ),
+    ] {
+        assert_refused(what, &case.denial(), code, reason);
+    }
+
+    // A field under a lifetime limit and one over a period is held to both and charged once.
+    let limits = "LIMIT 9.0 USD sum(message.cost)\n  AND 7.0 USD sum(message.cost) in any 1 day";
+    let case = Listing::new(&[&grant(limits)], numbered(4));
+    let used = |lifetime: &str, period: &str| {
+        case.changed(|case| {
+            let id = case.id(0);
+            let mut windows = case.chain[0].ast.limits().iter().filter_map(Quota::window);
+            let window = windows.next().unwrap();
+            let [lifetime, period] = [lifetime, period].map(|text| Decimal::parse(text).unwrap());
+            case.usage.set_sum(id, "USD", COST, lifetime);
+            case.usage.set_window_sum(id, "USD", COST, window, period);
+        })
+    };
+    let fits = used("3.0", "1.0");
+    let (receipt, ..) = fits.permit();
+    assert_eq!(
+        fits.charges(&receipt),
+        [(1, sums(&["6.0 USD message.cost"]))]
+    );
+    for (what, case) in [
+        ("lifetime", used("3.000000000000000001", "1.0")),
+        ("period", used("3.0", "1.000000000000000001")),
+    ] {
+        assert_refused(what, &case.denial(), 28, "profile_sum_exceeded");
+    }
+
+    // The field of such a sum must agree between the actions of a row, as for a lifetime sum.
+    let odd = Mail::new("a", "1").with(DATE, COST, dec("0.0"));
+    let limit = grant("LIMIT 9.0 USD sum(message.cost) in any 1 hour");
+    let mut case = Listing::new(&[&limit], vec![odd]);
+    let (id, window) = (case.id(0), case.chain[0].ast.limits()[0].window().unwrap());
+    case.usage
+        .set_window_sum(id, "USD", COST, window, Decimal::ZERO);
+    let cause = RowCause::SumDisagrees {
+        field: COST.into(),
+        first: action(CODE),
+        other: action(DATE),
+    };
+    assert_eq!(case.hidden(), [("a".to_string(), cause)]);
 }
 
 #[test]

@@ -170,8 +170,8 @@ impl<'a> ListClear<'a> {
         let limits = chain.iter().flat_map(|vm| vm.ast.limits());
         let summed: BTreeSet<&str> = limits
             .filter_map(|limit| match limit {
-                Quota::Calls(_) => None,
-                Quota::Sum { field, .. } => Some(field.as_str()),
+                Quota::Calls(_) | Quota::WindowCalls { .. } => None,
+                Quota::Sum { field, .. } | Quota::WindowSum { field, .. } => Some(field.as_str()),
             })
             .collect();
         Self {
