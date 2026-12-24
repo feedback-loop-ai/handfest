@@ -50,7 +50,7 @@ Keep these rules in mind when you choose the terms:
 
 * **One grant with both actions and one call limit counts appends as claims.** That is why there are two.
 * **A limit is for the lifetime of the grant,** unless its text names a [period](../reference/windowed-limits.md). `LIMIT 100 calls` with `AND 2 calls in any 1 hour` below it gives two claims in every hour and 100 in all.
-* **A parent's call limit counts the calls of all its children, appends included.** It also obliges every child to carry a call limit that is no higher. So 100 calls bound all hosts below this operator together.
+* **A parent's call limit counts the calls of all its children, appends included.** It also obliges every child to carry a call limit that is no higher. A limit over a period alone does not satisfy that: a child with only `LIMIT 2 calls in any 1 hour` is refused. So 100 calls bound all hosts below this operator together.
 * **Each action that a grant allows applies to every resource of its kind that the grant selects.** A grant for view and cancel over two realms allows both in both. Different actions for different realms take separate grants.
 
 What the host is then refused:
