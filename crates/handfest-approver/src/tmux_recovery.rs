@@ -485,15 +485,24 @@ mod tests {
             ("incomplete", vec![&whole[..16]], "B"),
             ("foreign", vec![&[b'B'; 17][..]], "B"),
         ] {
-            let (attempt, clock) = claimed_on_controlled_clock();
+            let (mut attempt, clock) = claimed_on_controlled_clock();
+            let [due, late] = [(); 2].map(|()| Arc::new(AtomicBool::new(false)));
+            let (source, is_due, was_seen) = (clock.clone(), Arc::clone(&due), Arc::clone(&late));
+            let end = attempt.limit.ns();
+            attempt.clock = clock.watched(move |_| {
+                if is_due.load(Ordering::SeqCst) {
+                    source.set_ns(end);
+                    was_seen.store(true, Ordering::SeqCst);
+                }
+            });
             let child = untouched(&attempt);
             let lock = attempt.paths.root().join("control");
             child.parent.send(&prelude(attempt.limit.ns(), &lock));
             assert_eq!(child.parent.receive(17).len(), 17, "{label}");
-            clock.set_ns(attempt.limit.ns());
-            // Several samples behind the deadline end the timely wait.
-            let seen = clock.samples();
-            eventually("late sample", || clock.samples() > seen);
+            // The next sample is itself the first one at the deadline. It ends the timely wait, and
+            // none need follow it.
+            due.store(true, Ordering::SeqCst);
+            eventually("late sample", || late.load(Ordering::SeqCst));
             std::thread::sleep(POLL_INTERVAL * 4);
             for part in parts {
                 child.parent.send(part);
