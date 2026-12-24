@@ -254,7 +254,7 @@ No further false sentence was found. That is not proof that none exists.
 
 ## Joined with the stories before it
 
-The story was joined with HF-204, HF-211 and HF-911 and with the last corrections of HF-207. Its results, coverage and guard trials above are those of the story alone, at the named revisions. On the joined tree the 77 cases of `hf210` pass, and so do the document checks of every story.
+The story was joined with HF-204, HF-211 and HF-911 and with the last corrections of HF-207. Its results, coverage and guard trials above are those of the story alone, at the named revisions. On the joined tree the 78 cases of `hf210` pass, and so do the document checks of every story.
 
 | Story | Settled |
 | --- | --- |
@@ -273,6 +273,7 @@ A review found that `dispatch` trusted an earlier `admit` to have made the inten
 | No bound in `draft.rs` on the subject, the body, the number of attachments, an attachment name or a media type, one at a time, while the decoder keeps its own | the same |
 | Decoder: the format name alone, or trailing bytes alone, while the comparison with its own encoding stays | `draft_cases::the_decoder_accepts_only_what_the_encoder_writes` |
 | `admit` syncs only an intent that it published itself | `retry_cases::an_intent_that_is_not_durable_is_not_sent` |
+| The attempt that loses the claim reports unknown although an outcome is recorded | `retry_cases::an_attempt_that_loses_the_claim_reads_the_recorded_outcome` |
 | The sync after an outcome is put in place | `retry_cases::an_outcome_that_is_not_durable_is_reported` |
 | Fewer characters allowed in a local part, a domain or a media type | `draft_cases::every_allowed_character_is_accepted` |
 

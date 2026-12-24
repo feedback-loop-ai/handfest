@@ -410,7 +410,25 @@ fn an_attempt_that_loses_the_claim_is_told_unknown() {
     assert_eq!(world.recorded(), (1, 1, vec![1]));
 }
 
-/// The provider answered and the host cannot keep it. It says so, and never sends again.
+/// An attempt that holds the permit loses the claim to one that finishes. It reports what that one
+/// recorded.
+#[test]
+fn an_attempt_that_loses_the_claim_reads_the_recorded_outcome() {
+    let (world, mut provider) = (World::new(), FakeProvider::accepting());
+    let operation = world.admitted(&Message::sample());
+    let mut winner = FakeProvider::accepting();
+    let ended = world.dispatch(&operation, &mut provider, |step| {
+        assert!(step != Step::Claimed);
+        if step == Step::Authorized {
+            let first = world.dispatch(&operation, &mut winner, |_| {});
+            assert_eq!(first.unwrap(), Outcome::Accepted);
+        }
+    });
+    assert_eq!(ended.unwrap(), Outcome::Accepted);
+    assert_eq!((provider.calls.len(), winner.calls.len()), (0, 1));
+    assert_eq!(world.recorded(), (1, 1, vec![1]));
+}
+
 /// The outcome is in place and its directory was not synced. The caller is told so, and a later
 /// attempt reads the true answer.
 #[test]
@@ -432,6 +450,7 @@ fn an_outcome_that_is_not_durable_is_reported() {
     assert_eq!(world.recorded(), (1, 1, vec![1]));
 }
 
+/// The provider answered and the host cannot keep it. It says so, and never sends again.
 #[test]
 fn an_unwritable_outcome_is_not_sent_again() {
     let (world, mut provider) = (World::new(), FakeProvider::accepting());
