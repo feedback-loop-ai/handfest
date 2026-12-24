@@ -256,11 +256,14 @@ Six independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd
 | No page said what happens to a wait on a folder that no mailbox has | The format page, and `wait.unknown-folder` |
 | The fixture listed the words of the parts twice | `Part::named` is their one home |
 | No page said that a message ID must show neither a count nor the time of arrival. A server that numbers its messages shows a caller of codes the gap where a hidden one lies | A duty and a limit in the suite page, and a sentence in the security model. The published IDs are random |
+| No case asked for an address that is only close to one of a mailbox, so a server that drops dots, or that falls back to the parent domain, passed | `id.near`, in reads, lists, waits and subscriptions |
+| Some rules of the address form were in the Rust tests only | `id.form` |
+| Only callers of codes asked for references alone | `list.code-only` also asks with the grants for everything, for headers and for bodies |
 | Two rules of the wire were in the adapters and in no page: a word written as an object, and an optional member written as `null` | The format page, and a test of the second in `adapters.rs` |
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 120 cases with 731 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 122 cases with 773 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 

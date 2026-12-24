@@ -250,9 +250,11 @@ fn accepted_spellings_decide_once_and_others_never() {
         ("id.literal", 4, "bad_request", bad),
         ("id.quoted", 4, "bad_request", bad),
         ("id.unicode", 4, "bad_request", bad),
+        ("id.form", 19, "bad_request", bad),
         ("id.names", 25, "bad_request", bad),
         ("id.alias", 5, unresolved, REFUSED),
         ("id.unknown", 4, unresolved, REFUSED),
+        ("id.near", 20, unresolved, REFUSED),
         ("id.other-tenant", 9, unresolved, REFUSED),
     ] {
         for run in both(id) {
