@@ -1,0 +1,54 @@
+{
+  "schema": "handfest.trust-policy/v1",
+  "tenancy": "multi",
+  "rules": [
+    {
+      "tenant": "acme",
+      "resource_kind": "folder",
+      "resource_pattern": "mailbox/m-alpha/*",
+      "actions": ["mail.message.search"],
+      "owners": ["ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a"],
+      "require": []
+    },
+    {
+      "tenant": "acme",
+      "resource_kind": "message",
+      "resource_pattern": "mailbox/m-alpha/*",
+      "actions": ["mail.body.read", "mail.code.read", "mail.headers.read", "mail.ref.read"],
+      "owners": ["ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a"],
+      "require": []
+    },
+    {
+      "tenant": "acme",
+      "resource_kind": "folder",
+      "resource_pattern": "mailbox/m-bravo/*",
+      "actions": ["mail.message.search"],
+      "owners": ["ed25519:138a3193cfeed62339fb9b1fb3b0f428571568c02da65e271739da12efa179f6"],
+      "require": []
+    },
+    {
+      "tenant": "acme",
+      "resource_kind": "message",
+      "resource_pattern": "mailbox/m-bravo/*",
+      "actions": ["mail.body.read", "mail.code.read", "mail.headers.read", "mail.ref.read"],
+      "owners": ["ed25519:138a3193cfeed62339fb9b1fb3b0f428571568c02da65e271739da12efa179f6"],
+      "require": []
+    },
+    {
+      "tenant": "acme",
+      "resource_kind": "folder",
+      "resource_pattern": "mailbox/m-cedar/*",
+      "actions": ["mail.message.search"],
+      "owners": ["ed25519:ce9986f3a64c16ff4e3003c14dcce6307b0619af5fba884e5e1073f7a6587da1"],
+      "require": []
+    },
+    {
+      "tenant": "acme",
+      "resource_kind": "message",
+      "resource_pattern": "mailbox/m-cedar/*",
+      "actions": ["mail.body.read", "mail.code.read", "mail.headers.read", "mail.ref.read"],
+      "owners": ["ed25519:ce9986f3a64c16ff4e3003c14dcce6307b0619af5fba884e5e1073f7a6587da1"],
+      "require": []
+    }
+  ]
+}
