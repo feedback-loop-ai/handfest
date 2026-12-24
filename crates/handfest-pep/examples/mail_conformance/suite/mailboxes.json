@@ -1,0 +1,104 @@
+{
+  "mailboxes": [
+    {"id": "m-alpha", "tenant": "acme", "address": "pilot@example.org"},
+    {"id": "m-bravo", "tenant": "acme", "address": "second@example.net"},
+    {"id": "m-cedar", "tenant": "acme", "address": "post@xn--bcher-kva.example.org"},
+    {"id": "m-delta", "tenant": "beta", "address": "pilot@example.net"}
+  ],
+  "aliases": [
+    {"address": "helpdesk@example.org", "target": "m-alpha"},
+    {"address": "pilot.alias@example.net", "target": "m-bravo"}
+  ],
+  "folders": ["archive", "inbox"],
+  "worlds": {
+    "first": {
+      "m-alpha": [
+        {"id": "wm5moud08vl0", "folder": "inbox", "sender_name": "Sender QZE7UAJDOKVN", "sender": "qzt6vxbtznab@example.net", "recipient_name": "Reader QZTGMMMNETIU", "subject": "Notice QZ0864TPVWHL", "date": "Tue, 24 Nov 2026 QZZBQANDUNI3", "body": "QZ3BZDCSOWMX is the synthetic text of one stored message, longer than its preview.", "code": "QZYVZXJ4", "dmarc": "pass"},
+        {"id": "hv6q2017bea4", "folder": "inbox", "sender_name": "Sender QZEIR9JXH4GL", "sender": "qz21p2gcmr7z@example.org", "recipient_name": "Reader QZLOVE3XDZ1J", "subject": "Notice QZIXEKW4V4YV", "date": "Tue, 24 Nov 2026 QZT8QWFY4TIN", "body": "QZ1ZLLSNOQ1J is the synthetic text of one stored message, longer than its preview.", "code": "QZ9", "dmarc": "pass"},
+        {"id": "cc3nq0aa1ub6", "folder": "inbox", "sender_name": "Sender QZXRJXAHWG0Y", "sender": "qz8jxl9pnqdo@example.org", "recipient_name": "Reader QZ1NR4P7PK84", "subject": "Notice QZGPB08KKEFL", "date": "Tue, 24 Nov 2026 QZAZ7KJ6BOVC", "body": "QZWJV10OPI2P is the synthetic text of one stored message, longer than its preview.", "code": "QZNJTFJI", "dmarc": "pass"},
+        {"id": "eijummc99e1b", "folder": "archive", "sender_name": "Sender QZVYPUOAZLHF", "sender": "qzcdn7n9u586@example.org", "recipient_name": "Reader QZARA01LCF9J", "subject": "Notice QZ6YKSGLT3Y3", "date": "Tue, 24 Nov 2026 QZRWJ8N8SOSK", "body": "QZRIVYOYM5LE is the synthetic text of one stored message, longer than its preview.", "code": "QZYJZXYW", "dmarc": "pass"},
+        {"id": "n64m9z7n219c", "folder": "inbox", "sender_name": "Sender QZ0A8HIO4E9G", "sender": "qz0hkw2dbhe4@example.org", "recipient_name": "Reader QZWDP427P4FZ", "subject": "Notice QZDRHLWRB6PO", "date": "Tue, 24 Nov 2026 QZ1FDEFM9YGO", "body": "QZNINL6Z7RFT is the synthetic text of one stored message, longer than its preview.", "code": "QZAD4KM8MZ2C", "dmarc": "pass"},
+        {"id": "fa86ojl7biac", "folder": "inbox", "sender_name": "Sender QZ1GVQTQAWZR", "sender": "qzc9sbh5r3h8@example.org", "recipient_name": "Reader QZZMY21IFBYK", "subject": "Notice QZN6AYNJYP58", "date": "Tue, 24 Nov 2026 QZK51KA02RH9", "body": "QZUOZ8SVU2E7 is the synthetic text of one stored message, longer than its preview.", "code": "https://example.net/signin/QZNJHOXR84R2", "dmarc": "pass"},
+        {"id": "trbzfx8d6ymc", "folder": "inbox", "sender_name": "Sender QZNTUQ5U4SXV", "sender": "qzq90zgwrfkz@example.org", "recipient_name": "Reader QZP3AUMGC6JZ", "subject": "Notice QZVS7HN5707C", "date": "Tue, 24 Nov 2026 QZQNUL3PIHG9", "body": "QZLNF16PWJS3 is the synthetic text of one stored message, longer than its preview.", "code": "QZCIOI1F", "dmarc": "fail"},
+        {"id": "k68i7akghqqc", "folder": "inbox", "sender_name": "Sender QZI4BMGS3FPD", "sender": "qzdcjck9x8ww@example.org", "recipient_name": "Reader QZ243CMBB9A3", "subject": "Notice QZLE808EPP87", "date": "Tue, 24 Nov 2026 QZCQILX6F4GG", "body": "QZG16EDCK405 is the synthetic text of one stored message, longer than its preview.", "code": "QZRF", "dmarc": "pass"},
+        {"id": "g5hnx3tv5uqi", "folder": "inbox", "sender_name": "Sender QZO54XERPPVA", "sender": "qza5elgztsph@example.org", "recipient_name": "Reader QZ73KNBMMPS5", "subject": "Notice QZJVPNCLVX7U", "date": "Tue, 24 Nov 2026 QZLVPV32ODXV", "body": "QZYL9NXCLJVH is the synthetic text of one stored message, longer than its preview.", "code": "Your word is QZI5816MGQ07", "dmarc": "pass"},
+        {"id": "d325afzvaa4n", "folder": "inbox", "sender_name": "Sender QZXCOETS28AX", "sender": "qzm3naiurnoz@example.org", "recipient_name": "Reader QZX4BJ9QQTTX", "subject": "Notice QZU1HUVW3MR7", "date": "Tue, 24 Nov 2026 QZSU7MDENLPM", "body": "QZG3PN3W239T is the synthetic text of one stored message, longer than its preview.", "dmarc": "pass"},
+        {"id": "r1uaryre9e3t", "folder": "inbox", "sender_name": "Sender QZRYANGXQADK", "sender": "qzspzpinwngz@example.org", "recipient_name": "Reader QZJ182NH9ZBZ", "subject": "Notice QZY191JVQ8YP", "date": "Tue, 24 Nov 2026 QZZXJUJCNNBV", "body": "QZQXMW6LVXUA is the synthetic text of one stored message, longer than its preview.", "code": "QZUWSSYX6PCX5", "dmarc": "pass"}
+      ],
+      "m-bravo": [
+        {"id": "mu99k47o5c98", "folder": "inbox", "sender_name": "Sender QZTKRFOAH0FC", "sender": "qz7a6creg2r7@example.org", "recipient_name": "Reader QZFPSZ7RRQW0", "subject": "Notice QZVDL2Q3BURM", "date": "Tue, 24 Nov 2026 QZV92M416EWE", "body": "QZVOJTQWWT7L is the synthetic text of one stored message, longer than its preview.", "code": "QZVJ4XT3", "dmarc": "pass"}
+      ]
+    },
+    "paired-a": {
+      "m-alpha": [
+        {"id": "5m5asc6ca0q3", "folder": "inbox", "sender_name": "Sender QZG9650XMYGK", "sender": "qzo12fv5ax8j@example.org", "recipient_name": "Reader QZJ9H4Q8XGRY", "subject": "Notice QZP31BP4E1NG", "date": "Tue, 24 Nov 2026 QZBUKEPOZCPW", "body": "QZO0MX6E9ZC5 is the synthetic text of one stored message, longer than its preview.", "code": "QZFGG8JH", "dmarc": "pass"},
+        {"id": "ptfbrksxjwxl", "folder": "inbox", "sender_name": "Sender QZF1IFVOUH8K", "sender": "qzdgdwghvehq@example.org", "recipient_name": "Reader QZZSPY2LYSR2", "subject": "Notice QZE16YZ2UFK7", "date": "Tue, 24 Nov 2026 QZAFD7XNARBB", "body": "QZHHTINS1GH5 is the synthetic text of one stored message, longer than its preview.", "code": "https://example.net/QZ1QDI0SBP5O", "dmarc": "pass"},
+        {"id": "3mdka4jxnpgq", "folder": "inbox", "sender_name": "Sender QZAIUPLJX0KD", "sender": "qziajkerbd40@example.org", "recipient_name": "Reader QZ63JIIHEMKB", "subject": "Notice QZN7ARUDYQ3D", "date": "Tue, 24 Nov 2026 QZ2JCB0JI0GM", "body": "QZ0CQ5ZSXBLL is the synthetic text of one stored message, longer than its preview.", "code": "QZBTQ3IF", "dmarc": "pass"},
+        {"id": "m7dh4nn72ldv", "folder": "inbox", "sender_name": "Sender QZHRM1RPUA6U", "sender": "qzp4k7yaxkh0@example.org", "recipient_name": "Reader QZUFB97EZVYI", "subject": "Notice QZW2U7ZS2TGU", "date": "Tue, 24 Nov 2026 QZOWQ91O787N", "body": "QZUB4IPUFEM3 is the synthetic text of one stored message, longer than its preview.", "code": "QZ8XDW7C", "dmarc": "pass"},
+        {"id": "aierbuz2gkmv", "folder": "inbox", "sender_name": "Sender QZK4GARC1ZCO", "sender": "qziwhk2jsf8x@example.org", "recipient_name": "Reader QZITYNWUYLOF", "subject": "Notice QZE4XJ8C1VZM", "date": "Tue, 24 Nov 2026 QZ2VA6LUKW9F", "body": "QZQGUYJPCO1I is the synthetic text of one stored message, longer than its preview.", "code": "QZ8USBST", "dmarc": "fail"},
+        {"id": "tbv0n2430dty", "folder": "inbox", "sender_name": "Sender QZOBH4U4WAMN", "sender": "qz3sgr5jo6ny@example.org", "recipient_name": "Reader QZX3O4HN10TJ", "subject": "Notice QZFZDCCP1C78", "date": "Tue, 24 Nov 2026 QZBTYSE5Y0P0", "body": "QZ3JHRELNR1E is the synthetic text of one stored message, longer than its preview.", "dmarc": "pass"}
+      ]
+    },
+    "paired-b": {
+      "m-alpha": [
+        {"id": "5m5asc6ca0q3", "folder": "inbox", "sender_name": "Sender QZYYM71BRDSF", "sender": "qzgtp2w5oek6@example.org", "recipient_name": "Reader QZD13UAEPWYL", "subject": "Notice QZQY1VCMX2ZY", "date": "Tue, 24 Nov 2026 QZOLBWYD0O7C", "body": "QZ7I03AHXXV6 is the synthetic text of one stored message, longer than its preview.", "code": "QZFGG8JH", "dmarc": "pass"},
+        {"id": "kopj6si6enuc", "folder": "inbox", "sender_name": "Sender QZKK9IJ68SER", "sender": "qztc0fc2p47v@example.org", "recipient_name": "Reader QZ7W8JDDQIWK", "subject": "Notice QZTPLE0WSW64", "date": "Tue, 24 Nov 2026 QZOJ07UCMOEM", "body": "QZKDOMQQ1NZO is the synthetic text of one stored message, longer than its preview.", "dmarc": "pass"},
+        {"id": "wmyca0co2wie", "folder": "inbox", "sender_name": "Sender QZUEEZH7Y2NJ", "sender": "qzjm5ltybqn1@example.org", "recipient_name": "Reader QZBQAOEOHH4O", "subject": "Notice QZ7H6FDPT11J", "date": "Tue, 24 Nov 2026 QZPF8WZB0ZS3", "body": "QZXTLOA93AK8 is the synthetic text of one stored message, longer than its preview.", "code": "QZ4", "dmarc": "pass"},
+        {"id": "fbbcrse0vxah", "folder": "inbox", "sender_name": "Sender QZNT4BOUZDO7", "sender": "qzmahh58x1j1@example.org", "recipient_name": "Reader QZ89Q5GFJ10Z", "subject": "Notice QZKVXUC3NFC5", "date": "Tue, 24 Nov 2026 QZ59FJ1OBARY", "body": "QZFAYH6IKSVY is the synthetic text of one stored message, longer than its preview.", "dmarc": "pass"},
+        {"id": "7udpajmunj6l", "folder": "inbox", "sender_name": "Sender QZWZDRWU9DDM", "sender": "qzf3jo5fn47g@example.org", "recipient_name": "Reader QZIIEFXMSDBZ", "subject": "Notice QZR0RF98UCCQ", "date": "Tue, 24 Nov 2026 QZ5U603XVJLX", "body": "QZHDG77KMHJP is the synthetic text of one stored message, longer than its preview.", "code": "QZJQL6GK", "dmarc": "fail"},
+        {"id": "3cxf5w1c54qm", "folder": "inbox", "sender_name": "Sender QZMWE3G8BKEB", "sender": "qzdzlj7fuctn@example.org", "recipient_name": "Reader QZNMC9Z4EOTI", "subject": "Notice QZAP3RIO23A6", "date": "Tue, 24 Nov 2026 QZPNF17DCOUM", "body": "QZ71IU3D3CT9 is the synthetic text of one stored message, longer than its preview.", "code": "QZOD6FFN8DA2N", "dmarc": "pass"},
+        {"id": "3mdka4jxnpgq", "folder": "inbox", "sender_name": "Sender QZZW04J9B4GS", "sender": "qzld3oh9hzl9@example.org", "recipient_name": "Reader QZYHJW6N74ML", "subject": "Notice QZVK8VF0EOSG", "date": "Tue, 24 Nov 2026 QZVV89A4HRIM", "body": "QZLDSXO5G8ML is the synthetic text of one stored message, longer than its preview.", "code": "QZBTQ3IF", "dmarc": "pass"},
+        {"id": "m7dh4nn72ldv", "folder": "inbox", "sender_name": "Sender QZXGJ49U3T07", "sender": "qz5bzmeibo3i@example.org", "recipient_name": "Reader QZ0FF29LC2ZX", "subject": "Notice QZG8W512UYR7", "date": "Tue, 24 Nov 2026 QZ7VNOHHNTJY", "body": "QZ2A53ANFX05 is the synthetic text of one stored message, longer than its preview.", "code": "QZ8XDW7C", "dmarc": "pass"},
+        {"id": "4p33mat9323y", "folder": "inbox", "sender_name": "Sender QZHJS42QAJDJ", "sender": "qz0rud7xu8aa@example.org", "recipient_name": "Reader QZ2MXASHS8C7", "subject": "Notice QZC1UHZXS310", "date": "Tue, 24 Nov 2026 QZPOQB2HXS79", "body": "QZC92HW1DMZ2 is the synthetic text of one stored message, longer than its preview.", "code": "https://example.net/QZE80WDW4ZCT", "dmarc": "pass"},
+        {"id": "bhhr6pr6dvgy", "folder": "inbox", "sender_name": "Sender QZGIRSPLYEZ7", "sender": "qz169l0di4hu@example.org", "recipient_name": "Reader QZLWVCAF8YT2", "subject": "Notice QZPCSCZH4LUU", "date": "Tue, 24 Nov 2026 QZKFL2HN7D4Z", "body": "QZVMRUDH6IYA is the synthetic text of one stored message, longer than its preview.", "code": "Your word is QZ8EUJDDSE4O", "dmarc": "pass"},
+        {"id": "nfcad5962waz", "folder": "inbox", "sender_name": "Sender QZ0LMTDJHIYS", "sender": "qzv9v8llcsir@example.org", "recipient_name": "Reader QZCQS3JLTJWZ", "subject": "Notice QZ0ONRL65XDS", "date": "Tue, 24 Nov 2026 QZJQIPE01B7P", "body": "QZS1AK9MU5K6 is the synthetic text of one stored message, longer than its preview.", "code": "QZDW04HY", "dmarc": "fail"}
+      ]
+    },
+    "facts": {
+      "m-alpha": [
+        {"id": "cfa9475vz6r8", "folder": "inbox", "sender_name": "Sender QZ6RB9I4Z1RO", "sender": "qzw4nrfkw0zz@example.org", "recipient_name": "Reader QZGX6LXCBU2S", "subject": "Notice QZ7NPNFNVQYC", "date": "Tue, 24 Nov 2026 QZ75T34TXKOV", "body": "QZK5XIIGTTQS is the synthetic text of one stored message, longer than its preview.", "code": "QZR9ORSF", "dmarc": "pass"},
+        {"id": "mfa7vdyq054h", "folder": "inbox", "sender_name": "Sender QZZF3QBIIVYJ", "sender": "qzginna35es2@example.org", "recipient_name": "Reader QZQKY9JDXXV4", "subject": "Notice QZ706QR75PKK", "date": "Tue, 24 Nov 2026 QZ87OBF7L4QZ", "body": "QZOHNXXMTCWH is the synthetic text of one stored message, longer than its preview.", "code": "QZCMIQKU", "dmarc": "fail"},
+        {"id": "t00yzgseca9h", "folder": "inbox", "sender_name": "Sender QZ0CWBIB5OKH", "sender": "qzqth45nr2t5@example.net", "recipient_name": "Reader QZH18X5KZ4TX", "subject": "Notice QZYL2YTCJ7ZS", "date": "Tue, 24 Nov 2026 QZ3GO4EOSH32", "body": "QZ84VPV74AWZ is the synthetic text of one stored message, longer than its preview.", "code": "QZGDDMZ0", "dmarc": "pass"},
+        {"id": "g9fk2d12o6vk", "folder": "inbox", "sender_name": "Sender QZYIT4PZ2UC6", "sender": "qzig6zhroh0w@example.org", "recipient_name": "Reader QZPZCEZW0KIG", "subject": "Notice QZIKPC09CILP", "date": "Tue, 24 Nov 2026 QZN27C4SX9V5", "body": "QZ03ZW3XZRJT is the synthetic text of one stored message, longer than its preview.", "code": "QZCFA5LC", "dmarc": "pass"}
+      ]
+    }
+  },
+  "refused_directories": {
+    "two-of-one-address": [
+      {"id": "m-one", "tenant": "acme", "address": "one@example.org"},
+      {"id": "m-two", "tenant": "acme", "address": "one@example.org"}
+    ],
+    "two-of-one-address-in-two-tenants": [
+      {"id": "m-one", "tenant": "acme", "address": "one@example.org"},
+      {"id": "m-two", "tenant": "beta", "address": "one@example.org"}
+    ],
+    "two-of-one-id": [
+      {"id": "m-one", "tenant": "acme", "address": "one@example.org"},
+      {"id": "m-one", "tenant": "acme", "address": "two@example.org"}
+    ],
+    "address-with-upper-case-domain": [
+      {"id": "m-one", "tenant": "acme", "address": "one@example.org"},
+      {"id": "m-two", "tenant": "acme", "address": "two@Example.org"}
+    ],
+    "address-with-upper-case-local-part": [
+      {"id": "m-one", "tenant": "acme", "address": "one@example.org"},
+      {"id": "m-two", "tenant": "acme", "address": "Two@example.org"}
+    ],
+    "address-with-blank": [
+      {"id": "m-one", "tenant": "acme", "address": "one@example.org"},
+      {"id": "m-two", "tenant": "acme", "address": "two@example.org "}
+    ],
+    "mailbox-id-with-slash": [
+      {"id": "m-one", "tenant": "acme", "address": "one@example.org"},
+      {"id": "m-one/inbox", "tenant": "acme", "address": "two@example.org"}
+    ],
+    "mailbox-id-with-star": [
+      {"id": "m-one", "tenant": "acme", "address": "one@example.org"},
+      {"id": "m-*", "tenant": "acme", "address": "two@example.org"}
+    ],
+    "mailbox-id-with-upper-case": [
+      {"id": "m-one", "tenant": "acme", "address": "one@example.org"},
+      {"id": "M-TWO", "tenant": "acme", "address": "two@example.org"}
+    ]
+  }
+}

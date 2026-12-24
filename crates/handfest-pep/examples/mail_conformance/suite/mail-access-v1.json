@@ -1,0 +1,52 @@
+{
+  "schema": "handfest.domain-profile/v1",
+  "id": "mail.access.v1",
+  "actions": {
+    "mail.body.read": {
+      "meaning": "Read the text of one stored message and any preview cut from that text.",
+      "resource_kinds": ["message"]
+    },
+    "mail.code.read": {
+      "meaning": "Read the one-time code that one stored message carries, and nothing else of it.",
+      "resource_kinds": ["message"]
+    },
+    "mail.headers.read": {
+      "meaning": "Read the header lines of one stored message: sender, recipient, subject and date.",
+      "resource_kinds": ["message"]
+    },
+    "mail.message.search": {
+      "meaning": "List or search the messages of one folder. It shows of a message only what the read actions of the grant allow.",
+      "resource_kinds": ["folder"]
+    },
+    "mail.ref.read": {
+      "meaning": "Read the opaque reference of one stored message, which says nothing about it. A list is in the order of these references.",
+      "resource_kinds": ["message"]
+    }
+  },
+  "resources": {
+    "folder": {
+      "meaning": "One folder of one mailbox: mailbox/<mailbox ID>/<folder>. The mailbox ID is the server's own name of the mailbox and not an address.",
+      "id_scope": "mailbox/*"
+    },
+    "message": {
+      "meaning": "One stored message: mailbox/<mailbox ID>/<folder>/<message ID>.",
+      "id_scope": "mailbox/*"
+    }
+  },
+  "facts": {
+    "message.auth.dmarc": {
+      "meaning": "Result of the DMARC check that the server recorded when the message arrived.",
+      "type": "str",
+      "unit": null,
+      "producers": ["mail.authenticator"],
+      "max_age_seconds": 30
+    },
+    "message.from.domain": {
+      "meaning": "Domain of the sender address that the mail store recorded for the message.",
+      "type": "str",
+      "unit": null,
+      "producers": ["mail.store"],
+      "max_age_seconds": 30
+    }
+  }
+}
