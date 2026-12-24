@@ -8,15 +8,22 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
-use handfest_anchors::{AnchorRevocationAuthenticator, Ed25519Keypair};
-use handfest_core::ast::{Decimal, MandateId, Scalar};
+use handfest_anchors::{
+    sign_revocation_with, verify_revocation, AnchorRevocationAuthenticator, Ed25519Keypair,
+};
+use handfest_core::ast::{ActorDecl, Decimal, KeyId, MandateId, Scalar};
+use handfest_core::cnl::{parse_mandate, render_canonical};
 use handfest_core::gate::{
-    CursorKey, LeftOut, ListField, ListPage, ListRefusal, ListTerms, RowCause, VerifiedMandate,
+    CursorKey, LeftOut, ListField, ListPage, ListRefusal, ListTerms, RevocationSnapshot, RowCause,
+    VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::profile::{ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef};
 use handfest_core::receipt::{EvidenceBlinding, ReceiptV2};
+use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::trust::{TenantId, TrustBinding, TrustPolicy};
+use handfest_core::ActorKind;
 use handfest_ledger::{LedgerError, SqliteLedger};
 use handfest_pep::{
     verify_mandate_envelopes, Caller, Clock, FactProvider, FactQuery, FactsUnavailable, GateCall,
@@ -28,7 +35,6 @@ use handfest_pep::{
 pub(crate) const START: i64 = 1_700_000_000;
 pub(crate) const END: i64 = 4_000_000_000;
 pub(crate) const NOW: i64 = 1_795_600_000;
-pub(crate) const SECRET: [u8; 32] = [0xB1; 32];
 pub(crate) const FOLDER: &str = "box/in";
 
 pub(crate) const SEARCH: &str = "mail.search";
@@ -66,11 +72,19 @@ pub(crate) fn definition(more: usize) -> String {
     "context.time": {{ "meaning": "Trusted gate time", "type": "timestamp", "unit": null, "producers": ["handfest.clock"] }},
     "message.cost": {{ "meaning": "Price", "type": "decimal", "unit": "USD", "producers": ["store"] }},
     "message.count": {{ "meaning": "One for each message", "type": "decimal", "unit": "rows", "producers": ["store"] }},
-    "message.label": {{ "meaning": "Label", "type": "str", "unit": null, "producers": ["store"] }},
+    "message.label": {{ "meaning": "Label", "type": "str", "unit": null, "producers": ["index", "store"] }},
     "message.released": {{ "meaning": "Released for the asked action", "type": "bool", "unit": null, "producers": ["store"], "max_age_seconds": 300 }}
   }}
 }}"#
     )
+}
+
+/// The key of the caller. Making one takes too long to do it for each question.
+static ACTOR: LazyLock<KeyId> = LazyLock::new(|| key(3).key_id());
+
+thread_local! {
+    /// Every chain that was signed and verified, by what it was made from.
+    static SIGNED: RefCell<BTreeMap<String, Vec<VerifiedMandate>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 pub(crate) fn key(seed: u8) -> Ed25519Keypair {
@@ -98,6 +112,10 @@ pub(crate) struct Mail {
     /// The answer for every action that `other` does not name.
     pub(crate) reply: Reply,
     pub(crate) other: BTreeMap<String, Reply>,
+    /// When the store read its facts, or 0 for the time of the question.
+    pub(crate) read_at: i64,
+    /// Fields of which a second source says something else.
+    pub(crate) disputed: Vec<&'static str>,
 }
 
 impl Mail {
@@ -119,11 +137,28 @@ impl Mail {
             values: values.map(|(name, value)| (name.into(), value)).into(),
             reply: Some(facts.map(|(name, value)| (name, Said::Value(value))).into()),
             other: BTreeMap::new(),
+            read_at: 0,
+            disputed: Vec::new(),
         }
     }
 
     pub(crate) fn value(mut self, field: &str, value: &str) -> Self {
         self.values.insert(field.into(), value.into());
+        self
+    }
+
+    pub(crate) fn without(mut self, field: &str) -> Self {
+        self.values.remove(field);
+        self
+    }
+
+    pub(crate) fn at(mut self, id: &str) -> Self {
+        self.id = id.into();
+        self
+    }
+
+    pub(crate) fn conflicts(mut self, field: &'static str) -> Self {
+        self.disputed.push(field);
         self
     }
 
@@ -168,6 +203,7 @@ impl Mail {
         let reply = self.other.get(&request.action).unwrap_or(&self.reply);
         let reply = reply.as_ref().ok_or(FactsUnavailable)?;
         let mut facts = ProfileFacts::new();
+        let at = if self.read_at == 0 { at } else { self.read_at };
         for (field, said) in reply {
             let unit = match *field {
                 "message.count" => Some("rows".to_string()),
@@ -187,6 +223,14 @@ impl Mail {
                         max_age_seconds: 600,
                         profile: query.profile.digest(),
                     };
+                    if self.disputed.contains(field) {
+                        let other = ProfileObservation {
+                            value: Scalar::Str("disputed".into()),
+                            producer: "index".into(),
+                            ..seen.clone()
+                        };
+                        facts.insert_verified(*field, other).unwrap();
+                    }
                     facts.insert_verified(*field, seen)
                 }
             };
@@ -253,7 +297,7 @@ impl ListView for Mailbox<'_> {
     ) -> Result<ProfileFacts, FactsUnavailable> {
         assert_eq!(query.request.resource_id, row.id);
         assert_eq!(query.request.resource_kind, "message");
-        assert_eq!(query.request.actor_key, key(3).key_id());
+        assert_eq!(query.request.actor_key, *ACTOR);
         let (name, action) = (row.name(), &query.request.action);
         self.saw(format!("facts {name} {action} {}", query.fields.join("+")));
         row.answer(query, self.clock.now_unix())
@@ -332,6 +376,8 @@ pub(crate) struct Server {
     pub(crate) mails: Vec<Mail>,
     pub(crate) clock: Ticks,
     pub(crate) log: Log,
+    pub(crate) secret: [u8; 32],
+    pub(crate) cursor_key: [u8; 32],
 }
 
 impl Server {
@@ -346,6 +392,8 @@ impl Server {
             mails,
             clock: Ticks(Rc::new(Cell::new(NOW))),
             log: Log::default(),
+            secret: [0xB1; 32],
+            cursor_key: [0xC2; 32],
         }
     }
 
@@ -355,6 +403,14 @@ impl Server {
     }
 
     pub(crate) fn chain(&self) -> Vec<VerifiedMandate> {
+        let source = format!("{} {}", self.reference(), self.grants.join("|"));
+        SIGNED.with_borrow_mut(|signed| {
+            let chain = signed.entry(source).or_insert_with(|| self.sign());
+            chain.clone()
+        })
+    }
+
+    fn sign(&self) -> Vec<VerifiedMandate> {
         let mut link = String::new();
         let mut signed = Vec::new();
         for (seed, terms) in (1..).zip(&self.grants) {
@@ -362,6 +418,8 @@ impl Server {
                 "HANDFEST v1\nPROFILE {}\n{link}FROM org \"A{seed}\" (key: {})\nTO org \"A{}\" (key: {})\nDELEGATION max {} hops\n{terms}\n",
                 self.reference(), key(seed).key_id(), seed + 1, key(seed + 1).key_id(), 9 - seed,
             );
+            // A grant is signed in its one canonical form.
+            let words = render_canonical(&parse_mandate(&words).unwrap());
             link = format!("PARENT {}\n", MandateId::sha256(words.as_bytes()));
             let grant = key(seed).sign_mandate(&words, "local-ed25519", START, END);
             signed.push(grant.unwrap());
@@ -399,7 +457,7 @@ impl Server {
             self.description.clone(),
             ledger,
             self.clock.clone(),
-            CursorKey::new([0xC2; 32]),
+            CursorKey::new(self.cursor_key),
         );
         gate.unwrap()
     }
@@ -424,13 +482,56 @@ impl Server {
         request: &ListRequest,
         open: impl FnOnce(&str) -> Result<Mailbox<'a>, ViewUnavailable>,
     ) -> Result<ListOutcome, LedgerError> {
-        let call = ListGateCall {
-            chain: &self.chain(),
+        self.gate()
+            .list(self.call(&self.chain(), caller, request), open)
+    }
+
+    pub(crate) const fn call<'a>(
+        &self,
+        chain: &'a [VerifiedMandate],
+        caller: &'a Caller,
+        request: &'a ListRequest,
+    ) -> ListGateCall<'a> {
+        ListGateCall {
+            chain,
             caller,
             request,
-            blinding: EvidenceBlinding::new(SECRET),
-        };
-        self.gate().list(call, open)
+            blinding: EvidenceBlinding::new(self.secret),
+        }
+    }
+
+    /// The genuine revocation of the root grant by its issuer, in force since [`START`].
+    fn revocation(&self) -> (VerifiedRevocation, String) {
+        let issuer = key(1);
+        let by = ActorDecl::new(ActorKind::Org, "A1", issuer.key_id(), [].into()).unwrap();
+        let root = RevocationTarget::Mandate(self.chain()[0].ast.mandate_id());
+        let ast = RevocationAst::new(by, root, START, None).unwrap();
+        let words = render_canonical_revocation(&ast);
+        let signed = sign_revocation_with(&issuer, &words, "local-ed25519", START, END).unwrap();
+        (verify_revocation(&signed).unwrap(), signed.signature_hex)
+    }
+
+    pub(crate) fn revocation_of_root(&self) -> RevocationSnapshot {
+        let mut known = RevocationSnapshot::new();
+        known.insert(self.revocation().0).unwrap();
+        known
+    }
+
+    /// Records that revocation in the ledger, from a handle of its own.
+    pub(crate) fn revoke_root(&self) {
+        let (verified, signature) = self.revocation();
+        let mut ledger = self.ledger();
+        ledger.record_revocation(&verified, &signature).unwrap();
+    }
+
+    /// The receipt hash and the reason of every recorded decision, oldest first.
+    pub(crate) fn recorded(&self) -> Vec<(MandateId, Option<String>)> {
+        let recorded = self.ledger().list_receipts().unwrap();
+        let frames = recorded.iter().map(|decision| {
+            let reason = decision.reason().map(str::to_string);
+            (decision.receipt().receipt_hash(), reason)
+        });
+        frames.collect()
     }
 
     #[track_caller]
@@ -493,7 +594,7 @@ impl Server {
             chain: &self.chain(),
             caller: &caller(),
             operation: &operation,
-            blinding: EvidenceBlinding::new(SECRET),
+            blinding: EvidenceBlinding::new(self.secret),
         };
         let view = Single(mail, self.clock.clone());
         match gate.enforce(call, |_| Ok(view), |_, _| Ok::<(), ()>(())) {
@@ -533,14 +634,14 @@ impl Server {
 
 pub(crate) fn caller() -> Caller {
     Caller {
-        actor_key: key(3).key_id(),
+        actor_key: ACTOR.clone(),
         tenant: None,
     }
 }
 
 pub(crate) fn stranger() -> Caller {
     Caller {
-        actor_key: key(3).key_id(),
+        actor_key: ACTOR.clone(),
         tenant: Some(TenantId::parse("other").unwrap()),
     }
 }
