@@ -71,7 +71,12 @@
         "crates/handfest-pep/tests/hf212_capture_tests.rs",
         "docs/reference/decision-replay.md",
         "docs/reference/windowed-limits.md",
-        "scripts/check-hf208-documents.py"
+        "scripts/check-hf208-documents.py",
+        "crates/handfest-core/tests/window_limit_tests.rs",
+        "crates/handfest-cli/tests/run_broker_ledger_tests.rs",
+        "docs/reference/run-broker-contract.md",
+        "docs/reference/run-broker-delivery.md",
+        "scripts/check-hf211-documents.py"
       ]
     }
   ]
