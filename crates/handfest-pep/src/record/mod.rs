@@ -27,9 +27,11 @@ pub const MAX_RECORD_CHAIN: usize = 64;
 pub const MAX_RECORD_REVOCATIONS: usize = 1024;
 /// Most facts, or supplied items, in one record.
 pub const MAX_RECORD_FACTS: usize = 4096;
-/// Most usage rows in one record.
+/// Most usage rows in one record. The usage of limits over a period has rows of its own, with the
+/// same bound.
 pub const MAX_RECORD_USAGE: usize = 64;
-/// Most sums in one usage row.
+/// Most sums in one usage row. In a row for limits over a period it bounds the counts of calls and
+/// the sums, each on its own, so a grant with more limits on calls over a period has no record.
 pub const MAX_RECORD_SUMS: usize = 256;
 /// Deepest JSON nesting of a version 1 record.
 pub(crate) const MAX_RECORD_DEPTH: usize = 6;
