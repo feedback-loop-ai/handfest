@@ -1,6 +1,6 @@
 # HF-103 requirements quality
 
-A checked item records requirement quality for the specification as corrected at `4c564b8` and the design revision `c4c26e6`: the text is consistent with the rest of the specification, has an outcome that can be observed, and has a place in the [design](../plan.md) and the [task list](../tasks/handfest.md). Items were judged by reading the specification, design, data model, contracts and brief, and by looking up the named seams and fixtures in the tree. Nothing was built or run, and no box records implementation or proof progress.
+A checked item records requirement quality for the specification as corrected at `4c564b8` and the design revision `f675793`: the text is consistent with the rest of the specification, has an outcome that can be observed, and has a place in the [design](../plan.md) and the [task list](../tasks/handfest.md). Items were judged by reading the specification, design, data model, contracts and brief, and by looking up the named seams and fixtures in the tree. Nothing was built or run, and no box records implementation or proof progress.
 
 ## Functional requirements
 
