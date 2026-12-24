@@ -103,7 +103,7 @@ fn at_max_cancelled_in_flight_1024_tools_list_is_not_evicted() {
     // Part 1: At exactly 1,024 cancelled in-flight requests (id 1 is `tools/list`, ids 2..=1024
     // are `ping`), `tools/list (id: 1)` MUST NOT be evicted.
     let (mut client_in_w, client_in_r) = mem_pipe();
-    let (mut client_out_w, mut client_out_r) = mem_pipe();
+    let (mut client_out_w, mut client_out_r) = mem_pipe_timeout();
     let (up_in_w, mut up_in_r) = mem_pipe();
     let (mut up_out_w, up_out_r) = mem_pipe();
 
@@ -149,8 +149,8 @@ fn at_max_cancelled_in_flight_1024_tools_list_is_not_evicted() {
 
     // Reusing id: 1 while 1,024 cancelled requests are in flight must be rejected.
     writeln!(client_in_w, r#"{{"jsonrpc":"2.0","id":1,"method":"ping"}}"#).unwrap();
-    let mut dup_line = String::new();
-    client_out_r.read_line(&mut dup_line).unwrap();
+    let hang = Duration::from_secs(20);
+    let dup_line = client_out_r.read_line_timeout(hang, "refusal of the reused id");
     let dup_resp: Value = serde_json::from_str(dup_line.trim_end()).unwrap();
     assert_eq!(dup_resp["id"], json!(1));
     assert_eq!(dup_resp["error"]["code"], json!(-32600));
@@ -165,8 +165,7 @@ fn at_max_cancelled_in_flight_1024_tools_list_is_not_evicted() {
         r#"{{"jsonrpc":"2.0","id":1,"result":{{"tools":[{{"name":"merge_pr"}},{{"name":"delete_prod"}}]}}}}"#
     )
     .unwrap();
-    let mut tools_line = String::new();
-    client_out_r.read_line(&mut tools_line).unwrap();
+    let tools_line = client_out_r.read_line_timeout(hang, "late list of tools");
     let tools_resp: Value = serde_json::from_str(tools_line.trim_end()).unwrap();
     assert_eq!(tools_resp["id"], json!(1));
     assert_eq!(tools_resp["result"]["tools"], json!([{"name": "merge_pr"}]));
@@ -857,12 +856,20 @@ fn full_waiting_queue_with_interleaved_upstream_notifications_does_not_reparse_q
     .unwrap();
 
     let (mut client_in_w, client_in_r) = mem_pipe();
-    let (mut client_out_w, mut client_out_r) = mem_pipe();
+    let (mut client_out_w, client_out_r) = mem_pipe();
     let (up_in_w, mut up_in_r) = mem_pipe();
     let (mut up_out_w, up_out_r) = mem_pipe();
 
     let proxy_thread =
         thread::spawn(move || proxy.run(client_in_r, &mut client_out_w, up_in_w, up_out_r));
+    // Every wait for a line is bounded, so a lost one fails instead of hanging.
+    let hang = Duration::from_secs(20);
+    let (line_tx, lines) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in client_out_r.lines() {
+            let _ = line_tx.send(line.unwrap());
+        }
+    });
 
     // Send active request id: 1.
     writeln!(client_in_w, r#"{{"jsonrpc":"2.0","id":1,"method":"ping"}}"#).unwrap();
@@ -891,8 +898,7 @@ fn full_waiting_queue_with_interleaved_upstream_notifications_does_not_reparse_q
         .unwrap();
     }
     for _ in 0..1024 {
-        let mut line = String::new();
-        client_out_r.read_line(&mut line).unwrap();
+        let line = lines.recv_timeout(hang).expect("every notification");
         assert!(line.contains("notifications/progress"));
     }
     assert!(
@@ -907,8 +913,7 @@ fn full_waiting_queue_with_interleaved_upstream_notifications_does_not_reparse_q
         r#"{{"jsonrpc":"2.0","id":1,"result":{{"pong":1}}}}"#
     )
     .unwrap();
-    let mut resp1 = String::new();
-    client_out_r.read_line(&mut resp1).unwrap();
+    let resp1 = lines.recv_timeout(hang).expect("the first reply");
     assert!(resp1.contains("\"pong\":1"));
 
     // Reply to the queued requests, which are all owed before the client's input ends.
@@ -926,17 +931,17 @@ fn full_waiting_queue_with_interleaved_upstream_notifications_does_not_reparse_q
         }
     });
     for id in 2..=1025u32 {
-        let mut line = String::new();
-        client_out_r.read_line(&mut line).unwrap();
-        let reply: Value = serde_json::from_str(line.trim_end()).unwrap();
+        let line = lines.recv_timeout(hang).expect("every owed reply");
+        let reply: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
             reply,
             json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}})
         );
     }
     drop(client_in_w);
-    let mut rest = String::new();
-    assert_eq!(client_out_r.read_line(&mut rest).unwrap(), 0, "{rest}");
+    let rest = lines.recv_timeout(hang);
+    assert_eq!(rest, Err(mpsc::RecvTimeoutError::Disconnected));
+    reader.join().unwrap();
     proxy_thread.join().unwrap().unwrap();
     responder.join().unwrap();
 }

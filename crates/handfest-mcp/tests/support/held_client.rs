@@ -8,7 +8,7 @@ use std::io::{self, BufReader, Cursor, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Output};
 use std::sync::{mpsc, Arc, Condvar, Mutex, PoisonError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// Bounds every wait here, so that a fault fails instead of hanging. No product limit.
@@ -146,12 +146,13 @@ pub(crate) fn held<S: Into<Vec<u8>>>(
 
 /// A started program whose input stays open until the fixture ends it.
 ///
-/// It is killed and reaped when a test leaves it behind.
+/// When a test leaves it behind, it is killed and reaped, and the threads on its pipes are joined.
 pub(crate) struct HeldChild {
     child: Child,
     input: Option<ChildStdin>,
     exchange: Arc<Exchange>,
     errors: mpsc::Receiver<Vec<u8>>,
+    threads: Vec<JoinHandle<()>>,
 }
 
 impl HeldChild {
@@ -159,7 +160,7 @@ impl HeldChild {
         let exchange = Arc::new(Exchange::default());
         let (input, seen) = (child.stdin.take(), Arc::clone(&exchange));
         let mut stdout = child.stdout.take().unwrap();
-        thread::spawn(move || {
+        let reads_output = thread::spawn(move || {
             let mut buf = [0; 4096];
             while let Ok(read @ 1..) = stdout.read(&mut buf) {
                 seen.change(|seen| seen.output.extend_from_slice(&buf[..read]));
@@ -168,7 +169,7 @@ impl HeldChild {
         });
         let (sender, errors) = mpsc::channel();
         let mut stderr = child.stderr.take().unwrap();
-        thread::spawn(move || {
+        let reads_errors = thread::spawn(move || {
             let mut text = Vec::new();
             let _ = stderr.read_to_end(&mut text);
             let _ = sender.send(text);
@@ -178,6 +179,7 @@ impl HeldChild {
             input,
             exchange,
             errors,
+            threads: vec![reads_output, reads_errors],
         }
     }
 
@@ -191,9 +193,9 @@ impl HeldChild {
     /// the writing thread, until the child is gone.
     pub(crate) fn finish_input(&mut self, script: Vec<u8>) {
         let mut input = self.input.take().unwrap();
-        thread::spawn(move || {
+        self.threads.push(thread::spawn(move || {
             let _ = input.write_all(&script);
-        });
+        }));
     }
 
     /// Waits until the child wrote `expected` whole frames or closed its output, and returns the
@@ -237,6 +239,18 @@ impl Drop for HeldChild {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        // An upstream that outlives the program keeps the pipes open until it ends.
+        let deadline = Instant::now() + HANG;
+        for thread in self.threads.drain(..) {
+            while !thread.is_finished() && Instant::now() < deadline {
+                thread::sleep(TURN);
+            }
+            if thread.is_finished() {
+                let _ = thread.join();
+            } else {
+                eprintln!("a thread on the pipes of the program did not end");
+            }
+        }
     }
 }
 

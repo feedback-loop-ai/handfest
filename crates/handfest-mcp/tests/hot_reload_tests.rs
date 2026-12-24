@@ -1271,7 +1271,7 @@ fn hot_reload_fifo_at_startup_and_live_replacement_fail_promptly_without_hanging
     let ledger = SqliteLedger::open(&startup_db).unwrap();
     let fifo_for_thread = startup_fifo.clone();
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
+    let starting = thread::spawn(move || {
         let res = McpProxy::from_chain_files(
             vec![fifo_for_thread],
             agent_key,
@@ -1285,6 +1285,7 @@ fn hot_reload_fifo_at_startup_and_live_replacement_fail_promptly_without_hanging
         .recv_timeout(Duration::from_secs(2))
         .expect("from_chain_files on FIFO must never hang")
         .unwrap_err();
+    starting.join().unwrap();
     assert!(
         matches!(startup_err, ProxyError::Io(ref err) if err.to_string().contains("not a regular file")),
         "expected regular-file error on startup FIFO, got {startup_err:?}"
