@@ -132,7 +132,7 @@ HELD = {
     (CONTRACT, "## What the contract leaves open"): [
         "* A failed or interrupted change after a committed permit stays charged. The server cannot tell a caller from the receipt whether a change took effect.",
         "* A repeated request is a new decision with a new charge. Operation identities are [HF-207](../../backlog/stories/HF-207.md).",
-        "* Following a run is a stream of reads. `run.view` decides one read. Rechecks during a stream are [HF-208](../../backlog/stories/HF-208.md).",
+        "* Following a run is a stream of reads. `run.view` decides one read. A server that lets a caller follow a run rechecks each line with a [wait gate](../guides/embedding-facts.md#10-recheck-waits-streams-and-queued-effects), which this example does not use.",
         "* Listing runs, enqueue, reindex and migrate have no row in the table.",
     ],
     (RECORD, "## What ran here, against the synthetic fixture"): [
@@ -226,7 +226,7 @@ HELD = {
         "| HF-205 | `run_broker/broker.rs` (`handle`), pep `resource.rs`, the guide, `docs/status.md` | It is on the base. If its selection later admits profiled grants, a host's claim and append grants could be chosen for it, and the one-chain statement changes |",
         "| HF-206 | `run_broker/fixture.rs`, `run_broker_tests`, the guide, `check-hf211-documents.py`, ledger `write_resource.rs`, `docs/status.md`, `docs/guides/README.md` | A claim grant with a limit over a period must be charged on the gate's write path, or refused there. The statement that a limit is for the lifetime of the grant changes with its required sentence. Settled: `a_limit_over_a_period_holds_for_claims`, and the guide names both kinds |",
         "| HF-207 | `run_broker/broker.rs`, `run_broker_tests`, `run_broker_ledger_tests`, the contract page, `docs/status.md`, `docs/guides/README.md` | A repeated claim has no identity and is charged again. Run the example, its tests and `handfest audit` on a ledger before and after its opt-in upgrade |",
-        "| HF-208 | `run_broker/broker.rs`, `mapping.rs`, the guide, the contract page, `docs/status.md`, `docs/guides/README.md` | Following a run is a stream. `run.view` is one read decided at its time. A follow operation is a new row with its own rechecks |",
+        "| HF-208 | `run_broker/broker.rs`, `mapping.rs`, the guide, the contract page, `docs/status.md`, `docs/guides/README.md` | Following a run is a stream. `run.view` is one read decided at its time. A follow operation is a new row with its own rechecks. Settled: the contract page names the wait gate for it, and the example has no such row |",
         "| HF-212 | `run_broker/broker.rs` and `store.rs`, core `gate/resource.rs`, ledger `write_resource.rs` and `sqlite.rs` (`record_denial`), pep `lib.rs`, `specs/architecture.md`, `docs/status.md`, `docs/guides/README.md` | A replay of a broker refusal needs to know that the view did not open. The precondition is only in the broker's log. An unmapped denial has no recorded inputs. Check both against what it says is captured. Settled: the gate and pre-gate denials are not captured, and [replay](decision-replay.md) reports them as `no_record` and `pre_gate_denial` |",
         "After each merge run `check-hf211-documents.py` with `--self-test`, the checks of HF-202, HF-203 and HF-205, and the document check of the other story.",
     ],

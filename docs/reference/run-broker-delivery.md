@@ -9,7 +9,7 @@ HF-211 adds a synthetic run broker that decides each operation of a worker host 
 | Planning base | `0c6879fb957f544b66edcb10811ffd7184ab5341` |
 | Last change to code and tests before the story was joined, and gates, coverage and guard removals measured here | `385e240247f8b28cac0d148966e11c1abc69caf8` |
 
-Every result was observed on 24 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits of the story on its own base after the measured revision change documents, task marks and the document check only. Two rows and one test were [added when it was joined](#joined-with-hf-206-and-hf-212). Coverage was not measured again.
+Every result was observed on 24 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits of the story on its own base after the measured revision change documents, task marks and the document check only. Two rows and one test were [added when it was joined](#joined-with-hf-206-hf-208-and-hf-212). Coverage was not measured again.
 
 ## What ran here, against the synthetic fixture
 
@@ -200,7 +200,7 @@ The approved plan is kept as it was. None of these changes what the broker permi
 | The broker's log holds the causes of views that did not open | `Broker::refusals` also keeps the typed cause of each refusal by the gate, for the operator only |
 | A claim cannot fail once it is permitted (T004) | `claim` returns an error for an empty queue. The broker cannot reach it, because it checks for a waiting entry under the same hold. A test calls it directly |
 
-## Joined with HF-206 and HF-212
+## Joined with HF-206, HF-208 and HF-212
 
 The results above are those of the story alone. The review after them left two small points and notes, which are answered here: the contract page now requires the form of names, two calls with names in other letter case are refused, and the document check lets a section gain a line. The full suite, the example and every document check passed again on the joined tree.
 
@@ -217,7 +217,7 @@ Three places meet in several rows. This story restates the introduction of `docs
 | HF-205 | `run_broker/broker.rs` (`handle`), pep `resource.rs`, the guide, `docs/status.md` | It is on the base. If its selection later admits profiled grants, a host's claim and append grants could be chosen for it, and the one-chain statement changes |
 | HF-206 | `run_broker/fixture.rs`, `run_broker_tests`, the guide, `check-hf211-documents.py`, ledger `write_resource.rs`, `docs/status.md`, `docs/guides/README.md` | A claim grant with a limit over a period must be charged on the gate's write path, or refused there. The statement that a limit is for the lifetime of the grant changes with its required sentence. Settled: `a_limit_over_a_period_holds_for_claims`, and the guide names both kinds |
 | HF-207 | `run_broker/broker.rs`, `run_broker_tests`, `run_broker_ledger_tests`, the contract page, `docs/status.md`, `docs/guides/README.md` | A repeated claim has no identity and is charged again. Run the example, its tests and `handfest audit` on a ledger before and after its opt-in upgrade |
-| HF-208 | `run_broker/broker.rs`, `mapping.rs`, the guide, the contract page, `docs/status.md`, `docs/guides/README.md` | Following a run is a stream. `run.view` is one read decided at its time. A follow operation is a new row with its own rechecks |
+| HF-208 | `run_broker/broker.rs`, `mapping.rs`, the guide, the contract page, `docs/status.md`, `docs/guides/README.md` | Following a run is a stream. `run.view` is one read decided at its time. A follow operation is a new row with its own rechecks. Settled: the contract page names the wait gate for it, and the example has no such row |
 | HF-212 | `run_broker/broker.rs` and `store.rs`, core `gate/resource.rs`, ledger `write_resource.rs` and `sqlite.rs` (`record_denial`), pep `lib.rs`, `specs/architecture.md`, `docs/status.md`, `docs/guides/README.md` | A replay of a broker refusal needs to know that the view did not open. The precondition is only in the broker's log. An unmapped denial has no recorded inputs. Check both against what it says is captured. Settled: the gate and pre-gate denials are not captured, and [replay](decision-replay.md) reports them as `no_record` and `pre_gate_denial` |
 
 After each merge run `check-hf211-documents.py` with `--self-test`, the checks of HF-202, HF-203 and HF-205, and the document check of the other story.
