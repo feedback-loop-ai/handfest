@@ -221,6 +221,9 @@ fn no_case_shows_a_hidden_value() {
     let values = every.flat_map(|(_, message)| message.values());
     let every: BTreeSet<_> = values.flat_map(|(_, value)| searched(value)).collect();
     assert!(every.len() > 1_000);
+    // A digest in a ledger can hold six such characters by chance.
+    let is_hex = |text: &&String| text.len() == 6 && text.bytes().all(|b| b.is_ascii_hexdigit());
+    assert_eq!(every.iter().find(is_hex), None, "a digest can hold it");
     let mut files = 0;
     for run in suite().table.cases.iter().flat_map(|case| both(&case.id)) {
         shows_nothing_hidden(&messages, run);
@@ -232,7 +235,7 @@ fn no_case_shows_a_hidden_value() {
             files += 1;
         }
     }
-    assert!(files >= 308);
+    assert!(files >= 324);
     let file = both("read.code")[0].ledger_dir.path().join("ledger.sqlite");
     let action = BTreeSet::from(["mail.code.read".to_string()]);
     assert!(
@@ -260,7 +263,9 @@ fn no_case_shows_a_hidden_value() {
         .split('"')
         .next()
         .unwrap();
-    let decoded = said(page).rsplit_once('\n').unwrap().1.to_string();
+    // A decoded cursor can hold any byte, also one that ends a line.
+    let said = said(page);
+    let decoded = &said[page.written.len()..];
     assert!(decoded.contains(&last.to_ascii_uppercase()));
 }
 

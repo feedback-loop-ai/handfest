@@ -12,30 +12,52 @@ const FAULTS: [(&str, &str, &str); 6] = [
     ("other-message", "ProfileFactResource", "resource"),
 ];
 
+/// The action of each list that a fault meets: a code, headers, a body and a preview.
+const PARTS: [&str; 4] = [
+    "mail.code.read",
+    "mail.headers.read",
+    "mail.body.read",
+    "mail.body.read",
+];
+
 #[test]
 fn each_fact_fault_is_named_on_read_list_and_wait() {
     let facts = ["message.auth.dmarc", "message.from.domain"];
     for (fault, code, word) in FAULTS {
         let reason = format!("profile_fact_{word}");
         for run in both(&format!("fact.{fault}.read")) {
-            // For each of the two facts: set the fault, read, clear it.
-            for step in [&run.steps[1], &run.steps[4]] {
+            // For each of the two facts: set the fault, read each part, clear it.
+            for step in run.steps[1..5].iter().chain(&run.steps[7..11]) {
                 let (_, found, why, charged) = told(&step.receipts[0]);
                 assert_eq!((found, &why, charged), (Some(code), &reason, 0), "{fault}");
                 assert_eq!(step.sent[0].body, REFUSED);
             }
-            let (_, found, _, charged) = told(&run.steps[6].receipts[0]);
+            let (_, found, _, charged) = told(&run.steps[12].receipts[0]);
             assert_eq!((found, charged), (None, 2), "{fault}, cleared");
         }
         for run in both(&format!("fact.{fault}.list")) {
-            for (step, field) in [&run.steps[1], &run.steps[4]].into_iter().zip(facts) {
-                let cause = format!("row_fact action=mail.code.read field={field} cause={reason}");
+            let faulty = [1, 7].into_iter().zip(facts);
+            let faulty =
+                faulty.flat_map(|(first, field)| (first..).zip(PARTS).map(move |at| (at, field)));
+            for ((step, action), field) in faulty {
+                let step = &run.steps[step];
+                let cause = format!("row_fact action={action} field={field} cause={reason}");
                 assert_eq!(step.left_out[0].1, cause);
                 let row = step.left_out[0].0.rsplit_once('/').unwrap().1;
                 assert!(!step.sent[0].body.contains(row), "{fault}");
                 assert_eq!(told(&step.receipts[0]).3, 2, "the call is charged");
-                assert!(run.steps[6].sent[0].body.contains(row), "{fault}, cleared");
+                assert!(run.steps[12].sent[0].body.contains(row), "{fault}, cleared");
             }
+        }
+        // Two callers for headers and the body, then two for a preview.
+        for run in both(&format!("fact.{fault}.wait-parts")) {
+            for step in [3, 5, 11, 13].map(|step: usize| &run.steps[step]) {
+                assert_eq!((step.receipts.len(), step.sent.len()), (2, 0), "{fault}");
+                let refused = step.receipts.iter().map(|receipt| told(receipt).1);
+                assert!(refused.eq([Some(code); 2]), "{fault}");
+            }
+            let shown = [7, 15].map(|step: usize| run.steps[step].sent.len());
+            assert_eq!(shown, [2, 2], "{fault}: a good event is shown");
         }
         for run in both(&format!("fact.{fault}.wait")) {
             for step in [&run.steps[2], &run.steps[5]] {

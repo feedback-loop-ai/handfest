@@ -307,9 +307,15 @@ Fourteen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32f
 | Only callers of codes asked for references alone | `list.code-only` also asks with the grants for everything, for headers and for bodies |
 | Two rules of the wire were in the adapters and in no page: a word written as an object, and an optional member written as `null` | The format page, and a test of the second in `adapters.rs` |
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
+| **The limit with a failing ledger was stated too narrowly.** It named only a caller at its own highest number. The shared bound and a clock that went back have the same effect, and then for any authenticated caller of the tenant | Both pages name all three. The order inside the gates is not changed |
+| No grant had only one of the two actions that a list needs beside the field | `list.needs-both`, with two more grants, so the four signed files are a new set. A grant without the search action covers messages alone, because one that also names a folder is not valid. Servers without either check fail there |
+| A preview was read and listed under a false condition, but no wait or subscription asked for one | `fact.condition.preview-event`. A server that takes the check as passed for preview events alone fails there |
+| Every case with a fault in a fact asked for a code, so a server that heeds such a fault for codes alone passed | New steps in the six `fact.*.read` and six `fact.*.list` cases, and six new `fact.*.wait-parts` cases, for headers, a body and a preview. Servers that do so in reads, in lists and in events fail there |
+| No result of the DMARC check had a blank beside it, so a server that trims it passed | `fact.dmarc` and `fact.senders.list` |
+| A search text of six characters that are all hexadecimal stood in a digest by chance, with the new signed files | Four values were changed, and `no_case_shows_a_hidden_value` refuses such a text |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 154 cases with 1,181 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 162 cases with 1,362 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 

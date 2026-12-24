@@ -77,6 +77,8 @@ fn grants() -> Vec<Grant> {
     let (headers, body) = ("mail.headers.read", "mail.body.read");
     let where_good =
         "WHERE message.auth.dmarc == \"pass\"\n  AND message.from.domain == \"example.org\"";
+    let list_without_ref = lists(code).replace(", mail.ref.read", "");
+    let reads_and_ref = reads("mail.code.read, mail.ref.read");
     let grants = [
         ("alpha-root", Owner("owner-alpha"), all.clone()),
         ("bravo-root", Owner("owner-bravo"), everything_on("m-bravo")),
@@ -99,6 +101,8 @@ fn grants() -> Vec<Grant> {
         ("alpha-headers", Parent("alpha-root"), reads(headers)),
         ("alpha-body", Parent("alpha-root"), reads(body)),
         ("alpha-code-list", Parent("alpha-root"), lists(code)),
+        ("alpha-no-ref", Parent("alpha-root"), list_without_ref),
+        ("alpha-no-search", Parent("alpha-root"), reads_and_ref),
         ("alpha-headers-list", Parent("alpha-root"), lists(headers)),
         ("alpha-body-list", Parent("alpha-root"), lists(body)),
         (
