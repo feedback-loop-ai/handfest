@@ -334,13 +334,9 @@ impl<'a, C: Clock> ListView for FolderView<'a, C> {
         if self.opened.last().map(String::as_str) != Some(*id) {
             self.opened.push((*id).to_string());
         }
-        let part = match name {
-            "code" => Part::Code,
-            "headers" => Part::Headers,
-            "body" => Part::Body,
-            "preview" => Part::Preview,
-            // The one other field of the description is the reference.
-            _ => return Some(last_part(id).to_string()),
+        // The one other field of the description is the reference.
+        let Some(part) = Part::named(name) else {
+            return Some(last_part(id).to_string());
         };
         stored.message.part(&stored.recipient, part)
     }

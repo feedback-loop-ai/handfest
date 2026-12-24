@@ -251,10 +251,13 @@ Four independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68f
 | **No stored code held a letter outside ASCII**, so a server with a Unicode test for letters passed | `code.form`; the search for hidden values counts letters in the same way |
 | No wait, but only a subscription, was shown to stay after a withheld event | `wait.withheld` |
 | A list of references alone was asked without a term only, and the greatest lengths of an address were in no case | `list.code-only` and `id.lengths` |
+| **Only the grant for codes was asked for other parts in a list, a search, a wait and a subscription**, so a server that showed bodies or previews to a caller of headers passed | Every grant for one part now asks for each other part in every operation: `list.headers-only`, `list.body-only`, `wait.other-part` and new steps in `search.hidden-text`. The set of keys and grants is new, with one more grant, `alpha-body-list` |
+| No page said what happens to a wait on a folder that no mailbox has | The format page, and `wait.unknown-folder` |
+| The fixture listed the words of the parts twice | `Part::named` is their one home |
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 116 cases with 634 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 120 cases with 671 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 

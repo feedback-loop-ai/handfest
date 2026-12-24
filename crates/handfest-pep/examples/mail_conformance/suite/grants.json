@@ -1,192 +1,202 @@
 {
   "address-root": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-alpha\" (key: ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a)\nTO agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/pilot@example.org/*\", message \"mailbox/pilot@example.org/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-alpha\" (key: ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c)\nTO agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/pilot@example.org/*\", message \"mailbox/pilot@example.org/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a",
+    "signer_key": "ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "413b5a9e8324489fed7a6165a93733f1fdfb7611e0d1637d7c56cafbcb209c6372b0f75d04153c6bd1ee2b88914e7c15c8170f2751c576cfef7d7e1d134bf20b"
+    "signature_hex": "073880370765e0d3e106031765807cb47ea5ab3abf83de7f0fe2b185098d2f8bfb6ecfe0864ebc8e7bd5c8b497c36d244dc75b381ff6bb954f572560de7a0d0a"
   },
   "alpha-body": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:372d6ca440ed64ad2110829a76187829f48a5b1b0b31862afcaf05cf099414a1\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.body.read\nON message \"mailbox/m-alpha/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.body.read\nON message \"mailbox/m-alpha/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "9359935cd647e389ef38c0ef20fa0d50b9857081593e5531ea7c6a62bb817d0edd0c723127f5f9094feea8664bc5bee43b90077e83c16ba16fde56322499200b"
+    "signature_hex": "1fb8b4b14da9e0e3ac38a8df75d1e744d47e36cb694cd0b7b26bcd3fce701517fca1b11ac4df7c3847905fe5cdcd662d90c0a8608e8b7628b282a88331e7c60a"
+  },
+  "alpha-body-list": {
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.body.read, mail.message.search, mail.ref.read\nON folder \"mailbox/m-alpha/inbox\", message \"mailbox/m-alpha/inbox/*\"\n",
+    "anchor_id": "local-ed25519",
+    "assurance": "local_key",
+    "actor_kind": "agent",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
+    "valid_from": 1700000000,
+    "valid_until": 4000000000,
+    "signature_hex": "bc146d9021d2f99b7f039f14b154cc6b094e52fcc9c5f80e0de7b041624c877522dd34415bb2360d733412cc8a4df2570e1249f070981049c8cf88c7bea8c80b"
   },
   "alpha-code": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:372d6ca440ed64ad2110829a76187829f48a5b1b0b31862afcaf05cf099414a1\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "bd1742fe269728ad92efaac224a5b212968a2f4bb8dff4f27e6b6c8685b7e7d7aaf09f7c73e154ed6e5a45494a1c2a3169d22f95dd2bdcad75526053c0668a01"
+    "signature_hex": "bf2d2703985da3cc1a0cf19c6904e621b03c3b58d418b554a67946a62aeebe52ee95333794fa46141d5048348f22dca573456511d462fd23d31961aee4653f0c"
   },
   "alpha-code-list": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:372d6ca440ed64ad2110829a76187829f48a5b1b0b31862afcaf05cf099414a1\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.code.read, mail.message.search, mail.ref.read\nON folder \"mailbox/m-alpha/inbox\", message \"mailbox/m-alpha/inbox/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.code.read, mail.message.search, mail.ref.read\nON folder \"mailbox/m-alpha/inbox\", message \"mailbox/m-alpha/inbox/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "d4f0fc2fb975d20c6de71e464cc5ccbc99982e090aedb69540d634a0be7d86d623310113535e323601968b7dcde9d505c0ce1ac9c9f9b9f947f3ecca64d1ce02"
+    "signature_hex": "074ea0918428e8f1786f4ac875e8a53b68dc20903e9439746b9c5633296aa83f11ebe024daddbbcdd1c2ea5413a2b9f9300d6ef3e16de79b2c34499276a0390d"
   },
   "alpha-code-list-where": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:372d6ca440ed64ad2110829a76187829f48a5b1b0b31862afcaf05cf099414a1\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.code.read, mail.message.search, mail.ref.read\nON folder \"mailbox/m-alpha/inbox\", message \"mailbox/m-alpha/inbox/*\"\nWHERE message.auth.dmarc == \"pass\"\n  AND message.from.domain == \"example.org\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.code.read, mail.message.search, mail.ref.read\nON folder \"mailbox/m-alpha/inbox\", message \"mailbox/m-alpha/inbox/*\"\nWHERE message.auth.dmarc == \"pass\"\n  AND message.from.domain == \"example.org\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "33ae20a33a44770a735b19db9e66f8217d5b33b62205c9cecec6f8de084219ad5c3fe7d007ff7b580315cdcb0d639a8a3cc543d7a20ab4e0d92090b58b754805"
+    "signature_hex": "8f856be82f1b200cb36c790c60bed72fe8fc566da296784c22537143a1119433617aea4429bf01e2907247ff023e706321c6a47ad2093ac6b47ee399bb691103"
   },
   "alpha-code-one": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:372d6ca440ed64ad2110829a76187829f48a5b1b0b31862afcaf05cf099414a1\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\nLIMIT 1 call\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\nLIMIT 1 call\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "902de3ae90f89852d47579689234fab4533a0c36e229f5c62e03eb3a2dbc118932cfde092a7a578dbc17575559e8f337b8243ca5517cd46a82f912522b2a8806"
+    "signature_hex": "2131ddacca74b47b05bc3c28589518208dea1857dad087504edf32e8c0d54d78afd0dbc4bbf7cc14be4d23e2f93f11c299d442f51f61d238e27d9747533a4d05"
   },
   "alpha-code-short": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:372d6ca440ed64ad2110829a76187829f48a5b1b0b31862afcaf05cf099414a1\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 1795600030,
-    "signature_hex": "249668aef0cfe22188172077f73198b0df607c37a6449e3f84c4b986360185fea947fce1acc18fe5960c4e0a61b79930e9b9c383e1921e35164cc9373fc33301"
+    "signature_hex": "d4f2a2c182cafcae153b6945811e52c64c19f00d83a489151beda2697069dfc3f59aab74cd6a8c25dd837dfe0999fd08c78ab53c75db51ed76e1abdbdcd9270c"
   },
   "alpha-code-two": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:372d6ca440ed64ad2110829a76187829f48a5b1b0b31862afcaf05cf099414a1\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\nLIMIT 2 calls\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\nLIMIT 2 calls\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "46b0440eeecc8559d41f476568e904f0d525f8f4f7fbb90625b9f6004b612ae206cc44991bd83d08e20f5f954f5b48cc755dca3ef546df75d64fe58206dd9506"
+    "signature_hex": "ea3b7d6935a5709b0f0235e84ac6f222b4b9f3495b86e88b3d602588a15541c10be5671d2b529756a0ff312f29556d66cd12a40b99d32c85faaa2a575c350f0f"
   },
   "alpha-code-where": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:372d6ca440ed64ad2110829a76187829f48a5b1b0b31862afcaf05cf099414a1\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\nWHERE message.auth.dmarc == \"pass\"\n  AND message.from.domain == \"example.org\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\nWHERE message.auth.dmarc == \"pass\"\n  AND message.from.domain == \"example.org\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "acc2911d20605913b430aeac6a2745213524909b896ed0918c821ea626e590af620eae779a14feff48aed776b687e91bf67f7b07e7faa4793142271acbcf2d0d"
+    "signature_hex": "7b30d1deb71e145420dcbab14efc2fad43b27f488e9315887d907736d936d6b9cf08a05735909c604fa47c1fda0d76e56c218e707b6b6d7adbe9d55427a38908"
   },
   "alpha-headers": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:372d6ca440ed64ad2110829a76187829f48a5b1b0b31862afcaf05cf099414a1\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.headers.read\nON message \"mailbox/m-alpha/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.headers.read\nON message \"mailbox/m-alpha/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "d5de3f7ae31398ea940e1d5ffde141637dae271ecebde12a115febc7f433deaeddf757c73ad6152a05cc74e02512679bd9fd40dc7bf2cbf9c3ffe8b793600c07"
+    "signature_hex": "b42796a631964169f4315457b6f48ca0fe3a0b0b97ac7b4d18689ee9a8b02ec5bbeecd23b62ec86f3eab44767b559a047c098dc9e43a693555e6158c20551202"
   },
   "alpha-headers-list": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:372d6ca440ed64ad2110829a76187829f48a5b1b0b31862afcaf05cf099414a1\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.headers.read, mail.message.search, mail.ref.read\nON folder \"mailbox/m-alpha/inbox\", message \"mailbox/m-alpha/inbox/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.headers.read, mail.message.search, mail.ref.read\nON folder \"mailbox/m-alpha/inbox\", message \"mailbox/m-alpha/inbox/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "892cd36c6cab641b2318e0b3352d1b1b5d4a0acd6933300720871fee07a0423ee80bf8b5efbd79694e3270c2ea3a35ac24ecaa627419fa83fd6794bcab6bbd00"
+    "signature_hex": "608842fb40e6cee6542b2e974d9a7a3988e7ef9d52ce579a2a83e7c493f60d0240fba607457737120026677267808a82e982ac7f06389d498e2b865deffb960d"
   },
   "alpha-root": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-alpha\" (key: ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a)\nTO agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/m-alpha/*\", message \"mailbox/m-alpha/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-alpha\" (key: ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c)\nTO agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/m-alpha/*\", message \"mailbox/m-alpha/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a",
+    "signer_key": "ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "7b2493d774edcf66ae8edb678f35f42de445a4e5302f41bb5565303818427b3dcb81a9fe2928c67c28820303362b00ebffa992648ed4046da86571c69c8cbf01"
+    "signature_hex": "540172b9629882531a28c11df0288dd6d19e273fef0e6b7db95cf55c0e4148c1a8e3a425aa15a1df166b388a371b2db77e6b8e16140be579c36ca76d58bb480e"
   },
   "bravo-over-alpha": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-bravo\" (key: ed25519:138a3193cfeed62339fb9b1fb3b0f428571568c02da65e271739da12efa179f6)\nTO agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/m-alpha/*\", message \"mailbox/m-alpha/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-bravo\" (key: ed25519:143143a1540de4dc4946c18b26c624f080c7b111ec727b880082fa92684d0e52)\nTO agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/m-alpha/*\", message \"mailbox/m-alpha/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:138a3193cfeed62339fb9b1fb3b0f428571568c02da65e271739da12efa179f6",
+    "signer_key": "ed25519:143143a1540de4dc4946c18b26c624f080c7b111ec727b880082fa92684d0e52",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "8ff69359f077d7d5abd528849ec558bfa10564573cd1f26c8fd5af57a8b0d71b126a559e98c9769f7edd41332a7a6f4cd5beecb63f50b17eea81bbdc9d910f0d"
+    "signature_hex": "46b36565e0371364e8a580c6008cb3ddfe81a4a26dae6ae9988ecc6b4974fce32cc3ad87ea3e856d95a95f8328208efba5e44ccc523b707320d44dacb8d2cf0d"
   },
   "bravo-root": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-bravo\" (key: ed25519:138a3193cfeed62339fb9b1fb3b0f428571568c02da65e271739da12efa179f6)\nTO agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/m-bravo/*\", message \"mailbox/m-bravo/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-bravo\" (key: ed25519:143143a1540de4dc4946c18b26c624f080c7b111ec727b880082fa92684d0e52)\nTO agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/m-bravo/*\", message \"mailbox/m-bravo/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:138a3193cfeed62339fb9b1fb3b0f428571568c02da65e271739da12efa179f6",
+    "signer_key": "ed25519:143143a1540de4dc4946c18b26c624f080c7b111ec727b880082fa92684d0e52",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "90706f1d4fc8238f32b81bc84f326a6a28471417e296d66088a5dd592372fba900d78e8052cc0e727e33b026436bc7d62ff362448f636bd4d4e32fca9396ff0d"
+    "signature_hex": "eba781005e0612060ccd950b399f7e8e60a8dda9392eaeddcc9e090ca3295f5dd47bf45fdd3fdaf7bc0a859362670957eaab3bc511f7f05b3b722e57c2ca090f"
   },
   "capital-root": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-alpha\" (key: ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a)\nTO agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/M-ALPHA/*\", message \"mailbox/M-ALPHA/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-alpha\" (key: ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c)\nTO agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/M-ALPHA/*\", message \"mailbox/M-ALPHA/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a",
+    "signer_key": "ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "965ab034f1f0fdb3c03a1b705ab2b398f541ca74566a7d8c3790e9ab32fc6fd52c16972de910dc3f9e6b04cec6817afe86687064a811cd52d69429c3b1f63d0a"
+    "signature_hex": "a8c3d175b5405e3515cbdda8e8d5a6b1cfe960b26eaebb9e119f2e0bf528610c750309eccfa33d997dc90cbc22972b305be712961dc65270688ed11796aaaa0e"
   },
   "narrow-child": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:f6f88e51670ed892040819b49a7911302295999c88f6d86c9070640f39e4d5bf\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:e86ff7e89d9b38f9a852c8be2985ed94eaa79086f247922ff5467c6bc9d4c503\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "d9ba531efb7b47e35280690fe8538fd51a357187c528bf7639111c223e5b0443a8cecc15fc15edc07ca35f225c7d3db51e3e0d0137b6ff9fa599ca32af60cb08"
+    "signature_hex": "f64ad109f0c99361cfdf73effbdb4255d2ee397a416daa78a17c259e8294fed92ac38d2c7474662fd8fe39642d35359044938738eb38dbfe27c38fd1a4c2430f"
   },
   "narrow-root": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-alpha\" (key: ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a)\nTO agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nDELEGATION max 1 hop\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"owner-alpha\" (key: ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c)\nTO agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nDELEGATION max 1 hop\nALLOW mail.code.read\nON message \"mailbox/m-alpha/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a",
+    "signer_key": "ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "e894ac53cc3916767995e5e8b9241e546690d78d7cacefb23379b7b0840b3d37154aa99ff4c48e35636825a1fd7150bb278be02fea3196b6246303807eb3c702"
+    "signature_hex": "6256f575b4044163fc32d5b13e69aafe3567c4eafb29b16146158c5217d900467999091e5f95fc18e2c4d7d7fd017d76d4e83b49cc19777432715ae3839aff0f"
   },
   "narrow-widened": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:f6f88e51670ed892040819b49a7911302295999c88f6d86c9070640f39e4d5bf\nFROM agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nTO agent \"reader\" (key: ed25519:816f586fb5505e5df93592dd300ab99f8cff40b13bc7a14324f2e168fcbd86d5)\nDELEGATION max 0 hops\nALLOW mail.code.read, mail.headers.read\nON message \"mailbox/m-alpha/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nPARENT sha256:e86ff7e89d9b38f9a852c8be2985ed94eaa79086f247922ff5467c6bc9d4c503\nFROM agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nTO agent \"reader\" (key: ed25519:a4c9e88fc54bf0202234e07f81c6e2d47af6bcd9d78a756969538d0c1f2a9a6c)\nDELEGATION max 0 hops\nALLOW mail.code.read, mail.headers.read\nON message \"mailbox/m-alpha/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb",
+    "signer_key": "ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "aeb3e7039107be5e553a074212a90bceddbfd32ef731607051f126a5e3bf68aab391461172e356afe7b7e4423b476092867dd8455c147aba26d545f39eae180b"
+    "signature_hex": "3989bd6a8782323b877248765530b772cc6a5757096315ad3d74902ec4dc506a3bb32b8503ef6952304880ce9e7922852c5540fb8ae38aaca9a5c91aa16e9606"
   },
   "stranger-root": {
-    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"stranger\" (key: ed25519:213ec2edd697a3fb23f6efe96df1babd0aef2b566ecc8aa3358b202cb3f09577)\nTO agent \"assistant\" (key: ed25519:d599068b0fe23686c9f510538c1923ebf44be195da387d74ff530325758eb2eb)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/m-alpha/*\", message \"mailbox/m-alpha/*\"\n",
+    "canonical_words": "HANDFEST v1\nPROFILE mail.access.v1 sha256:cc7444fffc554b80d854739ddda5c9b4c0782d4e91814aca38a95f12c717175a\nFROM org \"stranger\" (key: ed25519:a19f2d4abed90e3a03c4cdbfd0c604bae0f4d346ba3bc190d299485759b89d74)\nTO agent \"assistant\" (key: ed25519:bdaf3007012d2b77c8bb2a619ef6e8ee03fa7c18b158da411b0f90c8f89cb479)\nDELEGATION max 1 hop\nALLOW mail.*\nON folder \"mailbox/m-alpha/*\", message \"mailbox/m-alpha/*\"\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:213ec2edd697a3fb23f6efe96df1babd0aef2b566ecc8aa3358b202cb3f09577",
+    "signer_key": "ed25519:a19f2d4abed90e3a03c4cdbfd0c604bae0f4d346ba3bc190d299485759b89d74",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "d3366abe04fedf207fe345734223dfd0cae76bcaf5432846fc805680e5bb7536bed04e0d44b9e268a3fa2171796a41583b72bec4b03b9d18a99e6cff1084b40b"
+    "signature_hex": "7cc1c9774f5ad4263f2b450c6c50274d347d87ba5c5ff8e9283536e0403870ecb785f0a315384e1f0204cc8b22bc0d894a904043430b93381608cca847f4f80f"
   }
 }

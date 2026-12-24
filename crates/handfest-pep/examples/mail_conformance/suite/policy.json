@@ -7,7 +7,7 @@
       "resource_kind": "folder",
       "resource_pattern": "mailbox/m-alpha/*",
       "actions": ["mail.message.search"],
-      "owners": ["ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a"],
+      "owners": ["ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c"],
       "require": []
     },
     {
@@ -15,7 +15,7 @@
       "resource_kind": "message",
       "resource_pattern": "mailbox/m-alpha/*",
       "actions": ["mail.body.read", "mail.code.read", "mail.headers.read", "mail.ref.read"],
-      "owners": ["ed25519:de197ac32e25abd8f3e5db2516358c8680b14bbb287b20be924f3bc4d8221f2a"],
+      "owners": ["ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c"],
       "require": []
     },
     {
@@ -23,7 +23,7 @@
       "resource_kind": "folder",
       "resource_pattern": "mailbox/m-bravo/*",
       "actions": ["mail.message.search"],
-      "owners": ["ed25519:138a3193cfeed62339fb9b1fb3b0f428571568c02da65e271739da12efa179f6"],
+      "owners": ["ed25519:143143a1540de4dc4946c18b26c624f080c7b111ec727b880082fa92684d0e52"],
       "require": []
     },
     {
@@ -31,7 +31,7 @@
       "resource_kind": "message",
       "resource_pattern": "mailbox/m-bravo/*",
       "actions": ["mail.body.read", "mail.code.read", "mail.headers.read", "mail.ref.read"],
-      "owners": ["ed25519:138a3193cfeed62339fb9b1fb3b0f428571568c02da65e271739da12efa179f6"],
+      "owners": ["ed25519:143143a1540de4dc4946c18b26c624f080c7b111ec727b880082fa92684d0e52"],
       "require": []
     },
     {
@@ -39,7 +39,7 @@
       "resource_kind": "folder",
       "resource_pattern": "mailbox/m-cedar/*",
       "actions": ["mail.message.search"],
-      "owners": ["ed25519:ce9986f3a64c16ff4e3003c14dcce6307b0619af5fba884e5e1073f7a6587da1"],
+      "owners": ["ed25519:6120befb5d0221f0b0b54f8de3a752dd102955be56b2838f823e8726fb067815"],
       "require": []
     },
     {
@@ -47,7 +47,7 @@
       "resource_kind": "message",
       "resource_pattern": "mailbox/m-cedar/*",
       "actions": ["mail.body.read", "mail.code.read", "mail.headers.read", "mail.ref.read"],
-      "owners": ["ed25519:ce9986f3a64c16ff4e3003c14dcce6307b0619af5fba884e5e1073f7a6587da1"],
+      "owners": ["ed25519:6120befb5d0221f0b0b54f8de3a752dd102955be56b2838f823e8726fb067815"],
       "require": []
     }
   ]

@@ -108,6 +108,11 @@ fn grants() -> Vec<Grant> {
             lists("mail.headers.read"),
         ),
         (
+            "alpha-body-list",
+            Parent("alpha-root"),
+            lists("mail.body.read"),
+        ),
+        (
             "alpha-code-where",
             Parent("alpha-root"),
             format!("{}\n{where_good}", reads(code)),

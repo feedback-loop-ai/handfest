@@ -16,7 +16,7 @@ All JSON objects refuse unknown and repeated members. Every value is synthetic.
 | --- | --- |
 | `mailboxes` | The directory: the `id`, `tenant` and `address` of each mailbox |
 | `aliases` | An `address` and its `target`, a mailbox ID. **A server must not follow them.** They are here so that following one fails a case |
-| `folders` | The folders that every mailbox has. A list of another folder reaches the gate, cannot be opened, and is refused with the gate's `resource_unavailable` |
+| `folders` | The folders that every mailbox has. A list of another folder reaches the gate, cannot be opened, and is refused with the gate's `resource_unavailable`. A wait or a subscription for another folder is held like any other: it takes a place, gets no event, and no reply says that the folder is missing |
 | `worlds` | By name, the messages that each mailbox ID holds at the start of a case |
 | `refused_directories` | By name, directories that must be refused when they are loaded |
 
