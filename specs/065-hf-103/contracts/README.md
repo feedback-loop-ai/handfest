@@ -61,6 +61,14 @@ Input: a ledger, a writer and a reader operation. Behavior: the round of the [pl
 
 `AutoPrompt::run_on(clock, view, timeout)`, private and Unix only, holds the former body of `run_with_timeout`, which calls it with `Clock::default()`. Same order, errors and outcomes.
 
+### Expiry of the managed popup: `crates/handfest-approver/src/tmux_expiry_tests.rs`
+
+A test module of the program, beside `tests` and `boundary_tests` in `main.rs`. It uses the `Attempt`, `Terminal` and `Family` fixtures of `tmux_exec_tests.rs`, whose items become visible to it where they are not yet; their behavior does not change.
+
+### Schedule E report
+
+Only in a disposable copy: the file that `HF103_OWED` names gets one line for each session that ended at its drain limit with owed replies. No tracked file reads or writes it.
+
 ### Controlled approver clock
 
 The existing `Clock::controlled` and `Clock::watched` and the existing `CallerFlow`, `DirectRun` and `StreamTask` fields. The one new production item is `run_on` above.
@@ -69,7 +77,7 @@ The existing `Clock::controlled` and `Clock::watched` and the existing `CallerFl
 
 - Public API, CLI, protocol, error text, deadlines and order: unchanged. No migration.
 - Existing `tests/common` helpers keep their names and signatures; the new helpers are separate files.
-- Moved cases keep their test names, under `tmux::outcome_tests`, the ledger's `read_gate` test modules or the MCP `session` test module, and run once. I-22, I-23 and possibly I-25 move from integration targets to the ledger library tests, and the drain test S-20 from `round10_tests` to `session_tests`. One test is renamed (I-01); the record maps the old name to the new.
+- Moved cases keep their test names (S-21 names its two sections, which had none), under `tmux::outcome_tests`, the `expiry_tests` module of the approver program, the ledger's `read_gate` test modules or the MCP `session` test module, and run once. I-22, I-23 and possibly I-25 move from integration targets to the ledger library tests, and the drain test S-20 from `round10_tests` to `session_tests`. One test is renamed (I-01); the record maps the old name to the new.
 - Platforms: the `/proc` address is Linux; other hosts are unverified.
 
 ### Upstream marker: `round12_tests`, `mcp_tests` and `mcp_bin_tests`

@@ -66,9 +66,24 @@ A controlled clock already reaches `CallerFlow`, `DirectRun`, `Attempt` and `Str
 | --- | --- |
 | A longer shutdown window in the fixtures, as the trust and window fixtures already do | A longer timeout as the cure, which the commission excludes |
 | Repair only the three fixtures that have failed | Leaves the same cause in the rest of the family |
-| **Chosen:** hold client input until the expected frames arrive | Matches a client that listens. Cost: many fixtures change, and they no longer meet early EOF by accident; the dedicated EOF tests own it on purpose |
+| **Chosen:** hold client input until the expected frames arrive | Matches a client that listens. Cost: many fixtures change, and they no longer meet early EOF by accident. The dedicated EOF tests own what a limit does, each with a limit of its own. The default of 500 ms had no owner but those accidents, so it gets [one case](plan.md#the-default-drain-limit) |
 
-Schedule E (window zero, upstream lines delayed) was chosen over delaying each fake upstream: it is one disturbance for the whole family, including the binary tests, and needs no edit of a fixture.
+[Schedule E](plan.md#schedule-e) was chosen over delaying each fake upstream: it is one disturbance for the whole family, including the binary tests, and needs no edit of a fixture.
+
+| Form of the delay | Tradeoff |
+| --- | --- |
+| Every upstream line, 100 ms (earlier draft) | A fixture with 1,024 notifications needs 102 s and fails for the delay alone, so neither proof can be made for it |
+| The first upstream line only | A fixture that ends its input after an early reply is left to chance |
+| **Chosen:** a reply is held until the client's end of input is in the channel, or 100 ms, once for each time new client input was read | The order in the channel decides, not the time. Membership is what the session reports, so a fixture that asserts nothing about a lost reply is found too |
+
+### Expiry of the managed popup (S-21)
+
+| Option | Tradeoff |
+| --- | --- |
+| A longer budget | A longer timeout as the cure; the start of a process has no bound that a budget can promise to outlast |
+| Accept more states from the real program | Wider acceptance |
+| A clock argument of the program | Product surface for a test |
+| **Chosen:** the real program keeps what holds at every step, the rest moves to the existing three-role fixture on a frozen clock | One more test file, because the present one is full |
 
 ### Drain test (S-20)
 

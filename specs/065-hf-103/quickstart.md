@@ -65,6 +65,8 @@ TMPDIR=/dev/shm series ledger-memory 8 1 50 900 -p handfest-ledger --test ledger
 TMPDIR="$disk" series ledger-lib-disk 8 1 50 900 -p handfest-ledger --lib
 series mcp-denial 8 1 50 900 -p handfest-mcp --test denial_receipt_tests
 series approver-lib 8 1 50 900 -p handfest-approver --lib
+series approver-bin 8 1 50 900 -p handfest-approver --bin handfest-approver
+series approver-managed 8 1 50 900 -p handfest-approver --test tmux_managed_binary_tests
 series http-hf903 32 0 50 900 -p handfest-http --test hf903_http_tests
 series run-broker 8 1 50 900 -p handfest-pep --test run_broker_tests
 series mcp-round12 8 1 50 900 -p handfest-mcp --test round12_tests

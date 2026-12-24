@@ -2,7 +2,7 @@
 
 Base `53731fd`, spec as corrected at `4c564b8`. Companion files: [research](research.md), [states](data-model.md), [interfaces](contracts/README.md), [quickstart](quickstart.md), [paths](repos.yaml).
 
-**No Rust was built or run for this plan.** The design sandbox has no `cargo`. This revision follows the spec's definition of a lost reply and adds S-18 to S-20. Causes below come from the source, `git log`, the delivery records and small kernel, Python and SQLite probes (`.brokkr/state/hf103/logs/probe-*.txt`); the seven `scripts/check-hf2*-documents.py` checks pass at the base. Each cause is a hypothesis until its controlled schedule reproduces it. Reproducing it is the first task of every item. An item whose schedule does not reproduce it is left unchanged and reported.
+**No Rust was built or run for this plan.** The design sandbox has no `cargo`. This revision follows the spec's definition of a lost reply and adds S-18 to S-21. Causes below come from the source, `git log`, the delivery records and small kernel, Python and SQLite probes (`.brokkr/state/hf103/logs/probe-*.txt`); the seven `scripts/check-hf2*-documents.py` checks pass at the base. Each cause is a hypothesis until its controlled schedule reproduces it. Reproducing it is the first task of every item. An item whose schedule does not reproduce it is left unchanged and reported.
 
 ## Approach
 
@@ -20,13 +20,14 @@ No production behavior, deadline, message, order or public interface changes. Th
 
 - `handfest-ledger/src/read_gate.rs`: one `cfg(test)` override and one `cfg(test)` module declaration.
 - `handfest-approver/src/tmux.rs`: the body of `AutoPrompt::run_with_timeout` moves to a private `run_on(clock, view, timeout)`, which `run_with_timeout` calls with `Clock::default()`.
+- `handfest-approver/src/main.rs`: one `cfg(test)` module declaration for `tmux_expiry_tests.rs`.
 - `docs/security-model.md`: the FR-021 sentence.
 
 A bound that only stops a hung test is a **hang bound**. The product does not judge it, and it is at least 10 s where it covers a process or a disk.
 
 ### Existing and new files
 
-[`repos.yaml`](repos.yaml) lists every path. Five are new: `crates/handfest-http/tests/support/server.rs`, `crates/handfest-ledger/src/read_rounds_tests.rs`, `crates/handfest-ledger/tests/support/contention.rs`, `crates/handfest-mcp/tests/support/held_client.rs`, `docs/reference/test-determinism-delivery.md`. All others exist at the base; `docs/security-model.md` is the only existing document edited. No state, schema or format changes, so nothing migrates.
+[`repos.yaml`](repos.yaml) lists every path. Six are new: `crates/handfest-approver/src/tmux_expiry_tests.rs`, `crates/handfest-http/tests/support/server.rs`, `crates/handfest-ledger/src/read_rounds_tests.rs`, `crates/handfest-ledger/tests/support/contention.rs`, `crates/handfest-mcp/tests/support/held_client.rs`, `docs/reference/test-determinism-delivery.md`. All others exist at the base; `docs/security-model.md` is the only existing document edited. No state, schema or format changes, so nothing migrates.
 
 ### Work packages
 
@@ -108,7 +109,48 @@ The binary writes a `runtime_error` line to stderr for each error end and exits 
 
 ### Schedule E
 
-On a disposable copy: `DEFAULT_SHUTDOWN_TIMEOUT` set to zero and each upstream line delayed 100 ms in the transport's upstream reader. Any fixture that ends client input while a reply is owed then fails on every run; one that keeps input open is unaffected. It finds the family that takes the default limit (S-14) and is the old-fails, new-passes proof for it. It does not reach a fixture that sets its own limit with `with_shutdown_timeout`; each of those is listed in the search findings (S-11, S-20, and the kept rows). The brief's 700 ms delayed final reply is also run for I-15 to I-17.
+On a disposable copy, three edits:
+
+1. `DEFAULT_SHUTDOWN_TIMEOUT` is zero.
+2. In `transport.rs` the client reader raises a flag **after** it has sent the client's end of input into the event channel. The upstream reader holds a reply (a line with an `id` and no `method`) until that flag is raised, for at most 100 ms, and does so once for each time the client reader has read a new frame. It never holds a notification or a server request.
+3. When a session ends at its drain limit with an active or queued request, it appends one line with the number of owed replies to the file that `HF103_OWED` names. It writes nothing to the output or error stream, which some tests compare.
+
+The event channel keeps its order. So where a fixture ends its input within the hold, the end is handled before the reply, the zero limit has passed at the next receive, and the reply is lost on every run, whatever the scheduler does.
+
+- **A fixture belongs to the family (S-14) when the copy reports an end with owed replies,** also if the fixture asserts nothing about them and passes. Each program runs with one test at a time and a file of its own, so a line names its test. A failure without a report is no member: it is examined and recorded.
+- **Proof 1** for such a fixture is the report, and the failure where the test asserts the replies. **Proof 2** is a pass without a report.
+- A fixture that keeps its input open waits at most 100 ms for each frame that it sends, not for each upstream line.
+
+| Test with many upstream lines | Expected |
+| --- | --- |
+| `full_waiting_queue_with_interleaved_upstream_notifications_does_not_reparse_quadratically` | Reported, and repaired: it closes its input with 1,024 requests owed. Its 1,024 notifications are not held, so its 5 s limit on them is not touched and stays. It then reads and counts the 1,024 replies before it closes its input |
+| `round8_eof_behind_64_notifications_…` (I-19) | Passes and is not reported. One reply is held for 100 ms against waits of 2 s, its notifications are not held, and its session ends with `UpstreamEof`. No member |
+| `a_new_proxy_waits_500_ms_for_owed_replies` ([below](#the-default-drain-limit)) | Fails, because it owns the default that this schedule sets to zero. It is the only failure that is expected on the delivered tree |
+
+Schedule E finds the family that takes the default limit and is the old-fails, new-passes proof for it. It does not reach a fixture that sets its own limit with `with_shutdown_timeout`; each of those is listed in the search findings (S-11, S-20, and the kept rows). The brief's 700 ms delayed final reply is also run for I-15 to I-17.
+
+### The default drain limit
+
+After the repair no fixture meets an early end of input by accident, and the dedicated EOF tests set limits of their own. So nothing would fail if the product's default of 500 ms were removed. `session_tests.rs` gets one case, `a_new_proxy_waits_500_ms_for_owed_replies`: a proxy from `McpProxy::new` holds a shutdown limit of exactly `Duration::from_millis(500)`, written as a number and not as the constant. Guard: the default set to zero. What the limit does stays with the dedicated tests. Owner P4 (FR-010, FR-016).
+
+### The managed popup's expiry (S-21)
+
+`tmux_managed_binary_reports_expiry_without_a_diagnostic` gives the real program 900 ms, once as `--timeout-ms` and once as the deadline in the attempt name, and requires that its question was shown before they end. The program reads the system clock and fixes both bounds at or before its start, so no fixture can make it show the question first. As in I-01 the test is split:
+
+| Test | Asserts | Guard removal it must fail under |
+| --- | --- | --- |
+| Real program, same name and file, started without waiting for the question | Exit 143, empty stderr, no `result.txt` and no `confirmed.v1`, for each bound, and the end within `AMPLE_MS / 3` while the other bound stands at `AMPLE_MS`. These hold wherever the budget ends: before the claim, before the question or at it | `dispatch` ignores the relative timeout, then the attempt deadline. Each fails its own row on the elapsed limit |
+| New `tmux_managed_expiry_at_the_question_restores_and_leaves_nothing`, `tmux_expiry_tests.rs` | All three roles on one frozen clock and a disposable terminal. The clock moves to the limit after the question was read from the terminal. Status 143 without a diagnostic, no proposal and no role entry, state `Z`, the terminal settings as before, and a registration of 21 bytes | `withheld` maps `TimedOut` to a cancellation; separately, the foreground leaves its role entries |
+
+The second one takes over the last section of `tmux_timely_cancellation_is_not_expiry` in `tmux_exec_tests.rs`, which holds this case without the settings and the registration. The section moves and runs once, and that file (1,998 lines) shrinks.
+
+The same file has three starts without a confirmed admission (state `W` or a closed one):
+
+- **`W` with 400 ms** stays as it is. The deadline must pass, and the status, the state and the missing registration are the same at whatever step it passes.
+- **`W` with 2,000 ms, then closed by the caller,** must start and acknowledge before its deadline. It misses rule (a) by its threshold only and has the same cause, so it is repaired. It moves to `tmux_expiry_tests.rs` as `tmux_waiting_job_acknowledges_a_late_refusal`: the clock is frozen; the fixture writes `X` under the state lock only after the job has taken 20 further clock samples while the state is still `W`; status 1 with the registration refusal, state `Y`, no entry left, the settings as before, and a registration of 21 bytes. Guard: the refusal is not acknowledged. That the real program acknowledges a refusal stays asserted by the first two starts of the same test, whose attempts are closed before it starts.
+- **Schedule** for both: a 3 s sleep at the start of the program, and for the new cases before the foreground claims.
+
+**For review (FR-016):** both moves keep the assertions as exact as before, in tests that control their premise.
 
 ### Ledger fixtures
 
@@ -171,6 +213,7 @@ A finding is kept only when none applies, and its row says why. An elapsed limit
 | S-15 `subprocess_kills_blocked_upstream_without_hanging_on_client_eof_and_error` | P4 | As I-18: the 5 s limit includes process start. Time from a marker written by the running upstream; the fixture writes nothing and keeps the input open until the marker exists, since the oversized frame ends the proxy at once |
 | S-16 `reader_polls_often_enough_to_meet_short_gaps_between_writers` (`read_gate_tests`): at least 10 attempts in 200 ms | P5 | (b). A controlled `Timing` for `begin_with`: each pause advances the clock by the span that the gate asked for, and the writer is released after 200 ms of that clock; still at least 10 attempts. Schedule: each attempt delayed 30 ms. Guard: `POLL_INTERVAL` raised to 100 ms |
 | S-18 `handfest_mcp_emits_structured_json_for_ledger_spawn_and_runtime_errors` (`round12_tests.rs`) | P4 | The cause of I-18: a 5 s limit that starts before the process does, and covers chain verification, a file-backed ledger open and the start of a second `handfest-mcp` as upstream. The upstream becomes a shell stub that writes a marker, then one line that is not JSON, and stays until its input ends; the same 5 s start at the marker, whose own hang bound is 10 s. The `runtime_error` code and message assertions stay. `cfg(unix)`; other hosts keep the present form, unverified. Schedule: the proxy starts 6 s late. Guard: a malformed upstream line is ignored instead of refused |
+| S-21 `tmux_managed_binary_reports_expiry_without_a_diagnostic` and the 2,000 ms start of `tmux_preclaim_retirement_still_acknowledges` (`tmux_managed_binary_tests.rs`) | P1 | (a), and the cause of I-01: a budget that the product judges covers the start of the program. [Split and moved](#the-managed-popups-expiry-s-21) to a frozen clock |
 | S-20 `round10_post_eof_drain_surfaces_broken_pipe_from_upstream_writer` | P4 | (a). Its own 80 ms drain limit must outlast the test thread's release of the writer, and Schedule E does not reach it. It moves to `session_tests.rs`, where [the held order is controlled](#the-drain-test-s-20). Schedule: 200 ms sleep before the release. Guard: the writer-failure event ends the session with `Ok` |
 | S-17 `auto_prompt_spends_detection_time_from_its_own_deadline`: a real 500 ms budget with a 60 ms detection, and `< slow + 200 ms` | P1 | (a), (b). `run_on` a stepping controlled clock; the detector advances it 60 ms. Late case (40 ms): timed out and nothing launched. In time (500 ms): discovery receives exactly 440 ms. The elapsed limit becomes: the clock reads start + 60 ms at return, so nothing waited. Desktop case unchanged. Schedule: 450 ms sleep after detection. Guard: the limit is taken after detection |
 
@@ -190,6 +233,7 @@ Through the public `run`, nothing lets a fixture see that the writer's failure w
 | Real-deadline tests with at least 1 s to spare: `tmux_ownership` `< LIMIT/2`; managed binary `< AMPLE_MS/3`; ledger `< 6 s` and `< 10 s`; MCP session `< 2 s` and `< 5 s`; approver requests of 2 to 5 s; MCP trust and window fixtures with their own 60 s bound | P2 |
 | `tmux_native_tests` `budget + 400 ms`: the only deadline check against a real popup. The built program reads its own clock, so no fixture can control it without changing the program | P2 |
 | `blocked_handles_take_the_lock_soon_after_it_is_free` (`read_beside_writer_tests`, `< 40 ms`): the real delay of the two product waits is its subject, and controlling their sleeps would stop measuring it. It takes the fastest of five rounds, so it fails only if all five are late. The read gate's interval is also checked without real time (S-16). It runs in the I-25 program: its result is recorded under its own name and never counts for or against I-25, and a failure under a declared load makes it a repair that returns to this plan | P5 |
+| `tmux_managed_binary_tests` start in state `W` with 400 ms: the deadline has to pass, and every step at which it can pass gives the same status, state and records | P1 |
 | Negative observations that lateness cannot turn red: daemon, `case_collision`, `witness_rollback` 80 ms; `sqlite_tests` 50 ms; handle registry 500 ms | P2 |
 | Delays that only decide how much is exercised, or that precede a release which a lower bound follows: attempt 600 ms; exec 20 to 300 ms; managed binary 300 ms; daemon prompt 40 ms; `write_tests` 200 ms; `read_beside_writer_tests` 300, 600 and 700 ms; `read_gate_tests` sleeps of the recovery grace between lookups | P1, P5 |
 | Hang bounds of 2 s or more over memory, thread and pipe work (MCP barriers and `recv_timeout`, the in-process approver peers, the `cli_tests` wait for a FIFO writer after the program has ended, the ledger preflight FIFO probes, `handfest-pep` secret and trust readers, anchors rendezvous of 3 and 5 s): no product budget, and no process start or disk sync inside | P4 |
@@ -201,8 +245,8 @@ Through the public `run`, nothing lets a fixture see that the writer's failure w
 ## House rules
 
 - `cargo fmt --all -- --check`, Clippy with all targets and `-D warnings`, `cargo test --locked`, default and all features.
-- No `unsafe`, no new dependency, functions of at most 100 lines, exact error variants asserted. `tmux.rs` (710 lines) stays below 800.
-- Test files stay below 2,000 lines, production files below 800. Close: `round11_tests.rs` (1931, only call changes), `witness_tests.rs` (1907), `session_transport_tests.rs` (1874), `proxy_e2e_tests.rs` (1789), `socket_and_client_tests.rs` (1708), `hardening_and_denial_tests.rs` (1691). The HTTP and MCP helpers are new files for that reason.
+- No `unsafe`, no new dependency, functions of at most 100 lines, exact error variants asserted. `tmux.rs` (710 lines) and `main.rs` (741) stay below 800.
+- Test files stay below 2,000 lines, production files below 800. Close: `tmux_exec_tests.rs` (1998, only shrinks), `round11_tests.rs` (1931, only call changes), `witness_tests.rs` (1907), `session_transport_tests.rs` (1874), `proxy_e2e_tests.rs` (1789), `socket_and_client_tests.rs` (1708), `hardening_and_denial_tests.rs` (1691). The HTTP and MCP helpers are new files for that reason.
 - Every child, thread, watchdog, socket and temporary file in a fixture that this change adds or edits is bounded and joined or reaped on every path, assertion failure included. No FIFO writer is added. In HTTP tests every accept, in edited and unedited files listed in `repos.yaml`, is bounded.
 - Synthetic data and disposable keys only. No network service, signing or publication.
 - Coverage: no production statement or branch is added outside `cfg(test)`; `run_on` holds the moved statements and is run by the existing and repaired cases.
@@ -237,7 +281,7 @@ P6 writes `docs/reference/test-determinism-delivery.md`: per item the cause as r
 
 | ID | Where it is met | Measurable check |
 | --- | --- | --- |
-| FR-001 | I-01 to I-10: controlled clock or observed peer; reader events told apart from bytes written | Proofs 1 and 2 |
+| FR-001 | I-01 to I-10, S-21: controlled clock or observed peer; reader events told apart from bytes written | Proofs 1 and 2 |
 | FR-002 | [The popup split](#the-popup-split-i-01) | Exact status and bytes or absence in all repetitions; HF-907 focused tests |
 | FR-003 | I-04 to I-07; both `DeadlineStreamReader` callers checked | Schedules of I-04 and I-07 |
 | FR-004 | Address read from the child's own socket | Eight-copy rounds |
@@ -246,7 +290,7 @@ P6 writes `docs/reference/test-determinism-delivery.md`: per item the cause as r
 | FR-007 | [MCP cause](#cause-of-the-missing-mcp-replies): each way for a reply to go missing, classed as lost or uncertain; stop rule and event trace | Trace and classed list in the record |
 | FR-008 | I-15 to I-17, S-14: held input; ids, order, counts, bytes, reasons, hashes, quota, diagnostics kept; output read to end | Schedule E; an injected extra frame fails |
 | FR-009 | I-14, I-19 already repaired; S-01 and S-20 act on observed states; 64-frame backlog, FIFO order, terminal error, zero receipts untouched | Proofs on the two commits |
-| FR-010 | I-18, I-20, S-15, S-18 time one step; 500 ms and dedicated EOF tests untouched | Delayed-start and sync-delay schedules |
+| FR-010 | I-18, I-20, S-15, S-18 time one step; the 500 ms limit is unchanged and [has an owner](#the-default-drain-limit); dedicated EOF tests untouched | Delayed-start and sync-delay schedules; zeroed default |
 | FR-011 | I-21 to I-26, S-02, S-19: evidence gate; no busy accepted; 5 s unchanged; HF-910 FR-012 assertions kept (journal check moved) | Reproductions with sync times |
 | FR-012 | One owner per child and thread; first cleanup result checked, the owner keeps the child and recovers, real wait status recorded | Forced first-cleanup failure control |
 | FR-013 | Helper timestamps each completed status check; a failed check is an error; a stale sample leads to a second scan within the same budget | Three controls in [contracts](contracts/README.md#child-server-helper-crateshandfest-httptestssupportserverrs) |
@@ -267,7 +311,7 @@ P6 writes `docs/reference/test-determinism-delivery.md`: per item the cause as r
 | SC-003 | Four proofs for I-11 to I-13; eight-copy rounds |
 | SC-004 | HTTP 200 `{"relayed":true}`, one hit; early-exit, expiry, payment-count and zero-unreaped controls |
 | SC-005 | A final reply delayed past 500 ms is missed by each old fixture and received by each new one; causes and the classed list recorded |
-| SC-006 | Four proofs for I-15 to I-18, I-20, S-01, S-14, S-15, S-18, S-20; dedicated EOF tests unchanged |
+| SC-006 | Four proofs for I-15 to I-18, I-20, S-01, S-14, S-15, S-18, S-20; dedicated EOF tests unchanged; the default limit has its own case |
 | SC-007 | Cause and disposition for I-21 to I-26 on disk and memory; busy past 5 s still reported. I-25 may be reported not met. S-02, S-12, S-13 and S-16 take the same proofs; S-19 takes its row's disposition and may be reported open |
 | SC-008 | One owner per row; ignored and serialized counts not higher |
 | SC-009 | fmt, Clippy, three plus three workspace runs, line counts |
