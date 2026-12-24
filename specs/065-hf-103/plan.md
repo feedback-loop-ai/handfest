@@ -28,7 +28,7 @@ A bound that only stops a hung test is a **hang bound**. The product does not ju
 
 ### Existing and new files
 
-[`repos.yaml`](repos.yaml) lists every path. Six are new: `crates/handfest-approver/src/tmux_expiry_tests.rs`, `crates/handfest-http/tests/support/server.rs`, `crates/handfest-ledger/src/read_rounds_tests.rs`, `crates/handfest-ledger/tests/support/contention.rs`, `crates/handfest-mcp/tests/support/held_client.rs`, `docs/reference/test-determinism-delivery.md`. All others exist at the base; `docs/security-model.md` is the only existing document edited. No state, schema or format changes, so nothing migrates.
+[`repos.yaml`](repos.yaml) lists every path. Seven are new: `crates/handfest-approver/src/client_tests.rs` (the tests of `client.rs`, moved), `crates/handfest-approver/src/tmux_expiry_tests.rs`, `crates/handfest-http/tests/support/server.rs`, `crates/handfest-ledger/src/read_rounds_tests.rs`, `crates/handfest-ledger/tests/support/contention.rs`, `crates/handfest-mcp/tests/support/held_client.rs`, `docs/reference/test-determinism-delivery.md`. All others exist at the base; `docs/security-model.md` is the only existing document edited. No state, schema or format changes, so nothing migrates.
 
 ### Work packages
 

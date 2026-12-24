@@ -279,6 +279,7 @@ const NOTHING: &[&str] = &["display.txt"];
 const DENIAL: &[&str] = &["display.txt", "result.txt"];
 const APPROVAL: &[&str] = &["confirmed.v1", "display.txt", "result.txt"];
 const CANCELLED: &str = "error: handfest popup cancelled\n";
+const ROLE_FAILED: &str = "error: popup role failed\n";
 
 #[test]
 fn tmux_managed_binary_records_each_decision() {
@@ -369,6 +370,27 @@ fn tmux_managed_binary_never_registers_from_a_foreign_state() {
     }
 }
 
+/// Ends the lease with `end` in a way that the foreground notices before recovery does.
+///
+/// Both watch the lease. If recovery is quicker, its failure record can reach the foreground first,
+/// and the diagnostic names the role in place of the cancellation. Other systems have no procfs to
+/// hold recovery back with, so scheduling still decides the order there.
+fn foreground_first<T>(job: &Job, end: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "linux")]
+    let recovery = processes::child_of(job.child.id()).unwrap();
+    #[cfg(target_os = "linux")]
+    processes::stop(recovery);
+    let ended = end();
+    #[cfg(target_os = "linux")]
+    {
+        processes::await_hangup(job.child.id());
+        processes::signal("CONT", recovery);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = job;
+    ended
+}
+
 #[test]
 fn tmux_first_revocation_reaches_managed_cleanup() {
     let mut job = Job::at_question(AMPLE_MS, AMPLE_MS);
@@ -382,18 +404,29 @@ fn tmux_first_revocation_reaches_managed_cleanup() {
     });
     assert!(now_ns() < cleanup, "the worker ended after the cutoff");
     drop(retained);
+    // Whoever notices first decides the diagnostic here. The next job controls that order.
+    let (status, stderr) = job.finish();
+    assert_eq!(status, Some(1));
+    assert!(
+        [CANCELLED, ROLE_FAILED].contains(&stderr.as_str()),
+        "{stderr}"
+    );
+    job.require_restored("Z", NOTHING);
+
+    let mut job = Job::at_question(AMPLE_MS, AMPLE_MS);
+    foreground_first(&job, || job.attempt.revoke());
     assert_eq!(job.finish(), (Some(1), CANCELLED.to_string()));
     job.require_restored("Z", NOTHING);
 
     // One byte of the slot under the held lock revokes as well.
     let mut job = Job::at_question(AMPLE_MS, AMPLE_MS);
-    job.attempt.lease.write_all_at(&[1], 16).unwrap();
+    foreground_first(&job, || job.attempt.lease.write_all_at(&[1], 16).unwrap());
     assert_eq!(job.finish(), (Some(1), CANCELLED.to_string()));
     job.require_restored("Z", NOTHING);
 
     // So does the retirement of the tree. Its entries are then found below the retired name.
     let mut job = Job::at_question(AMPLE_MS, AMPLE_MS);
-    job.attempt.retire();
+    foreground_first(&job, || job.attempt.retire());
     assert_eq!(job.finish(), (Some(1), CANCELLED.to_string()));
     assert_eq!(job.attempt.state(), "Z");
     assert_eq!(job.terminal.settings(), job.before);
@@ -423,7 +456,7 @@ fn tmux_managed_worker_error_never_denies() {
     terminal.attach(&mut command);
     let output = command.output().unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(output.stderr, b"error: popup role failed\n");
+    assert_eq!(output.stderr, ROLE_FAILED.as_bytes());
     assert_eq!(terminal.shown(), "");
     assert_eq!((attempt.state().as_str(), attempt.entries()), {
         ("Z", NOTHING.iter().map(ToString::to_string).collect())
@@ -470,7 +503,7 @@ mod processes {
     use super::*;
 
     /// Direct child of `parent`, read from the kernel.
-    fn child_of(parent: u32) -> Option<u32> {
+    pub(super) fn child_of(parent: u32) -> Option<u32> {
         fs::read_dir("/proc").unwrap().find_map(|entry| {
             let name = entry.ok()?.file_name();
             let process: u32 = name.to_str()?.parse().ok()?;
@@ -480,10 +513,32 @@ mod processes {
         })
     }
 
-    fn signal(name: &str, process: u32) {
+    pub(super) fn signal(name: &str, process: u32) {
         let mut command = Command::new("kill");
         let status = command.args(["-s", name, &process.to_string()]).status();
         assert!(status.unwrap().success());
+    }
+
+    /// Stops `process` and waits until none of its threads runs any more.
+    pub(super) fn stop(process: u32) {
+        signal("STOP", process);
+        eventually("stop", || {
+            let threads = fs::read_dir(format!("/proc/{process}/task")).unwrap();
+            threads.into_iter().all(|thread| {
+                let stat = fs::read_to_string(thread.unwrap().path().join("stat")).unwrap();
+                stat.rsplit_once(") ").unwrap().1.starts_with('T')
+            })
+        });
+    }
+
+    /// Waits until `foreground` closed its channel to recovery, which is its only socket. It does
+    /// so when it has its reason to end, and it reads no record afterwards.
+    pub(super) fn await_hangup(foreground: u32) {
+        eventually("hangup", || {
+            let open = fs::read_dir(format!("/proc/{foreground}/fd")).unwrap();
+            let mut targets = open.filter_map(|entry| fs::read_link(entry.ok()?.path()).ok());
+            !targets.any(|target| target.to_string_lossy().starts_with("socket:"))
+        });
     }
 
     fn is_gone(process: u32) -> bool {
@@ -513,7 +568,7 @@ mod processes {
         signal("KILL", worker);
         let (status, stderr) = job.finish();
         assert_eq!(status, Some(1));
-        assert_eq!(stderr, "error: popup role failed\n");
+        assert_eq!(stderr, ROLE_FAILED);
         job.require_restored("Z", NOTHING);
 
         // A stopped worker cannot restore by itself. Only its forced end and reap allow K.
@@ -521,7 +576,7 @@ mod processes {
         let recovery = child_of(job.child.id()).unwrap();
         let worker = child_of(recovery).unwrap();
         signal("STOP", worker);
-        job.attempt.revoke();
+        foreground_first(&job, || job.attempt.revoke());
         assert_eq!(job.finish(), (Some(1), CANCELLED.to_string()));
         assert!(is_gone(worker) && is_gone(recovery));
         job.require_restored("Z", NOTHING);
@@ -558,8 +613,9 @@ mod processes {
     fn tmux_managed_cleanup_is_withheld_while_recovery_is_stopped() {
         let mut job = Job::at_question(AMPLE_MS, AMPLE_MS);
         let recovery = child_of(job.child.id()).unwrap();
-        signal("STOP", recovery);
+        stop(recovery);
         let cleanup = job.attempt.revoke();
+        await_hangup(job.child.id());
         eventually("cutoff", || now_ns() > cleanup);
         assert_eq!(job.attempt.state(), "B", "no cleanup without the owner");
         assert!(job.child.try_wait().unwrap().is_none(), "retained owner");

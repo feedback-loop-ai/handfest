@@ -206,7 +206,7 @@ This is reported for the operator, who has not ruled on it. HF-907 asks in its S
 
 | Old limit | Was in | Is now | Fails without |
 | --- | --- | --- | --- |
-| 250 ms for a blocked connect | `client.rs` | The connect is still blocked, and the noted wait is exactly the 50 ms left | The limit of the wait |
+| 250 ms for a blocked connect | `client.rs` | The connect is still blocked, and the noted wait is exactly the 300 ms left. Its own bound of 4 s, which was 10 s, gives a result to a wait that is far too long | The limit of the wait |
 | 200 ms for a dripping and for a silent peer, 80 ms budget | `socket_and_client` | The peer is still there. On a controlled clock each read gets exactly what is left, and the public call waits at most its timeout | The overall deadline |
 | 250 ms for a full backlog | `socket_and_client` | The backlog is still full, and the noted wait | The limit of the wait |
 | 200 ms for a refused timeout | `socket_and_client` | No connection reached the listener | The check of the timeout |
@@ -286,7 +286,7 @@ A review before the merge compared the repaired tests with those of `main` on th
 | Item | Fault that passed | Check now |
 | --- | --- | --- |
 | I-18, S-15 | The proxy leaves its upstream running. The fixture gave the end of the error output, which the upstream holds open, 60 s more | The program and both its outputs share the 5 s |
-| S-08, S-11, I-05, I-06 | The client waits 5 s for a connect with 50 ms left, or 30 times the timeout of the public call | The span of the wait is noted: exactly the 50 ms that are left, and in the public call at most its timeout |
+| S-08, S-11, I-05, I-06 | The client waits 5 s for a connect with 50 ms left, or 30 times the timeout of the public call | The span of the wait is noted: exactly the 300 ms that are left, and in the public call at most its timeout. The blocked connect ends after 4 s, so a wait that is itself 14 times too long, or never below 5 s, gets a result and fails |
 | S-09 | The daemon reads for 20 times its timeout | `handle_stream_ends_a_dripping_request_at_exactly_its_timeout`: with 80 ms and a byte every 25 ms on a controlled clock, three reads and then the refusal |
 | S-10 | The public runner waits for 20 times its timeout | `system_bounded_runner_waits_exactly_its_timeout`: on a controlled clock the wait stops at 52 ms |
 | S-11 | The session arms 15 times its shutdown timeout. The assertion that the upstream still emits could not fail and is gone | The armed deadline is exactly the timeout after the end of the input, and does not move |
@@ -294,6 +294,16 @@ A review before the merge compared the repaired tests with those of `main` on th
 Three more checks were made as strict as they had been. The expired real job must leave the terminal settings and its lock as they were (S-21). A reader beside a held writer must look a second time and wait on, where a lower limit was true by construction (I-21, S-13). The helper's unused parts are named as such in each program that includes it.
 
 After these changes the seven programs of the approver and of MCP that they touch most (`handfest_approver` and `handfest_mcp` libraries, `socket_and_client`, `tmux_managed_binary`, `session_transport`, `mcp_bin`, `mcp`) ran 50 times each and the ledger library 20 times, in memory, 14 programs at once and three ledger programs at once, at a host load of about 100: 0 failed.
+
+A second review found one more pair of tests that scheduling decides, which this record had not listed. The caller ends the lease, and the foreground and recovery both notice it. If recovery is quicker, its failure record can reach the foreground first, and the diagnostic is "popup role failed" in place of "handfest popup cancelled". Both are the same refusal with the same status and the same cleanup. The review saw it in 3 of 420 runs of the whole program beside other load, and `main` does the same.
+
+| Test | Was | Is now |
+| --- | --- | --- |
+| `tmux_first_revocation_reaches_managed_cleanup` | One job checked the cutoff of the worker and the diagnostic | The first job keeps the cutoff, the status and the cleanup, and accepts either of the two exact diagnostics. A new job, and those for the changed byte and the retired tree, hold recovery back until the foreground has closed its channel, and require the exact cancellation |
+| The stopped worker in `tmux_managed_cleanup_requires_reap_and_restoration` | The order was open | The same order, and the exact cancellation |
+| `tmux_managed_cleanup_is_withheld_while_recovery_is_stopped` | The foreground had 250 ms to notice | The test waits until it has noticed |
+
+The witness is the only socket of the foreground, read from `/proc`. On a host without it the order stays open. With 200 ms of sleep between the two observations of the foreground the program fails before this change and passes now, and 600 runs of it, 40 at a time, had 0 failures. The tests of `client.rs` are in `client_tests.rs` now, unchanged but for the case above.
 
 The numbers of tests in [the workspace runs](#repetition-series) count the lines in which a program announces its tests. Two ledger tests start their own program again for one test each, so 2,902 and 2,928 stand for 2,900 and 2,926 different tests.
 

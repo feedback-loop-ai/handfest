@@ -7,6 +7,7 @@
       "base": "main",
       "paths": [
         "crates/handfest-approver/src/client.rs",
+        "crates/handfest-approver/src/client_tests.rs",
         "crates/handfest-approver/src/daemon.rs",
         "crates/handfest-approver/src/main.rs",
         "crates/handfest-approver/src/socket_tests.rs",
