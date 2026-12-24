@@ -242,14 +242,19 @@ fn send_upstream_never_blocks_when_writer_queue_is_full_and_wakes_on_drain() {
     assert!(!transport.has_pending_upstream());
 
     // Next `send_upstream` must NOT block; it spills into `pending_upstream` instead.
-    let started = Instant::now();
-    transport
-        .send_upstream(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_string())
-        .expect("spilled frame must not block");
-    assert!(
-        started.elapsed() < Duration::from_millis(250),
-        "send_upstream blocked when writer queue was full"
-    );
+    // The writer stays gated until this test releases it below, so a call that waited for a free
+    // slot would never return.
+    let (sent_tx, sent_rx) = mpsc::sync_channel(1);
+    let sender = thread::spawn(move || {
+        let frame = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let sent = transport.send_upstream(frame.to_string());
+        let _ = sent_tx.send((transport, sent));
+    });
+    let (mut transport, sent) = sent_rx
+        .recv_timeout(Duration::from_secs(20))
+        .expect("send_upstream blocked when writer queue was full");
+    sender.join().unwrap();
+    sent.expect("spilled frame must not block");
     assert!(transport.has_pending_upstream());
 
     // Release writer -> `UpstreamWriteReady` wakes the consumer, `flush_upstream` drains it,

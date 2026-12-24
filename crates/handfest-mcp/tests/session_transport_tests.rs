@@ -21,6 +21,9 @@ use serde_json::{json, Value};
 mod common;
 use common::{mem_pipe, mem_pipe_timeout, step_pipe, PipeWriter, WaitOnNthWrite};
 
+#[path = "support/held_client.rs"]
+mod held_client;
+
 /// Reader wrapper whose `Drop` fires strictly AFTER the transport reader thread has enqueued
 /// EOF (`Ok(None)`) into the FIFO event channel and exited.
 struct NotifyOnDropReader<R> {
@@ -168,9 +171,10 @@ fn at_max_cancelled_in_flight_1024_tools_list_is_not_evicted() {
     assert_eq!(tools_resp["id"], json!(1));
     assert_eq!(tools_resp["result"]["tools"], json!([{"name": "merge_pr"}]));
 
+    // The upstream stays open until the proxy has ended, so that the client's end comes first.
     drop(client_in_w);
-    drop(up_out_w);
     proxy_thread.join().unwrap().unwrap();
+    drop(up_out_w);
     drain_up.join().unwrap();
 }
 
@@ -193,32 +197,56 @@ fn exceeding_max_cancelled_in_flight_at_1025_fails_closed_without_leaking_tools(
     attack_frames.push_str(
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}\n",
     );
+    let cancel = |id: u32| {
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{{\"requestId\":{id}}}}}\n"
+        )
+    };
     for id in 2..=1025u32 {
         attack_frames.push_str(&format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"ping\"}}\n"
         ));
-        attack_frames.push_str(&format!(
-            "{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{{\"requestId\":{id}}}}}\n"
-        ));
+        if id < 1025 {
+            attack_frames.push_str(&cancel(id));
+        }
     }
-    attack_frames.push_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+    assert_eq!(attack_frames.lines().count(), 2049);
+    // One write: the reused id follows the cancellation that exceeds the limit.
+    let mut last_frames = cancel(1025);
+    last_frames.push_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
 
-    let mut client_out = Vec::new();
+    let (mut client_in_w, client_in_r) = mem_pipe();
+    let (last_seen_tx, last_seen_rx) = mpsc::sync_channel(1);
+    let (ended_tx, ended_rx) = mpsc::sync_channel(1);
     let (up_in_w2, mut up_in_r2) = mem_pipe();
     let (_up_out_w2, up_out_r2) = mem_pipe();
     let drain_up2 = thread::spawn(move || {
         let mut line = String::new();
         while up_in_r2.read_line(&mut line).unwrap_or(0) > 0 {
+            if line.contains("\"id\":1025") {
+                last_seen_tx.send(()).unwrap();
+            }
             line.clear();
         }
     });
 
-    let res = overflow_proxy.run(
-        BufReader::new(Cursor::new(attack_frames.into_bytes())),
-        &mut client_out,
-        up_in_w2,
-        up_out_r2,
-    );
+    let proxy_thread = thread::spawn(move || {
+        let mut client_out = Vec::new();
+        let res = overflow_proxy.run(client_in_r, &mut client_out, up_in_w2, up_out_r2);
+        ended_tx.send(()).unwrap();
+        (res, client_out)
+    });
+    client_in_w.write_all(attack_frames.as_bytes()).unwrap();
+    // The upstream has every frame so far, so none waits before the last cancellation.
+    last_seen_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the upstream received the request with id 1025");
+    client_in_w.write_all(last_frames.as_bytes()).unwrap();
+    ended_rx
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the session ends at its limit while the input is open");
+    drop(client_in_w);
+    let (res, client_out) = proxy_thread.join().unwrap();
     drain_up2.join().unwrap();
 
     assert!(
@@ -784,14 +812,9 @@ fn cancellations_for_locally_denied_unknown_or_missing_request_id_are_not_forwar
         seen
     });
 
-    let mut client_out = Vec::new();
+    let (client_held, mut client_out) = held_client::held(client_in, 2);
     proxy
-        .run(
-            BufReader::new(Cursor::new(client_in.as_bytes().to_vec())),
-            &mut client_out,
-            up_in_w,
-            up_out_r,
-        )
+        .run(client_held, &mut client_out, up_in_w, up_out_r)
         .expect("idle and invalid cancellations must be dropped cleanly");
 
     let forwarded = upstream.join().unwrap();
@@ -803,7 +826,7 @@ fn cancellations_for_locally_denied_unknown_or_missing_request_id_are_not_forwar
     assert_eq!(forwarded[0]["id"], json!(2));
     assert_eq!(forwarded[0]["method"], json!("ping"));
 
-    let responses: Vec<Value> = String::from_utf8(client_out)
+    let responses: Vec<Value> = String::from_utf8(client_out.into_bytes())
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -888,8 +911,7 @@ fn full_waiting_queue_with_interleaved_upstream_notifications_does_not_reparse_q
     client_out_r.read_line(&mut resp1).unwrap();
     assert!(resp1.contains("\"pong\":1"));
 
-    // Reply to queued requests in background so session exits cleanly.
-    drop(client_in_w);
+    // Reply to the queued requests, which are all owed before the client's input ends.
     let responder = thread::spawn(move || {
         let mut line = String::new();
         while up_in_r.read_line(&mut line).unwrap() > 0 {
@@ -903,10 +925,18 @@ fn full_waiting_queue_with_interleaved_upstream_notifications_does_not_reparse_q
             line.clear();
         }
     });
-    let mut sink = String::new();
-    while client_out_r.read_line(&mut sink).unwrap() > 0 {
-        sink.clear();
+    for id in 2..=1025u32 {
+        let mut line = String::new();
+        client_out_r.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(
+            reply,
+            json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}})
+        );
     }
+    drop(client_in_w);
+    let mut rest = String::new();
+    assert_eq!(client_out_r.read_line(&mut rest).unwrap(), 0, "{rest}");
     proxy_thread.join().unwrap().unwrap();
     responder.join().unwrap();
 }
@@ -1289,6 +1319,8 @@ fn queued_cancellation_trapped_behind_request_under_backpressure_delivers_when_w
 
 struct ContinuousNotificationReader {
     start_rx: Option<mpsc::Receiver<()>>,
+    /// Whether this upstream has ended its output.
+    ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pos: usize,
 }
@@ -1300,7 +1332,8 @@ impl Read for ContinuousNotificationReader {
         if let Some(rx) = self.start_rx.take() {
             let _ = rx.recv();
         }
-        if self.stop.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.stop.load(std::sync::atomic::Ordering::SeqCst) {
+            self.ended.store(true, std::sync::atomic::Ordering::SeqCst);
             return Ok(0);
         }
         let mut written = 0;
@@ -1333,7 +1366,6 @@ impl Write for PacedSinkWriter {
 fn shutdown_deadline_fires_even_while_chatty_upstream_continuously_emits_notifications() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    use std::time::Instant;
 
     let now = parse_rfc3339_utc("2026-06-01T00:00:00Z").unwrap();
     let (verified, agent_kp) = single_hop_chain("");
@@ -1369,8 +1401,10 @@ fn shutdown_deadline_fires_even_while_chatty_upstream_continuously_emits_notific
 
     let (start_tx, start_rx) = mpsc::sync_channel(1);
     let stop = Arc::new(AtomicBool::new(false));
+    let upstream_ended = Arc::new(AtomicBool::new(false));
     let up_out_r = BufReader::new(ContinuousNotificationReader {
         start_rx: Some(start_rx),
+        ended: Arc::clone(&upstream_ended),
         stop: Arc::clone(&stop),
         pos: 0,
     });
@@ -1398,20 +1432,17 @@ fn shutdown_deadline_fires_even_while_chatty_upstream_continuously_emits_notific
         .expect("writer queue filled");
 
     start_tx.send(()).unwrap();
-    let started = Instant::now();
     drop(close_tx);
     let res = done_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("chatty upstream defeated shutdown timeout (proxy hung)");
     proxy_thread.join().unwrap();
-    let elapsed = started.elapsed();
-    stop.store(true, Ordering::Relaxed);
+    // The upstream still emits: only the deadline can have ended the session.
+    let still_emitting = !upstream_ended.load(Ordering::SeqCst);
+    stop.store(true, Ordering::SeqCst);
 
     res.expect("shutdown deadline must terminate chatty-upstream session cleanly");
-    assert!(
-        elapsed < Duration::from_secs(1),
-        "chatty upstream defeated shutdown timeout (took {elapsed:?})"
-    );
+    assert!(still_emitting, "the upstream ended before the session did");
 }
 
 struct GatedRespNotifEofReader {
@@ -1825,18 +1856,13 @@ fn assert_fresh_single_call_quota_still_available(
         );
         drop(up_out_w2);
     });
-    let mut second_client_out = Vec::new();
+    let (client_held, mut second_client_out) = held_client::held(second_session_in, 2);
     proxy
-        .run(
-            BufReader::new(Cursor::new(second_session_in.as_bytes().to_vec())),
-            &mut second_client_out,
-            up_in_w2,
-            up_out_r2,
-        )
+        .run(client_held, &mut second_client_out, up_in_w2, up_out_r2)
         .expect("second session with live upstream succeeded");
     upstream_responder.join().unwrap();
 
-    let responses: Vec<Value> = String::from_utf8(second_client_out)
+    let responses: Vec<Value> = String::from_utf8(second_client_out.into_bytes())
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())

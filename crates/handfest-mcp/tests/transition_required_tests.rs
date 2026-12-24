@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use handfest_anchors::Ed25519Keypair;
 use handfest_ledger::{LedgerError, SqliteLedger};
@@ -13,6 +13,9 @@ const LEDGER_NAMES: [&str; 2] = ["ledger.sqlite", "two\nlines.sqlite"];
 
 /// The two layouts that a writer refuses.
 const FIXTURES: [&str; 2] = ["v1_calls.sqlite", "calls.sqlite"];
+
+#[path = "support/held_client.rs"]
+mod held_client;
 
 fn old_ledger(dir: &Path, fixture: &str, name: &str) -> PathBuf {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -104,11 +107,12 @@ fn assert_refused(output: &Output, ledger: &Path, fixture: &str) {
     assert_eq!(message.lines().count(), 1, "{message}");
 }
 
-fn run(dir: &Path, ledger: &Path, trust: &[String]) -> Output {
+fn command(dir: &Path, ledger: &Path, trust: &[String]) -> Command {
     let (chain, agent) = signed_chain(dir);
     let policy = dir.join("policy.json");
     fs::write(&policy, json!({"tools": {}}).to_string()).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"));
+    command
         .args(trust)
         .args([
             "--actor-key",
@@ -123,10 +127,14 @@ fn run(dir: &Path, ledger: &Path, trust: &[String]) -> Output {
         .arg("--policy-map")
         .arg(policy)
         .args(["--", "/usr/bin/touch"])
-        .arg(dir.join("marker"))
-        .stdin(std::process::Stdio::null())
-        .output()
-        .unwrap()
+        .arg(dir.join("marker"));
+    command
+}
+
+/// A run that is refused, with an empty input.
+fn run(dir: &Path, ledger: &Path, trust: &[String]) -> Output {
+    let mut command = command(dir, ledger, trust);
+    command.stdin(Stdio::null()).output().unwrap()
 }
 
 #[test]
@@ -154,7 +162,10 @@ fn v1_ledger_stops_the_proxy_before_its_upstream() {
         }
     }
 
-    // The control starts the upstream.
-    run(dir.path(), &dir.path().join("new.sqlite"), &[unpinned()]);
+    // The control starts the upstream, and its input stays open until the upstream has run.
+    let mut control = command(dir.path(), &dir.path().join("new.sqlite"), &[unpinned()]);
+    control.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let child = control.stderr(Stdio::piped()).spawn().unwrap();
+    held_client::run_beside_started_upstream(child, &dir.path().join("marker"));
     assert!(dir.path().join("marker").exists());
 }

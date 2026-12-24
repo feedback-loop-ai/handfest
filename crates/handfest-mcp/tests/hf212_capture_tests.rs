@@ -1,6 +1,8 @@
 //! Capture by `handfest-mcp` (HF-212), over the HF-108 case table. All keys are synthetic.
 #![cfg(unix)]
 
+#[path = "support/held_client.rs"]
+mod held_client;
 #[expect(
     dead_code,
     reason = "the table also serves surfaces that take a verified chain"
@@ -10,13 +12,14 @@ mod trust_cases;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 use handfest_ledger::{AuditSnapshot, SqliteLedger};
 use handfest_pep::{replay_ledger, AcceptedTrust, DirectoryRecords, EntryCause, ReplayResult};
+use held_client::HeldChild;
 use serde_json::{json, Map, Value};
 use trust_cases::{case, run, Case, Files, ALTERED, TOOLS};
 
@@ -78,9 +81,8 @@ fn policy_map(files: &Files, labels: usize) -> PathBuf {
 
 /// A running proxy that is asked one request at a time.
 struct Session {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    client: HeldChild,
+    asked: usize,
     sentinel: PathBuf,
 }
 
@@ -95,11 +97,10 @@ impl Session {
         }
         command.args(["--", "sh", "-c", UPSTREAM]).arg(&sentinel);
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
+        let child = command.stderr(Stdio::piped()).spawn().unwrap();
         Self {
-            stdin: child.stdin.take().unwrap(),
-            stdout: BufReader::new(child.stdout.take().unwrap()),
-            child,
+            client: HeldChild::new(child),
+            asked: 0,
             sentinel,
         }
     }
@@ -111,34 +112,27 @@ impl Session {
         let params = json!({ "name": case.tool, "arguments": arguments });
         let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
         // A proxy that has ended reads nothing.
-        let _ = writeln!(self.stdin, "{call}");
-        let mut answer = String::new();
-        self.stdout.read_line(&mut answer).unwrap();
-        (!answer.is_empty()).then(|| serde_json::from_str(&answer).unwrap())
+        self.client.send(format!("{call}\n").as_bytes());
+        self.asked += 1;
+        let answer = self.client.frame(self.asked)?;
+        Some(serde_json::from_str(&answer).unwrap())
     }
 
-    /// Requests that reached the upstream server, or nothing if it never started.
+    /// Requests that reached the upstream server. The proxy can answer before its upstream runs,
+    /// so this waits for the start.
     fn forwarded(&self) -> Option<usize> {
+        held_client::wait_for_file(&self.sentinel);
         let received = fs::read_to_string(&self.sentinel).ok()?;
         Some(received.lines().count())
     }
 
-    /// Ends the input and waits for the exit.
-    fn end(self) -> Output {
-        let Self {
-            child,
-            stdin,
-            mut stdout,
-            ..
-        } = self;
-        drop(stdin);
-        let mut rest = Vec::new();
-        stdout.read_to_end(&mut rest).unwrap();
-        let output = child.wait_with_output().unwrap();
-        Output {
-            stdout: rest,
-            ..output
-        }
+    /// Ends the input and waits for the exit. The output is what followed the answers.
+    fn end(mut self) -> Output {
+        self.client.finish_input(Vec::new());
+        let mut output = self.client.ended_within(Duration::from_secs(60));
+        let mut lines = output.stdout.split_inclusive(|byte| *byte == b'\n');
+        output.stdout = lines.by_ref().skip(self.asked).flatten().copied().collect();
+        output
     }
 }
 

@@ -8,6 +8,9 @@ mod trust_cases;
     reason = "shared test utilities used selectively across integration test binaries"
 )]
 mod common;
+#[cfg(unix)]
+#[path = "support/held_client.rs"]
+mod held_client;
 
 use std::fs;
 use std::io::{BufRead, Cursor, Write};
@@ -221,10 +224,10 @@ fn hf108_untrusted_policy_inputs_ignored() {
 
 #[cfg(unix)]
 mod binary {
-    use std::io::{BufReader, Read};
     use std::process::{Command, Output, Stdio};
 
     use super::*;
+    use held_client::{wait_for_file, HeldChild};
 
     /// Upstream server that leaves a file when it starts and answers every request.
     const UPSTREAM: &str = r#"
@@ -242,7 +245,7 @@ mod binary {
 
     fn start(options: &[String], case: &Case, files: &Files, extra: &[(&str, String)]) -> Outcome {
         let sentinel = files.dir.path().join("upstream");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
+        let child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
             .args(options)
             .arg("--policy-map")
             .arg(policy_map(files))
@@ -254,16 +257,15 @@ mod binary {
             .spawn()
             .unwrap();
         // A binary that refuses to start may exit before it reads the request.
-        let mut stdin = child.stdin.take().unwrap();
-        let _ = writeln!(stdin, "{}", call(case, extra));
-        // Input stays open until the answer is there, so that no shutdown limit applies to it.
-        let mut stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut answer = Vec::new();
-        stdout.read_until(b'\n', &mut answer).unwrap();
-        drop(stdin);
-        stdout.read_to_end(&mut answer).unwrap();
-        let mut output = child.wait_with_output().unwrap();
-        output.stdout = answer;
+        let mut client = HeldChild::new(child);
+        client.send(format!("{}\n", call(case, extra)).as_bytes());
+        // Input stays open until the answer is there, so that no shutdown limit applies to it. A
+        // denial needs no upstream, so the upstream may start later than the answer.
+        if client.frame(1).is_some() {
+            wait_for_file(&sentinel);
+        }
+        client.finish_input(Vec::new());
+        let output = client.ended_within(ANSWER_TIMEOUT);
         let upstream = fs::read_to_string(&sentinel).ok();
         let _ = fs::remove_file(&sentinel);
         Outcome { output, upstream }

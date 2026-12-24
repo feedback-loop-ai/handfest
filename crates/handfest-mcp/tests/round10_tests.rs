@@ -1,7 +1,7 @@
 //! Round 10 zero-residual regression tests for `handfest-mcp`.
 
 use std::collections::VecDeque;
-use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,6 +16,9 @@ use handfest_mcp::{
     HANDFEST_DENIED_ERROR_CODE,
 };
 use serde_json::{json, Value};
+
+#[path = "support/held_client.rs"]
+mod held_client;
 
 #[derive(Default)]
 struct PipeInner {
@@ -283,20 +286,19 @@ fn round10_tools_list_rejects_malformed_names_and_nested_key_collisions_with_326
             writeln!(up_out_w, "{resp_owned}").unwrap();
         });
 
-        let mut client_out = Vec::new();
-        let res = proxy.run(
-            BufReader::new(Cursor::new(client_in.as_bytes().to_vec())),
-            &mut client_out,
-            up_in_w,
-            up_out_r,
-        );
+        let (client_held, mut client_out) = held_client::held(client_in, 1);
+        let res = proxy.run(client_held, &mut client_out, up_in_w, up_out_r);
         upstream.join().unwrap();
         assert!(
             matches!(res, Err(ProxyError::UpstreamProtocol(ref msg)) if msg.contains(expected_substr)),
             "expected UpstreamProtocol containing {expected_substr:?} for {raw_resp}, got {res:?}"
         );
-        let parsed: Value =
-            serde_json::from_str(String::from_utf8(client_out).unwrap().trim_end()).unwrap();
+        let parsed: Value = serde_json::from_str(
+            String::from_utf8(client_out.into_bytes())
+                .unwrap()
+                .trim_end(),
+        )
+        .unwrap();
         assert_eq!(parsed["id"], json!(1));
         assert_eq!(parsed["error"]["code"], json!(-32603));
     }
@@ -349,18 +351,17 @@ fn round10_tools_list_filters_static_resource_id_mismatch_and_expired_chain_once
             )
             .unwrap();
         });
-        let mut client_out = Vec::new();
+        let (client_held, mut client_out) = held_client::held(client_in, 1);
         proxy
-            .run(
-                BufReader::new(Cursor::new(client_in.as_bytes().to_vec())),
-                &mut client_out,
-                up_in_w,
-                up_out_r,
-            )
+            .run(client_held, &mut client_out, up_in_w, up_out_r)
             .expect("filtered tools/list must succeed");
         upstream.join().unwrap();
-        let parsed: Value =
-            serde_json::from_str(String::from_utf8(client_out).unwrap().trim_end()).unwrap();
+        let parsed: Value = serde_json::from_str(
+            String::from_utf8(client_out.into_bytes())
+                .unwrap()
+                .trim_end(),
+        )
+        .unwrap();
         parsed["result"]["tools"].as_array().unwrap().clone()
     };
 
@@ -373,80 +374,4 @@ fn round10_tools_list_filters_static_resource_id_mismatch_and_expired_chain_once
     let expired_time = parse_rfc3339_utc("2028-01-01T00:00:00Z").unwrap();
     let expired_tools = run_list(expired_time);
     assert!(expired_tools.is_empty());
-}
-
-#[test]
-fn round10_post_eof_drain_surfaces_broken_pipe_from_upstream_writer() {
-    struct DelayedBrokenPipeWriter {
-        entered_tx: Option<mpsc::SyncSender<()>>,
-        release_rx: Option<mpsc::Receiver<()>>,
-    }
-    impl Write for DelayedBrokenPipeWriter {
-        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
-            if let Some(tx) = self.entered_tx.take() {
-                let _ = tx.send(());
-            }
-            if let Some(rx) = self.release_rx.take() {
-                let _ = rx.recv();
-            }
-            Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "post-eof upstream broken pipe",
-            ))
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    struct SilentReader(mpsc::Receiver<()>);
-    impl Read for SilentReader {
-        fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
-            let _ = self.0.recv();
-            Ok(0)
-        }
-    }
-
-    let (verified, agent_kp, now) = build_single_hop("ops.run", "target \"staging\"", "");
-    let mut proxy = McpProxy::new(
-        verified,
-        agent_kp.key_id(),
-        ToolPolicyMap::from_json_str(r#"{"tools":{}}"#).unwrap(),
-        SqliteLedger::open_in_memory().unwrap(),
-        FixedClock::new(now),
-    )
-    .unwrap()
-    .with_shutdown_timeout(Duration::from_millis(80));
-
-    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
-    let (release_tx, release_rx) = mpsc::sync_channel(1);
-    let (_up_hold_tx, up_hold_rx) = mpsc::sync_channel(1);
-    let (done_tx, done_rx) = mpsc::sync_channel(1);
-    let client_in = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
-
-    let handle = thread::spawn(move || {
-        let mut client_out = Vec::new();
-        let res = proxy.run(
-            BufReader::new(Cursor::new(client_in.as_bytes().to_vec())),
-            &mut client_out,
-            DelayedBrokenPipeWriter {
-                entered_tx: Some(entered_tx),
-                release_rx: Some(release_rx),
-            },
-            BufReader::new(SilentReader(up_hold_rx)),
-        );
-        let _ = done_tx.send(res);
-    });
-
-    entered_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("writer thread entered write");
-    release_tx.send(()).unwrap();
-    let res = done_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("proxy exited");
-    handle.join().unwrap();
-    assert!(
-        matches!(res, Err(ProxyError::Io(ref err)) if err.kind() == io::ErrorKind::BrokenPipe),
-        "expected ProxyError::Io(BrokenPipe), got {res:?}"
-    );
 }

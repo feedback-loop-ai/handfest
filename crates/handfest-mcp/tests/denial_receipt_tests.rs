@@ -24,6 +24,9 @@ use handfest_mcp::{
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
+#[path = "support/held_client.rs"]
+mod held_client;
+
 #[derive(Default)]
 struct RecordingLedger {
     receipts: Vec<ReceiptV2>,
@@ -336,15 +339,12 @@ fn run_scripted<L: ReceiptLedger>(
         received
     });
 
-    let mut client_out = Vec::new();
-    let res = proxy.run(
-        BufReader::new(Cursor::new(client_bytes.to_vec())),
-        &mut client_out,
-        up_in_w,
-        up_out_r,
-    );
+    let requests = client_bytes.split(|byte| *byte == b'\n');
+    let expected = requests.filter(|line| !line.is_empty()).count();
+    let (client_in, mut client_out) = held_client::held(client_bytes, expected);
+    let res = proxy.run(client_in, &mut client_out, up_in_w, up_out_r);
     let captured = upstream_thread.join().unwrap();
-    let responses: Vec<Value> = String::from_utf8(client_out)
+    let responses: Vec<Value> = String::from_utf8(client_out.into_bytes())
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())

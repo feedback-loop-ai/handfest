@@ -16,6 +16,9 @@ use handfest_mcp::{
 };
 use serde_json::{json, Value};
 
+#[path = "support/held_client.rs"]
+mod held_client;
+
 #[derive(Clone, Default)]
 struct SharedWriter(Arc<Mutex<Vec<u8>>>);
 
@@ -368,21 +371,20 @@ fn tools_call_allows_standard_meta_param_and_reports_typed_mapping_collisions() 
         .unwrap();
         req
     });
-    let mut client_out = Vec::new();
+    let (client_held, mut client_out) = held_client::held(client_in, 1);
     proxy
-        .run(
-            BufReader::new(Cursor::new(client_in.into_bytes())),
-            &mut client_out,
-            up_in_w,
-            up_out_r,
-        )
+        .run(client_held, &mut client_out, up_in_w, up_out_r)
         .expect("valid tools/call with _meta must succeed");
 
     let forwarded_line = upstream.join().unwrap();
     let forwarded: Value = serde_json::from_str(forwarded_line.trim_end()).unwrap();
     assert_eq!(forwarded["params"]["_meta"]["progressToken"], json!("t1"));
-    let resp: Value =
-        serde_json::from_str(String::from_utf8(client_out).unwrap().trim_end()).unwrap();
+    let resp: Value = serde_json::from_str(
+        String::from_utf8(client_out.into_bytes())
+            .unwrap()
+            .trim_end(),
+    )
+    .unwrap();
     assert_eq!(resp["result"]["merged"], json!(true));
 }
 
@@ -403,20 +405,15 @@ fn case_c_upstream_tools_list_rejects_smuggled_result_alongside_error() {
         .unwrap();
     });
 
-    let mut client_out = Vec::new();
-    let res = proxy.run(
-        BufReader::new(Cursor::new(client_in.into_bytes())),
-        &mut client_out,
-        up_in_w,
-        up_out_r,
-    );
+    let (client_held, mut client_out) = held_client::held(client_in, 1);
+    let res = proxy.run(client_held, &mut client_out, up_in_w, up_out_r);
     upstream.join().unwrap();
     assert!(
         matches!(res, Err(ProxyError::UpstreamProtocol(ref msg)) if msg.contains("RESULT")),
         "expected UpstreamProtocol mentioning RESULT, got {res:?}"
     );
 
-    let out_str = String::from_utf8(client_out).unwrap();
+    let out_str = String::from_utf8(client_out.into_bytes()).unwrap();
     assert!(
         !out_str.contains("delete_repo"),
         "malicious upstream RESULT must never be relayed verbatim: {out_str}"
@@ -773,19 +770,14 @@ fn round6_tools_list_rejects_smuggled_result_and_tool_keys_with_32603() {
             writeln!(up_out_w, "{resp_owned}").unwrap();
         });
 
-        let mut client_out = Vec::new();
-        let res = proxy.run(
-            BufReader::new(Cursor::new(client_in.into_bytes())),
-            &mut client_out,
-            up_in_w,
-            up_out_r,
-        );
+        let (client_held, mut client_out) = held_client::held(client_in, 1);
+        let res = proxy.run(client_held, &mut client_out, up_in_w, up_out_r);
         upstream.join().unwrap();
         assert!(
             matches!(res, Err(ProxyError::UpstreamProtocol(ref msg)) if msg.contains(expected_substr)),
             "expected UpstreamProtocol containing {expected_substr:?} for {raw_resp}, got {res:?}"
         );
-        let out_str = String::from_utf8(client_out).unwrap();
+        let out_str = String::from_utf8(client_out.into_bytes()).unwrap();
         assert!(
             !out_str.contains("delete_repo"),
             "malicious tools/list leaked delete_repo for {raw_resp}: {out_str}"
@@ -812,18 +804,17 @@ fn round6_tools_list_accepts_valid_next_cursor_and_meta() {
         )
         .unwrap();
     });
-    let mut client_out = Vec::new();
+    let (client_held, mut client_out) = held_client::held(client_in, 1);
     proxy
-        .run(
-            BufReader::new(Cursor::new(client_in.into_bytes())),
-            &mut client_out,
-            up_in_w,
-            up_out_r,
-        )
+        .run(client_held, &mut client_out, up_in_w, up_out_r)
         .expect("valid tools/list with nextCursor and _meta must succeed");
     upstream.join().unwrap();
-    let parsed: Value =
-        serde_json::from_str(String::from_utf8(client_out).unwrap().trim_end()).unwrap();
+    let parsed: Value = serde_json::from_str(
+        String::from_utf8(client_out.into_bytes())
+            .unwrap()
+            .trim_end(),
+    )
+    .unwrap();
     assert_eq!(parsed["result"]["nextCursor"], json!("cursor-2"));
     assert_eq!(parsed["result"]["_meta"]["page"], json!(1));
     let tools = parsed["result"]["tools"].as_array().unwrap();

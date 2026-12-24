@@ -141,11 +141,22 @@ impl LiveProxyHarness {
         now: i64,
         custom_verifier: Option<CountingVerifier>,
     ) -> Self {
+        Self::start_on(None, initial, agent, now, custom_verifier)
+    }
+
+    /// Without a ledger of the caller, the ledger is the file at `db_path`.
+    fn start_on(
+        ledger: Option<SqliteLedger>,
+        initial: &SignedMandate,
+        agent: &Ed25519Keypair,
+        now: i64,
+        custom_verifier: Option<CountingVerifier>,
+    ) -> Self {
         let dir = tempfile::TempDir::new().unwrap();
         let db_path = dir.path().join("mcp.sqlite");
         let chain_path = dir.path().join("root.signed.json");
         atomic_write_json(&chain_path, &serde_json::to_string_pretty(initial).unwrap());
-        let ledger = SqliteLedger::open(&db_path).unwrap();
+        let ledger = ledger.unwrap_or_else(|| SqliteLedger::open(&db_path).unwrap());
         let mut proxy = match custom_verifier {
             Some(v) => McpProxy::from_chain_files_with_verifier(
                 vec![chain_path.clone()],
@@ -1256,10 +1267,11 @@ fn hot_reload_fifo_at_startup_and_live_replacement_fail_promptly_without_hanging
         .success());
     let agent_key = agent.key_id();
     let startup_db = startup_dir.path().join("startup.sqlite");
+    // Opened before the watchdog starts, so that its 2 s cover the FIFO alone.
+    let ledger = SqliteLedger::open(&startup_db).unwrap();
     let fifo_for_thread = startup_fifo.clone();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let ledger = SqliteLedger::open(&startup_db).unwrap();
         let res = McpProxy::from_chain_files(
             vec![fifo_for_thread],
             agent_key,
@@ -1280,7 +1292,9 @@ fn hot_reload_fifo_at_startup_and_live_replacement_fail_promptly_without_hanging
 
     // 2. Replace live watched regular chain file with a writerless FIFO across 2 sequential calls.
     let valid = sign_root(&alice, &agent, 5, vf, vu);
-    let mut h = LiveProxyHarness::start(&valid, &agent, now, None);
+    // Its receipts are not synced to a disk, which the watchdog below would time as well.
+    let memory = SqliteLedger::open_in_memory().unwrap();
+    let mut h = LiveProxyHarness::start_on(Some(memory), &valid, &agent, now, None);
     assert_eq!(h.call_merge(1)["result"]["ok"], true);
     assert_eq!(h.forwarded.load(Ordering::SeqCst), 1);
 
