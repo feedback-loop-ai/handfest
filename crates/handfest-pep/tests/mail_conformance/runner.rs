@@ -11,7 +11,8 @@ use crate::client::{Client, RestClient};
 use crate::fixtures::FixtureError;
 use crate::published::{copy, version_digest, FILES};
 use crate::rest::{Request, Response, Rest};
-use crate::runner::{complete, run, Run, RunError, Suite};
+use crate::runner::{complete, run, At, Run, RunError, Suite};
+use crate::store::StoreError;
 use crate::table::{Asked, Tamper, Told};
 use crate::{case, replay, suite, SUITE};
 
@@ -21,7 +22,7 @@ const MAPPING: &str = include_str!("../../../../docs/reference/mail-conformance-
 /// Stands for `handfest.mail-conformance/v1`. A change of any published file takes a new version
 /// and a new digest.
 const VERSION_DIGEST: &str =
-    "sha256:14d2f6070fbf8a26cada1de242c42d118556839b7fbbde7e8709243305905159";
+    "sha256:fd8c4a4f82ff988813b11622b6f70b132bbe9af2606eac8d4f7382393fa3ced0";
 
 /// The client of a transport that has no subscriptions.
 struct WithoutSubscriptions;
@@ -148,6 +149,11 @@ fn a_skipped_unsupported_missing_or_unversioned_case_fails() {
         panic!("an unsupported operation passes");
     };
     assert_eq!((&*at.case, at.step), ("push.two", Some(0)));
+
+    // A change of the wire form that a transport cannot write: a read has no body in REST.
+    let tampered = changed(|table| read_of(table)["tamper"] = "array".into());
+    let error = error_of(&tampered.unwrap(), "read.code");
+    assert!(matches!(error, RunError::Unsupported(_)), "{error}");
 
     // A case that a page names and the table does not have.
     for (page, least) in [(PAGE, 105), (MAPPING, 60)] {
@@ -351,7 +357,7 @@ fn fixtures_that_do_not_hold_together_are_not_used() {
 #[test]
 fn a_table_that_names_nothing_stops_the_run() {
     type Change = fn(&mut Value);
-    let changes: [(&str, Change); 9] = [
+    let changes: [(&str, Change); 10] = [
         ("read.code", |table| {
             table["cases"][0]["world"] = "none".into()
         }),
@@ -369,6 +375,10 @@ fn a_table_that_names_nothing_stops_the_run() {
         }),
         ("push.two", |table| {
             arrival(table)["action"]["arrive"]["mailbox"] = "none".into()
+        }),
+        ("push.two", |table| {
+            let first = arrival(table)["action"].clone();
+            steps(table, "push.two")[2]["action"] = first;
         }),
         ("revoke.use", |table| {
             steps(table, "revoke.use")[2]["during"]["revoke"] = "none".into();
@@ -396,7 +406,7 @@ fn a_table_that_names_nothing_stops_the_run() {
 #[test]
 fn every_expectation_is_compared() {
     type Change = fn(&mut Value);
-    let changes: [(&str, &str, Change); 21] = [
+    let changes: [(&str, &str, Change); 22] = [
         ("read.code", "number of replies", |step| {
             step["replies"] = Value::Array(vec![])
         }),
@@ -408,6 +418,10 @@ fn every_expectation_is_compared() {
         }),
         ("read.code", "reply", |step| {
             step["replies"][0]["reply"]["data"]["value"] = "QZ".into();
+        }),
+        ("read.code", "reply", |step| {
+            step["replies"][0]["reply"] =
+                serde_json::from_str(r#"{"page":{"rows":[],"next":false}}"#).unwrap();
         }),
         ("list.pages", "reply", |step| {
             step["replies"][0]["reply"]["page"]["rows"][0]["body"] = "x".into();
@@ -472,4 +486,53 @@ fn every_expectation_is_compared() {
         let text = format!("{id} on rest, step 0: other {what} than the table states");
         assert_eq!(error.to_string(), text);
     }
+}
+
+/// Every text that a failure gives, none of which holds a value of a message.
+#[test]
+fn each_failure_says_what_and_where() {
+    let at = At {
+        case: "read.code".into(),
+        adapter: "rest".into(),
+        step: None,
+    };
+    let texts = [
+        RunError::Disagreement(at.clone(), "replies").to_string(),
+        RunError::Unsupported(at.clone()).to_string(),
+        RunError::NotRun(at).to_string(),
+    ];
+    let expected = [
+        "read.code on rest: the adapters differ in replies",
+        "read.code on rest: the client cannot write the operation",
+        "read.code on rest: not run",
+    ];
+    assert_eq!(texts, expected);
+    let malformed = FixtureError::Malformed {
+        file: "keys.json",
+        line: 2,
+        column: 5,
+    };
+    for (error, text) in [
+        (
+            FixtureError::Unreadable("keys.json"),
+            "keys.json cannot be read",
+        ),
+        (malformed, "keys.json is malformed at line 2, column 5"),
+        (FixtureError::Version, "the table is of an unknown version"),
+        (
+            FixtureError::ProfileDigest,
+            "the definition has another digest",
+        ),
+        (FixtureError::Policy, "the trust policy is not valid"),
+        (FixtureError::Signature("a".into()), "a does not verify"),
+        (
+            FixtureError::UnknownKey("a".into()),
+            "a is signed by an unnamed key",
+        ),
+    ] {
+        assert_eq!(error.to_string(), text);
+    }
+    let texts = [StoreError::NoMailbox, StoreError::RepeatedMessage].map(|error| error.to_string());
+    let expected = ["there is no such mailbox", "a message ID is used twice"];
+    assert_eq!(texts, expected);
 }

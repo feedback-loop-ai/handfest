@@ -229,7 +229,12 @@ const DENIALS: [(&str, &[usize], &str, &str); 9] = [
         "profile_resource_not_matched",
     ),
     ("deny.widened-child", &[1], "PreGate", "attenuation_failed"),
-    ("deny.envelope", &[1, 2], "PreGate", "chain_unverified"),
+    (
+        "deny.envelope",
+        &[1, 2, 3, 4],
+        "PreGate",
+        "chain_unverified",
+    ),
     ("deny.revoked", &[2], "RevokedMandate", "hop 0: mandate "),
     ("deny.expired", &[4], "InvalidProof", "hop 1: timestamp "),
     (

@@ -161,9 +161,10 @@ fn each_row_of_waits_and_pushes() {
         is_row(run, 2, &[], 0, &[]);
         is_row(run, 4, &[("InvalidProof", 0)], 0, &["Refused InvalidProof"]);
     }
-    // A message without the part concerns nobody, and a wait has one event.
+    // A message without the part, in another folder or in another mailbox concerns nobody, and a
+    // wait has one event.
     for run in both("wait.no-code") {
-        for step in 2..5 {
+        for step in 2..7 {
             is_row(run, step, &[], 0, &[]);
         }
     }

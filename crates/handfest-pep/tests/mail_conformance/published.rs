@@ -284,7 +284,8 @@ fn each_value_has_a_marker_that_no_other_value_holds() {
     // The four worlds, and the eight messages that arrive.
     assert_eq!(every.len(), 12 + 6 + 11 + 4 + 8);
     let mut owners = BTreeMap::<String, String>::new();
-    let mut values = Vec::new();
+    let mut values = BTreeMap::<String, String>::new();
+    let mut shared = 0;
     for message in every.values() {
         assert!(message.id.len() >= 8, "{}", message.id);
         for (_, value) in message.values() {
@@ -293,9 +294,12 @@ fn each_value_has_a_marker_that_no_other_value_holds() {
                 let owner = owners.entry(window).or_insert_with(|| marker.clone());
                 assert_eq!(*owner, marker);
             }
-            values.push((marker, value.to_ascii_uppercase()));
+            let former = values.insert(marker, value.to_ascii_uppercase());
+            shared += usize::from(former.is_some());
         }
     }
+    // The two paired worlds serve the same three codes. No other value occurs twice.
+    assert_eq!(shared, 3);
     for (marker, value) in &values {
         for (window, owner) in &owners {
             assert!(
