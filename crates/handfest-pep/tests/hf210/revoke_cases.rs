@@ -181,7 +181,8 @@ fn a_check_that_fails_sends_nothing() {
                 holds.recv().unwrap();
             }
         });
-        drop(release);
+        // Without a claim the other handle stops waiting too, and the case fails.
+        drop((claimed, release));
         ended
     });
     assert_eq!(ended.unwrap(), Outcome::NotHandedOff(Cause::CheckFailed));

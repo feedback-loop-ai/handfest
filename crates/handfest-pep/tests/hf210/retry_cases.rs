@@ -246,11 +246,17 @@ fn a_dead_process_after_each_step() {
 /// Dispatches on a ledger handle of its own, and waits with the permit for the other attempt.
 fn attempt(root: &Path, operation: &OperationId, permitted: &Barrier) -> (Outcome, usize) {
     let mut provider = FakeProvider::accepting();
+    let mut met = false;
     let ended = World::at(root).dispatch(operation, &mut provider, |step| {
         if step == Step::Authorized {
+            met = true;
             permitted.wait();
         }
     });
+    // An attempt that ends earlier fails here and does not leave the other one waiting.
+    if !met {
+        permitted.wait();
+    }
     (ended.unwrap(), provider.calls.len())
 }
 

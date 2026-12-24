@@ -441,6 +441,22 @@ fn malformed_addresses_are_refused() {
     }
 }
 
+/// Every character that an address or a media type may have is accepted, as it is given.
+#[test]
+fn every_allowed_character_is_accepted() {
+    for text in ["ada.b_c+orders-Z9@example.net", "ada@ex-ample9.co-op.net"] {
+        let mut message = Message::sample();
+        message.fields.cc = strings(&[text]);
+        assert_eq!(message.parcel().draft().fields().cc, [text]);
+    }
+    for text in ["audio/mp4", "application/vnd.ms-excel", "image/svg+xml"] {
+        let mut message = Message::sample();
+        message.fields.attachments[0].media_type = text.to_string();
+        let parcel = message.parcel();
+        assert_eq!(parcel.draft().fields().attachments[0].media_type, text);
+    }
+}
+
 /// Sets one item of a message to a size.
 type Resize = fn(&mut Message, usize);
 /// Its smallest accepted size with the cause below it, and its largest with the cause above it.
@@ -448,7 +464,7 @@ type Limits = (usize, Option<DraftRefusal>, usize, DraftRefusal);
 
 const SHORT: DraftRefusal = address(Member::Bcc, 0, AddressFault::Length);
 
-const BOUNDS: [(&str, Resize, Limits); 9] = [
+const BOUNDS: [(&str, Resize, Limits); 10] = [
     (
         "identity",
         |m, size| m.fields.identity = "i".repeat(size),
@@ -464,6 +480,23 @@ const BOUNDS: [(&str, Resize, Limits); 9] = [
         |m, size| {
             (m.fields.to, m.fields.cc) = (Vec::new(), Vec::new());
             m.fields.bcc = (0..size).map(|at| format!("r{at}@b.c")).collect();
+        },
+        (
+            1,
+            Some(DraftRefusal::NoRecipient),
+            64,
+            DraftRefusal::TooLarge(Bound::Recipients),
+        ),
+    ),
+    // No role alone is over its bound here, and the decoder judges each role alone.
+    (
+        "recipients of all roles",
+        |m, size| {
+            let named =
+                |role: &str, count| (0..count).map(|at| format!("{role}{at}@b.c")).collect();
+            m.fields.to = named("t", size.div_ceil(3));
+            m.fields.cc = named("c", (size + 1) / 3);
+            m.fields.bcc = named("b", size / 3);
         },
         (
             1,
@@ -523,8 +556,13 @@ fn bounds_and_one_beyond() {
         let sized = |size| {
             let mut message = Message::sample();
             resize(&mut message, size);
-            message.try_parcel()
+            message
         };
+        // The judge of a draft refuses alone what the decoder would refuse too.
+        let judged = |size| Draft::new(sized(size).fields).map(drop);
+        assert_eq!(judged(most), Ok(()), "{item}");
+        assert_eq!(judged(most + 1), Err(above), "{item}");
+        let sized = |size| sized(size).try_parcel();
         sized(least).unwrap_or_else(|cause| panic!("{item} of {least}: {cause}"));
         sized(most).unwrap_or_else(|cause| panic!("{item} of {most}: {cause}"));
         assert_eq!(sized(most + 1).unwrap_err(), above, "{item}");
@@ -596,7 +634,13 @@ fn the_decoder_accepts_only_what_the_encoder_writes() {
     undecodable(magic, DraftRefusal::Encoding);
     let mut version = good;
     version.0[30] = 2;
-    undecodable(version, DraftRefusal::Version);
+    undecodable(version.clone(), DraftRefusal::Version);
+    // The name and the end are judged on their own, before what follows them.
+    version.0[0] = b'h';
+    undecodable(version, DraftRefusal::Encoding);
+    let nobody = finished(Layout::opened().list(&[]).list(&[]).list(&[]));
+    undecodable(nobody.clone(), DraftRefusal::NoRecipient);
+    undecodable(nobody.raw(&[0]), DraftRefusal::Encoding);
 
     let unsorted = Layout::opened()
         .list(&["d@e.f", "a@b.c"])
