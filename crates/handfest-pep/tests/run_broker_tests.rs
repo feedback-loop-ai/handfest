@@ -13,7 +13,7 @@ use handfest_core::lattice::NarrowError;
 use handfest_core::profile::{ProfileChainError, ProfileRefusal, ProfileRefusalCode};
 use handfest_core::receipt::EvidenceBlinding;
 use handfest_core::revocation::{DenyReason, RevocationId, RevocationTarget};
-use handfest_ledger::LedgerError;
+use handfest_ledger::{LedgerError, SqliteLedger};
 
 #[path = "../examples/run_broker/broker.rs"]
 mod broker;
@@ -580,16 +580,61 @@ fn an_error_of_the_ledger_at_an_early_denial_is_not_answered_as_a_refusal() {
     }
 }
 
+/// The denial of an operation that does not map names no grant and reads no stored revocation, although
+/// the caller presented a chain. It permits nothing.
+#[test]
+fn an_operation_that_does_not_map_is_recorded_whatever_revocations_are_stored() {
+    let mut stand = Stand::new();
+    let ask = Ask::operator("queue.enqueue", "builds");
+    stand
+        .site
+        .revoke(OPERATOR_SEED, RevocationTarget::Mandate(ask.ids()[0]));
+    stand.refused(&ask, 1, "unmapped_operation");
+    // With a stored row that is not genuine, a call that maps is an error of the ledger.
+    let target = MandateId::sha256(b"the grant of someone else");
+    let forged = revocation(OPERATOR_SEED, RevocationTarget::Mandate(target));
+    stand.site.store(&forged, &"00".repeat(64));
+    let error = stand
+        .handle(&Ask::operator("run.view", "run-1"))
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            BrokerError::Ledger(LedgerError::RevocationAuthentication { .. })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(stand.handle(&ask).unwrap(), Reply::Refused);
+    let ledger = SqliteLedger::open_read_only(&stand.site.path).unwrap();
+    assert_eq!(ledger.list_receipts().unwrap().len(), 2);
+}
+
+/// The broker after a panic at the step `at` of `ask`.
+fn interrupted(at: Step, ask: &Ask) -> Stand {
+    let mut stand = Stand::watched(move |step, _, _| {
+        assert_ne!(step, at, "interrupted");
+        Ok(())
+    });
+    let interrupted = catch_unwind(AssertUnwindSafe(|| stand.handle(ask)));
+    assert!(interrupted.is_err());
+    stand
+}
+
+#[test]
+fn a_call_that_is_interrupted_before_its_decision_leaves_no_record_and_closes_what_it_held() {
+    for (ask, action, _) in controls() {
+        let mut stand = interrupted(Step::Observe, &ask);
+        assert_eq!(stand.recorded().len(), 0, "{action}");
+        let found = stand.refused(&ask, 1, "resource_unavailable");
+        assert_eq!(found.closed, [Closed::Busy], "{action}");
+    }
+}
+
 /// A call that panics in its change may have left the change half done, so nobody gets to it again.
 #[test]
 fn a_call_that_is_interrupted_in_its_change_keeps_its_charge_and_closes_what_it_held() {
     for (ask, action, _) in controls() {
-        let mut stand = Stand::watched(|step, _, _| {
-            assert_ne!(step, Step::Change, "interrupted");
-            Ok(())
-        });
-        let interrupted = catch_unwind(AssertUnwindSafe(|| stand.handle(&ask)));
-        assert!(interrupted.is_err(), "{action}");
+        let mut stand = interrupted(Step::Change, &ask);
         let [permit] = &stand.recorded()[..] else {
             panic!("{action}: not one row");
         };

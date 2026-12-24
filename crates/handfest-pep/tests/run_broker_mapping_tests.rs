@@ -220,6 +220,9 @@ fn what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words() {
             asks.push(ask(row.operation, &name, "run-1"));
         }
     }
+    // Mapping comes before the envelopes, so one that does not verify changes nothing in the record.
+    asks.push(ask("queue.enqueue", "alpha", "run-1").forged());
+    asks.push(ask("run.view", "alpha", "canary/x").forged());
     let mut stand = Stand::new();
     for (now, ask) in (NOW..).zip(&asks) {
         stand.clock.0.set(now);
@@ -234,8 +237,9 @@ fn what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words() {
         assert_eq!(denial.actor_key(), &ask.caller.actor_key);
         assert_eq!(denial.chain_ids(), []);
     }
-    // The same grant permits an operation of the table on a well-formed name.
+    // The same grant permits an operation of the table on a well-formed name, once it verifies.
     let control = Ask::operator("run.cancel", "run-1");
+    stand.refused(&control.clone().forged(), 1, "chain_unverified");
     assert_eq!(stand.permitted(&control), Reply::Cancelled);
 
     let file = fs::read(&stand.site.path).unwrap();
@@ -407,10 +411,16 @@ fn a_caller_without_a_realm_that_is_served_is_turned_away_unrecorded() {
         ask.clone()
     }];
     for ask in served {
-        let found = stand.call(&ask);
-        assert!(matches!(found.reply, Err(BrokerError::UnknownRealm)));
-        assert!(found.recorded.is_empty());
-        assert_eq!(found.steps, []);
+        // The realm comes first, whatever else is wrong with the call.
+        let (mut unmapped, mut malformed) = (ask.clone(), ask.clone());
+        unmapped.request.operation = "queue.enqueue".into();
+        malformed.request.name = "../run-1".into();
+        for ask in [ask.clone(), unmapped, malformed, ask.forged()] {
+            let found = stand.call(&ask);
+            assert!(matches!(found.reply, Err(BrokerError::UnknownRealm)));
+            assert!(found.recorded.is_empty());
+            assert_eq!(found.steps, []);
+        }
     }
 
     // The store has a realm beta, but this broker has no gate for it.

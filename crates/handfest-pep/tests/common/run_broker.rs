@@ -103,6 +103,12 @@ impl Ask {
         self
     }
 
+    /// The same call with a signature on its last grant that is not genuine.
+    pub(crate) fn forged(mut self) -> Self {
+        self.grants.last_mut().unwrap().signature_hex = "00".repeat(64);
+        self
+    }
+
     pub(crate) fn ids(&self) -> Vec<MandateId> {
         let id = |grant: &SignedMandate| MandateId::sha256(grant.canonical_words.as_bytes());
         self.grants.iter().map(id).collect()
