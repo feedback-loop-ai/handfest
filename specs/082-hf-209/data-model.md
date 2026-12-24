@@ -21,7 +21,7 @@ The opaque reference is the message ID itself: the field `ref` returns it, and t
 
 ## The directory and the identity rule
 
-`suite/mailboxes.json` has `mailboxes` (`id`, `tenant`, `address`), `aliases` (`address`, `target`), `folders`, `worlds` and `refused_directories`. **The resolver never reads `aliases`;** they are there so that following one can fail a test.
+`suite/mailboxes.json` has `mailboxes` (`id`, `tenant`, `address`), `aliases` (`address`, `target`), `folders`, `worlds` (name to messages, [below](#messages-markers-and-hidden-values)) and `refused_directories`. **The resolver never reads `aliases`;** they are there so that following one can fail a test.
 
 | Value | Accepted form |
 | --- | --- |
@@ -29,7 +29,27 @@ The opaque reference is the message ID itself: the field `ref` returns it, and t
 | Mailbox ID, message ID | 1 to 64 of `a-z 0-9 -` |
 | Folder | 1 to 32 of `a-z 0-9 -` |
 
-Resolving lowers the ASCII letters of the domain and looks the whole address up among the mailboxes of the caller's tenant. Loading refuses a repeated address or ID across all tenants, an address outside the form or with an upper-case domain letter, and an ID outside its form. The directory holds `m-alpha` (`acme`, `pilot@example.org`), `m-bravo` (`acme`, `second@example.net`), a mailbox of tenant `beta`, and one with an `xn--` label.
+Resolving lowers the ASCII letters of the domain and looks the whole address up among the mailboxes of the caller's tenant. Loading refuses a repeated address or ID across all tenants, an address outside the form or with an upper-case domain letter, and an ID outside its form; among the refused directories are a mailbox ID with `/` and one with `*`. A folder and a message ID come from a request and are checked by the same module, which the identity unit test calls with `/` and `*` among the refused forms. The directory holds `m-alpha` (`acme`, `pilot@example.org`), `m-bravo` (`acme`, `second@example.net`), a mailbox of tenant `beta`, and one with an `xn--` label.
+
+## Messages, markers and hidden values
+
+A message, in a world or in an `arrive` step, has `id`, `folder` (in a world), `sender_name`, `sender`, `recipient_name`, `subject`, `date`, `body`, optional `code` and `dmarc`. Its recipient address is the mailbox's own. The served values are fixed, so that a server in another language can give the same bytes:
+
+| Part | Value |
+| --- | --- |
+| `headers` | `From: <sender_name> <<sender>>`, `To: <recipient_name> <<recipient>>`, `Subject: <subject>` and `Date: <date>`, joined by one line feed, the inner `<` `>` written as they stand |
+| `body` | `body` |
+| `preview` | the first 32 characters of `body` |
+| `code` | `code`, where it has the accepted form |
+| `ref` | `id` |
+
+The sender domain fact is what follows `@` in `sender`.
+
+**Every message of every world and every `arrive` step carries markers**, not those of the paired worlds alone. `sender_name`, the local part of `sender` (in lower case), `recipient_name`, `subject`, `date`, `body` and `code` each hold their own marker: `QZ` and ten random letters and digits, fixed in the file. A code is a marker cut or lengthened to its length, so a code of 3, 4, 12 or 13 characters starts with `QZ` too, and the refused link and stretch of text hold one. A value is a fixed text, the same in every message, and then its marker; `body` starts with its marker, so its preview holds it. No value of a fixture message holds a value of another part.
+
+The search takes every window of six bytes of a marker, or the whole marker where it is shorter. No searched window of one value occurs in a different value, which the publication test checks. A message ID has at least 8 characters and is searched whole.
+
+**What is hidden is stated in the table, not computed by the server.** A session states `sees`: one mailbox ID and a set of `code`, `headers` and `body`, or nothing. A case states `unseen`: the message IDs of which its sessions may see nothing, such as one that a condition or a fact fault excludes, one that arrives after the authority ended and one that a code reader cannot read. For a reply, push or notice to a session, everything is hidden except the values of the parts in `sees` of the messages of that mailbox that `unseen` does not name; a code outside the accepted form is hidden from all. The ID of a message in `unseen`, or of another mailbox than the one in `sees`, is hidden too; for a session that sees nothing, every ID is. No byte to the caller, a hex-decoded cursor included, may hold a hidden marker or ID. No file in the ledger's directory may hold any marker at all, seen or not. A positive control requires the same search to find the marker of a served code.
 
 ## Grants, policy and keys
 
@@ -40,8 +60,10 @@ Resolving lowers the ASCII letters of the domain and looks the whole address up 
 | Roots | `alpha-root` by owner A and `bravo-root` by owner B, each `ALLOW mail.*` on its mailbox's folders and messages, one hop, to an assistant |
 | Parts | children of `alpha-root` for code, for headers and for body; code with `mail.message.search` and `mail.ref.read` on the inbox; headers with the same two |
 | Conditions | a code child and a code-list child with `WHERE message.from.domain == "example.org" AND message.auth.dmarc == "pass"` |
-| Denials | a root by a key that owns nothing; a root by owner B over `m-alpha`; a narrow root with a child that widens it and the same child without the widening; an envelope with a changed signature; a grant that writes `mailbox/pilot@example.org/*`; one that writes `mailbox/M-ALPHA/*` |
+| Denials | a root by a key that owns nothing; a root by owner B over `m-alpha`; a narrow root with a child that widens it and the same child without the widening; a grant that writes `mailbox/pilot@example.org/*`; one that writes `mailbox/M-ALPHA/*` |
 | Ends | a child whose proof window ends 30 seconds after the start; a child with `LIMIT 1 call`; one with `LIMIT 2 calls`; a revocation of `alpha-root` in effect at the start, and one of it in effect 30 seconds later |
+
+**Every published grant and revocation verifies.** `deny.envelope` presents a published chain with a changed signature: its session names one of its grants in `damaged`, and the server under test replaces the last character of that envelope's `signature_hex` by `0`, or by `1` where it is `0`, before it takes the grant as presented. The control session presents the same chain unchanged. The loader and the publication test need no exception.
 
 ## State and constraints
 
@@ -72,15 +94,15 @@ Resolving lowers the ASCII letters of the domain and looks the whole address up 
 | `version` | `handfest.mail-conformance/v1` |
 | `profile` | `id`, `sha256` |
 | `start` | `time` 1795600000, `max_open` 3, `max_open_per_caller` 2, `max_lifetime_seconds` 60, `max_revocation_age_seconds` 1 |
-| `sessions` | name to `key`, `tenant`, `grants` (names) |
-| `cases` | `id`, `world`, optional `same_replies_as`, `steps` |
+| `sessions` | name to `key`, `tenant`, `grants` (names), optional `damaged` (names among them) and `sees` |
+| `cases` | `id`, `world`, optional `same_replies_as` and `unseen`, `steps` |
 
-A step has exactly one action, an optional `during` (`point`: `observation`, `commit` or `use`; one `revoke` or `advance`), an optional `ledger_fault` (the ledger fails for this step alone; the repository's runner overwrites the file with zeros and then restores it) and its expectations. An absent expectation means **none**, and is compared as that.
+A step has exactly one action, an optional `during` (`point`: `observation`, `commit` or `use`; one `revoke` or `advance`, and `advance` alone at `commit`, where the ledger is locked), an optional `ledger_fault` (the ledger fails for this step alone; the repository's runner overwrites the file with zeros and then restores it) and its expectations. An absent expectation means **none**, and is compared as that.
 
 | Action | Content |
 | --- | --- |
-| `request` | `session`, `operation`, optional `name`, optional `tamper` (add a member, repeat one, or write an object as an array) |
-| `arrive` | `mailbox`, `folder`, `message` |
+| `request` | `session`, `operation`, optional `name`, optional `tamper`, [below](#operations-and-tampers) |
+| `arrive` | `mailbox`, `folder`, `message`, a [message](#messages-markers-and-hidden-values) without its `folder` |
 | `tick` | none |
 | `advance` | `wall_seconds`, `monotonic_nanos`; either may be negative |
 | `revoke` | a revocation name |
@@ -89,9 +111,32 @@ A step has exactly one action, an optional `during` (`point`: `observation`, `co
 
 | Expectation | Content |
 | --- | --- |
-| `replies` | `to` (the request's name), `reply`: one of `data`, `page`, `event`, `ended`, `refused`, `bad_request`, `unavailable`. A page's cursor is stated only as present, and a later operation hands it back by naming the request |
+| `replies` | `to` (the request's name), `reply`: one of `data`, `page`, `event`, `ended`, `refused`, `bad_request`, `unavailable`. `data` and `event` state `message`, `part` and `value`; `page` states `rows`, each with `message` and the asked fields, and `next` as true or false. A page's cursor is never stated as a value |
 | `records` | `verdict`, `code`, `reason`, `actor` (key name), `action`, `kind`, `resource`, `grants` (names), `time`, `charged` (grants, one call each), `evaluated` |
 | `left_out`, `opened`, `endings` | row and cause; resource IDs; registration and cause |
+
+### Operations and tampers
+
+`operation` is an object with one member, which names it:
+
+| Form | Members |
+| --- | --- |
+| `{"read":{…}}` | `address`, `folder`, `message`, `part` |
+| `{"list":{…}}` | `address`, `folder`, `fields`, `limit`, optional `term` and `cursor`; `cursor` is `{"of":"<request name>"}`, the cursor of that request's page, or `{"text":"…"}`, as written |
+| `{"wait":{…}}`, `{"subscribe":{…}}` | `address`, `folder`, `part` |
+
+The reader of the table refuses `/` and `?` in an `address`, `folder` or `message`, because a path segment cannot state them. [The adapters](contracts/README.md#adapters) say what each transport does with them, and the adapter tests prove it.
+
+`tamper` changes the wire form of the operation and nothing else. The operation's object is the REST body or the MCP `arguments`.
+
+| Tamper | Wire form | Cases |
+| --- | --- | --- |
+| `{"add":{"name":N,"value":V}}` | the member N with the string V is added to the object; a REST read, which has no body, gets a body with that member alone | `wire.unknown-member` on a list and on a read; `wire.states-caller` (`caller`), `wire.states-tenant` (`tenant`), `wire.states-fact` (`message.auth.dmarc`, `pass`) |
+| `{"repeat":N}` | the member N of the object is written twice with one value | `wire.repeated-member`, on a list |
+| `"array"` | the object is written as an array of its values, in the order of the contracts | `wire.array-shape`, on a list |
+| `"unknown_operation"` | REST replaces the last path segment by `purge`; MCP replaces the tool name by `mail_purge` | `wire.unknown-operation`, on a list and on a read |
+
+An adapter answers each with its `bad_request`, and the core records it. A tamper that a client cannot write for its transport is `Unsupported`, which fails the run.
 
 **Exact:** all of the above. **By relation:** each receipt's hash is recomputed from it and its previous hash is that of the receipt before; its evidence digest is present exactly where `evaluated`; a cursor is opaque; a reason's `{mandate:N}`, `{revocation:N}`, `{key:N}` and `{policy}` stand for the IDs and the digest of the published files.
 
@@ -113,7 +158,9 @@ The IDs below are the planned table. The pages name them, and a missing one fail
 | Wire | `wire.unknown-member`, `wire.repeated-member`, `wire.array-shape`, `wire.unknown-operation`, `wire.states-caller`, `wire.states-tenant`, `wire.states-fact` |
 | Waits | `wait.event`, `wait.no-code`, `wait.refused`, `wait.not-opened`, `wait.ledger-fault`, `push.two`, `push.expired`, `push.calls`, `revoke.before-event`, `revoke.observation`, `revoke.use`, `revoke.later`, `age.at-limit`, `age.over`, `idle.revoked`, `idle.expired`, `notice.lapse`, `notice.calls.quiet`, `notice.calls.busy`, `notice.revoked.quiet`, `notice.revoked.busy`, `notice.expired.quiet`, `notice.expired.busy` |
 
-`paired.*.b` has more hidden messages, and other bodies, subjects, sender names and hidden codes. Each hidden value holds a marker: `QZ` and ten random letters and digits, or a code-shaped one. It names `.a` in `same_replies_as`, and a `busy` case names its `quiet` twin. **Twins have the same number of steps and must give equal bytes at each step;** where one side has a further arrival, the other has a tick.
+`id.names` sends, in folders and message IDs, the refused forms that both transports can state. A read takes each of the message IDs: one with an upper-case letter, one with a blank, `*`, `a%2Fb` and 65 characters. A read, a list, a wait and a subscription take each of the folders: `Inbox`, `in box`, `inbox*`, `in%62ox` and 33 characters. Each gives `bad_request`, one record with the fixed words, no charge and no opened message.
+
+The sessions of the paired cases hold code-only grants. `paired.*.b` has more hidden messages, and other bodies, subjects, sender and recipient names, local parts of senders, dates and hidden codes; the facts and the served codes are equal. So that an order by a hidden value shows, both worlds show at least two rows, and among them the markers of each hidden part sort in the order of the references in `.a` and in the reverse order in `.b`. `paired.lists` searches for a body marker of a message of world `a`. It names `.a` in `same_replies_as`, and a `busy` case names its `quiet` twin. **Twins have the same number of steps and must give equal bytes at each step;** where one side has a further arrival, the other has a tick.
 
 ## The mapping
 

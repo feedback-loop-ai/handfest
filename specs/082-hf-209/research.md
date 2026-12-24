@@ -8,7 +8,7 @@
 
 Inside it:
 
-* **Adapters are pure functions.** An adapter that never receives the server cannot reach a message or decide. The `Adapter` trait with `parse`, `reply` and `push` over the closed types is the one seam, so a third adapter is one file and one `Client`.
+* **Adapters are pure functions.** An adapter that never receives the server cannot reach a message or decide. The `Adapter` trait with `parse` and `frame` over the closed types, `frame` writing replies and pushes by their `Channel`, is the one seam, so a third adapter is one file and one `Client`.
 * **The runner is in the example,** so that `cargo run` shows the table on both adapters and the tests include the same code.
 * **The oracle writes wire forms itself.** Comparing bytes needs no decoder that could forgive an added member.
 * **Notices are the core's,** not the wait gate's: the gate reports an ending at once, and the server chooses when to speak.
@@ -26,6 +26,10 @@ Inside it:
 | A table | Rust tests alone | Another server could not read them | Types instead of templates |
 | Exact expected bytes | Decode each reply and compare values | A lenient decoder hides an added member | Less code in the oracle |
 | Twin cases for paired worlds | One case with expectations for each world | Conditions inside the format that every reader must implement | Less repetition |
+| A damaged signature presented by the runner | Publish one envelope that does not verify, excepted by name in the loader and the publication test | Each check that says all published signatures verify would carry an exception, which could hide a second bad one | The bad envelope would be a file and not a rule |
+| Hidden values stated by session and case in the table | Limit the marker search to the paired cases | US2 asks the search of every case | Nothing to state for the other cases |
+| Hidden values stated in the table | Let the runner work them out from the grants | A second reading of the grants in the oracle, which could be wrong as the server is | Less to write |
+| Parts of a fixture message share no value | Put each code into its subject and body, as real mail does | The search could not tell a permitted text from a leaked code | Shows on the fixture that a headers or body grant discloses such a code |
 | Random fixture keys | Fixed seeds in the source, as the other examples have | A published key invites reuse, which the specification rejects for publication | Byte-for-byte regeneration |
 | Silence on a ledger failure in a delivery | Send the fixed fault | It tells the subscriber that a matching message arrived | The caller learns of a broken server at once |
 | No REST query | Query parameters with percent-decoding | A second decoding step beside the identity rule | Looks like common REST lists |

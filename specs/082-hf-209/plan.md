@@ -8,6 +8,8 @@ No statement of this story says that Swarmail supports, has agreed or passes any
 
 This phase has no Cargo toolchain, so nothing below is a build or test result. Source was read at `45bc33ed`, and the nine `check-hf*-documents.py` scripts passed there. No requirement defect was found. The design needs no operator decision under the commission's stop rule.
 
+The analysis at `3934f940` returned six design findings. This revision corrects them: published grants all verify and the runner damages the presented one; a fourth tamper states an unknown operation; the adapter seam is `parse` and `frame` everywhere; IDs with `/` and `*` have named proofs; every fixture value carries a marker and the table states what each session sees; and each claim of SC-003 and SC-006 has a guard. The task list is to be regenerated from these files.
+
 ### Current behavior (existing files)
 
 | Path | Symbols and present behavior |
@@ -56,7 +58,7 @@ All paths are under `crates/handfest-pep/`.
 | `examples/mail_conformance/main.rs` | Modules; with no argument, replays the table on both adapters and prints one line for each case; `generate <dir>` | 80 |
 | `examples/mail_conformance/closed.rs` | `Operation`, `Part`, `Field`, `Reply`, `Row`, `Channel`, `Adapter`: all that an adapter may name | 120 |
 | `examples/mail_conformance/identity.rs` | Address form, `Directory`, `DirectoryError`, forms of mailbox, folder and message IDs | 180 |
-| `examples/mail_conformance/store.rs` | Messages, the code form, preview, header lines, the fact view and its faults, the observation hook | 250 |
+| `examples/mail_conformance/store.rs` | Messages, the code form, [the served values](data-model.md#messages-markers-and-hidden-values), the fact view and its faults, the observation hook | 250 |
 | `examples/mail_conformance/server.rs` | `Server::request`: identity, then the resource or list gate, and the refusals recorded before a gate | 350 |
 | `examples/mail_conformance/events.rs` | Registration, `arrive`, `tick`, `Outlet`, notices, the operator's notes | 300 |
 | `examples/mail_conformance/rest.rs`, `mcp.rs` | The two `Adapter` values | 180 each |
@@ -67,7 +69,7 @@ All paths are under `crates/handfest-pep/`.
 | `examples/mail_conformance/runner.rs` | One run for each case and adapter, the controlled clock, the comparisons, `RunError` | 600 |
 | `tests/mail_conformance/` | One test target: `main.rs` with `adapters.rs`, `disclosure.rs`, `identity.rs`, `facts.rs`, `waits.rs`, `runner.rs`, `published.rs` | 2,000 each at most |
 
-The `suite/` files are published fixtures that `generate` and hand edits make and that are checked in; they are not build output, so `repos.yaml` lists them. The test target takes the example's modules by `#[path]`, as the other example tests do. Its `main.rs` also holds the run of the whole table, and its `runner.rs` requires every case ID that the two pages write out.
+The `suite/` files are published fixtures that `generate` and hand edits make and that are checked in; they are not build output, so `repos.yaml` lists them. The test target takes the example's modules by `#[path]`, as the other example tests do; its `identity.rs` and `runner.rs` share a name with a module of the example and are declared there as `identity_proof` and `runner_proof`. Its `main.rs` also holds the run of the whole table, and its `runner.rs` requires every case ID that the two pages write out.
 
 **Order of a request in the core.** (1) No operation: record `bad_request`, reply `BadRequest`. (2) Address, folder or message ID not of an accepted form: the same. (3) The directory, within the caller's tenant, gives no mailbox: record `resource_unavailable`, reply `Refused`. (4) Verify the envelopes; a failure is the gate's `refuse_unverified`. (5) Call the gate. Every gate refusal is `Refused`; a `LedgerError` is `Unavailable`. Nothing else decides.
 
@@ -88,16 +90,16 @@ The `suite/` files are published fixtures that `generate` and hand edits make an
 | FR-001 | The new definition file, pinned by digest in the table; a publication test compares its actions, kinds, facts, producers and ages with the specification's and checks the three other definitions unchanged |
 | FR-002 | Reads, lists and events each use their gate; a reply with data is built only inside a gate's use or from a committed page |
 | FR-003 | Cases `read.*` and `deny.*`, each denial beside a control that differs in one member |
-| FR-004 | `Adapter` gives `parse`, `reply`, `push` over `closed` types alone; a source check holds its imports to them |
+| FR-004 | `Adapter` gives `parse` and `frame` over `closed` types alone, `frame` with a `Channel` for a reply or a push; a source check holds its imports to them |
 | FR-005 | Exact bytes against the table, then trace against trace |
 | FR-006 | Cases `read.code*`, `list.code-only`, `search.*`, `wait.*`, `push.*` under the code-only grants |
-| FR-007 | A closed `Reply`, exact expected bytes, paired worlds and marker search |
-| FR-008 | Worlds `paired-a` and `paired-b` with markers in every hidden value and random message IDs |
+| FR-007 | A closed `Reply`, exact expected bytes, paired worlds and a marker search against what [the table says each session sees](data-model.md#messages-markers-and-hidden-values) |
+| FR-008 | Worlds `paired-a` and `paired-b`; a marker in every value of every message of every world; random message IDs |
 | FR-009 | `Message::code` is the one reader of the stored code |
 | FR-010 | `identity.rs` in the core; `DirectoryError` at loading; pre-gate refusals with fixed words |
 | FR-011 | The loader passes signed texts and the policy bytes unchanged; cases `id.grant-address` and `id.grant-other-id` permit nothing |
 | FR-012 | The store's view and the fault steps; cases `fact.*` for six faults on a read, a list and a wait |
-| FR-013 | `Operation` has no caller, tenant or fact; adapters refuse unknown members; cases `wire.*` |
+| FR-013 | `Operation` has no caller, tenant or fact; adapters refuse unknown members and operations; cases `wire.*` with [four tampers](data-model.md#operations-and-tampers) |
 | FR-014 | Cases `push.*`, `revoke.*`, `age.*`, `fact.*.wait` with hooks at observation, commit and use |
 | FR-015 | Deadline notices in `events.rs`; twin cases `notice.*` |
 | FR-016 | The controlled clock and three hooks; no thread, sleep or time limit |
@@ -114,7 +116,7 @@ Found by searching `README.md`, `ARCHITECTURE.md`, `specs/architecture.md`, `doc
 
 | File | Sentence or place | Change |
 | --- | --- | --- |
-| [`docs/status.md`](../../docs/status.md) | Opening paragraph, which lists what was added since `ef40b08` and ends "and the recheck of waits, streams and queued effects (HF-208) added since" | Restated to name this suite too; a new row beside the others |
+| [`docs/status.md`](../../docs/status.md) | Opening paragraph, which lists what was added since `ef40b08` and ends "and the recheck of waits, streams and queued effects (HF-208) added since" | Restated to name this suite too, before those words, which the HF-208 document check holds; a new row beside the others |
 | [product brief](../../docs/product-brief.md) | v0.2 milestone row for HF-209: both adapters "return the expected denial reason" | **Not edited.** Here the reason is in the operator's record. Stale until the refresh |
 | product brief | HF-209 story row, "Proposed" | Not edited |
 | product brief | Open question "What contract does an embedded resource server get?", which names HF-209 | Not edited |
@@ -150,10 +152,10 @@ Commands are in the [quickstart](quickstart.md). Each success criterion has a te
 | --- | --- | --- | --- |
 | SC-001 | `every_case_runs_on_both_adapters_and_they_agree`; `an_adapter_that_drops_adds_alters_or_answers_fails` | Drop `next` from the REST page | Cases times 2 runs, equal receipt bytes, no mismatch |
 | SC-002 | `each_part_and_each_denial_has_its_record`; `an_adapter_source_names_only_closed_types` | Widen a policy rule to `mailbox/*`; add `use crate::store` to an adapter | Stated reason, code, charges |
-| SC-003 | `paired_worlds_give_equal_bytes_and_no_marker` | Match the term against the body for every caller; offer a message without the part | Equal bytes; no window of 6 bytes of any marker in replies, decoded cursors or ledger file |
+| SC-003 | `paired_worlds_give_equal_bytes_and_no_marker`; `no_case_shows_a_hidden_value` | One trial each: match the term against the body for every caller; offer a message without the part; `order_value` returns the row's subject in place of its reference; the value of a code is served with the subject after it | Equal bytes in the paired cases; in every case no hidden marker or ID in replies or decoded cursors, no marker in the ledger's files, and the control finds a served code |
 | SC-004 | `a_code_reader_cannot_tell_no_code_from_no_message` | Remove the code form check; then move each length bound by one | One reply, one uncharged record; 4 and 12 served, 3 and 13 not |
-| SC-005 | `accepted_spellings_decide_once_and_others_never`; `an_ambiguous_directory_is_refused` | Lower the local part; follow an alias; remove the duplicate check | Equal receipts; zero opens and charges |
-| SC-006 | `each_fact_fault_is_named_on_read_list_and_wait`; `a_claim_changes_nothing` | Answer a missing fact with a default | Six codes on three paths |
+| SC-005 | `accepted_spellings_decide_once_and_others_never`; `an_ambiguous_directory_is_refused`; `an_id_of_a_refused_form_is_refused` (identity unit test); `a_slash_is_refused_by_both_transports` | Lower the local part; follow an alias; remove the duplicate check; one trial each for allowing `/` and `*` in an ID | Equal receipts; zero opens and charges |
+| SC-006 | `each_fact_fault_is_named_on_read_list_and_wait`; `a_claim_changes_nothing`; `an_unknown_member_or_operation_is_refused_at_every_level` | Answer a missing fact with a default; one trial each for accepting an unknown member in the REST body and in the MCP `arguments`, which is how a stated caller, tenant or fact would enter; take an unknown tool as `mail_list` | Six codes on three paths; each claim gives `bad_request` and one uncharged record |
 | SC-007 | `each_row_of_waits_and_pushes`; `a_notice_never_comes_early` | Send the notice when the ending is found; queue the push until after the use | Record, charge, reply, registration state; age at 1 s used, 1 s and 1 ns withheld |
 | SC-008 | `a_skipped_unsupported_missing_or_unversioned_case_fails` | Remove the completeness count | Each of the five mutations returns its `RunError` or load error |
 | SC-009 | `published_files_stand_alone` | Skip one signature check; drop one name from `keys.json` | Every signature verifies from the files alone |
@@ -166,6 +168,7 @@ A guard that cannot be removed without a compile error is replaced by the neares
 ## Exceptions and limits
 
 * The adapters are not conforming HTTP or MCP servers: no connection, handshake, discovery or authentication.
+* **A code in another part is shown with that part, and the page must say so.** Real mail often holds its code in the subject or the text, so a grant for headers or for body then shows it. The server serves parts as stored and redacts nothing. Fixture messages keep the parts apart, so no case shows this. Alternative: a server that cuts the code it extracted out of the other parts. It depends on the extraction, which this story does not define, and it changes what those grants show.
 * The limits of the [specification](spec.md#limits-that-the-documents-must-state) stand: timing is not hidden, and the suite shows no property of a server it did not run.
 * **One more, to be stated on the page:** notices that wait for their deadline take memory. Their number is bounded only by how often a caller's registrations end within one lifetime. A real server bounds it.
 * If an existing gate behaves otherwise than the table above states, the implementer records it and reports it to HF-204 or HF-208 instead of changing the gate.

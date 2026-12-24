@@ -22,7 +22,7 @@ These are interfaces of example code. None is a public library interface or a pr
 
 ### Adapters
 
-**REST.** The input is a method, a path and an optional body; the output is a status and a body, or a stream frame. No query. A path segment is taken as written.
+**REST.** The input is a method, a path and an optional body; the output is a status and a body, or a stream frame. No query, and a `GET` with a body is badly formed. The path is split at every `/`, and a route is matched by the number of its segments and the fixed words among them. A value segment is taken as written, an empty one included, and then judged by the core. So a folder or message ID with `/` cannot be stated: its path has another number of segments and is no operation. MCP hands such a value to the core, which refuses its form. Both record the same `bad_request` and answer it, and the adapter tests require that of each.
 
 | Request | Body |
 | --- | --- |
@@ -34,7 +34,7 @@ A reply is a status and a body: 200 for data, a page, an event and an ended wait
 
 **MCP.** The input is one JSON-RPC 2.0 message: `{"jsonrpc":"2.0","id":ID,"method":"tools/call","params":{"name":N,"arguments":{…}}}` with `N` one of `mail_read` (`address`, `folder`, `message`, `part`), `mail_list` (`address`, `folder`, `fields`, `limit`, optional `term`, `cursor`), `mail_wait` and `mail_subscribe` (`address`, `folder`, `part`). A reply is `{"jsonrpc":"2.0","id":ID,"result":{"content":[{"type":"text","text":T}],"isError":E}}`, `E` true for the three error bodies. A push is `{"jsonrpc":"2.0","method":"notifications/mail/event","params":{"requestId":ID,"content":[{"type":"text","text":T}]}}`. A wait is answered by its event or its end, a subscription by its end. `ID` is an integer or a string, and `null` where none could be read.
 
-**Both.** The JSON of a body or of `T` is the same: `{"message":M,"code":V}` for one part (`code` replaced by the part's name), `{"rows":[{"message":M,…}],"next":C}` with `next` absent on the last page and fields in the asked order, `{"ended":true}`. Requests are parsed from the bytes into types with unknown and repeated members refused at every level. A JSON escape is decoded once, by the JSON reader; nothing else is decoded. **Every object must be written as an object:** a derived Rust reader also takes an array for a struct, by position, so the adapters refuse that shape themselves.
+**Both.** The JSON of a body or of `T` is the same: `{"message":M,"code":V}` for one part (`code` replaced by the part's name), `{"rows":[{"message":M,…}],"next":C}` with `next` absent on the last page and fields in the asked order, `{"ended":true}`. Requests are parsed from the bytes into types with unknown and repeated members refused at every level; the shared [tampers](../data-model.md#operations-and-tampers) reach the body and the `arguments`, and the adapter tests reach the other levels of the MCP message. A JSON escape is decoded once, by the JSON reader; nothing else is decoded. **Every object must be written as an object:** a derived Rust reader also takes an array for a struct, by position, so the adapters refuse that shape themselves.
 
 ### Refusal behavior
 
@@ -64,5 +64,5 @@ No reply holds a receipt, hash, charge, count, time, duration, sequence number o
 * No crate's public API, command, frame, receipt, refusal code, ledger layout or existing definition changes. Cargo discovers the example and the test target, so no manifest changes.
 * The table is version `handfest.mail-conformance/v1`. Any change to a published file or the profile is a new version. A reader refuses an unknown version or member.
 * `mail.access.v1` has no draft or send action. A change to its bytes is a new revision with a new digest and new grants.
-* A server in another language reads `suite/`, loads the fixtures, authenticates the stated sessions, supplies the clock, revocation, tick, arrival, fault and hook controls of the [data model](../data-model.md#the-case-table), and writes its own runner. It decides with Handfest's Rust gates; **no binding, service or command offers them to another language.**
+* A server in another language reads `suite/`, loads the fixtures, authenticates the stated sessions, changes a presented signature where a session says so, supplies the clock, revocation, tick, arrival, fault and hook controls of the [data model](../data-model.md#the-case-table), and writes its own runner. It decides with Handfest's Rust gates; **no binding, service or command offers them to another language.**
 * The repository's `Client` and `Adapter` are the seam for a third adapter. A skipped case or step, or an operation that an adapter cannot express, fails the run.
