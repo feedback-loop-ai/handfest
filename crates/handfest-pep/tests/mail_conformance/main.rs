@@ -186,7 +186,7 @@ fn every_case_runs_on_both_adapters_and_they_agree() {
     let cases = &suite().table.cases;
     let runs: Vec<_> = cases.iter().flat_map(|case| both(&case.id)).collect();
     complete(&suite().table, &["rest", "mcp"], &runs).unwrap();
-    assert_eq!((cases.len(), runs.len()), (139, 278));
+    assert_eq!((cases.len(), runs.len()), (142, 284));
     let stated: usize = cases.iter().map(|case| case.steps.len()).sum();
     let ran: usize = runs.iter().map(|run| run.steps.len()).sum();
     assert_eq!(ran, stated * 2);
