@@ -421,3 +421,23 @@ fn an_extra_revocation_applies_beside_the_stored_ones() {
         ));
     }
 }
+
+#[test]
+fn a_clock_outside_the_receipt_range_is_an_error_where_no_evidence_is_judged() {
+    let site = Site::with_permit();
+    let before = site.save_ledger();
+    let mut stranger = Inbox::of_another_tenant();
+    stranger.now = i64::MAX;
+    let gone = ListSourceFault::Unavailable;
+    for result in [
+        screen(&stranger, &mut site.strict()).map(|_| ()),
+        fault(&stranger, &mut site.strict(), gone).map(|_| ()),
+        stranger.decide(&mut site.strict()).map(|_| ()),
+    ] {
+        assert!(
+            matches!(&result, Err(LedgerError::Integrity(_))),
+            "{result:?}"
+        );
+    }
+    assert_eq!(site.save_ledger(), before);
+}

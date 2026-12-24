@@ -630,6 +630,24 @@ fn a_judged_action_without_a_set_leaves_the_row_out_and_another_set_is_not_read(
 }
 
 #[test]
+fn fields_that_share_an_action_are_judged_once_for_it() {
+    let mut mail = Mail::new("a", "1");
+    mail.values.insert("title", "title of a".into());
+    let case = Listing::new(&[&conditioned(SIGNIN)], vec![mail])
+        .asking(&["code", "title"])
+        .changed(|case| {
+            let mut title = case.terms.fields[0].clone();
+            title.name = "title".into();
+            case.terms.fields.push(title);
+        });
+    let actions = case.clear(|clear, _| clear.judged_actions().to_vec());
+    assert_eq!(actions, [CODE, DATE, SEARCH]);
+    let (_, page, _) = case.permit();
+    let fields = ["code", "title"].map(|name| (name.into(), case.mails[0].values[name].clone()));
+    assert_eq!(page.rows[0].fields, fields);
+}
+
+#[test]
 fn a_defect_in_one_set_names_its_action_and_fresh_sets_of_others_renew_nothing() {
     for asked in [SEARCH, CODE, BODY, DATE] {
         for (mail, cause) in label_defects(asked) {

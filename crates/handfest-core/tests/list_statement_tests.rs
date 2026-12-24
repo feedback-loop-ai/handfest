@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use cases::{key, proof, END};
 use handfest_core::ast::{encode_lower_hex, ActorDecl};
 use handfest_core::gate::{
-    Candidate, ListCause, ListPage, ListRequestError, ListRuling, ListSourceFault, Preparation,
-    RefusalCause, RefusedList, RowValues, VerifiedRevocation,
+    Candidate, CursorKey, ListCause, ListPage, ListRequestError, ListRuling, ListSourceFault,
+    Preparation, RefusalCause, RefusedList, RowValues, VerifiedRevocation,
 };
 use handfest_core::receipt::{EvidenceState, ReceiptV2};
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
@@ -484,4 +484,10 @@ fn a_refusal_carries_the_receipt_it_describes() {
     }
     let search = judged().changed(|case| case.scope.term = Some("a".into()));
     assert_eq!(search.permit().0.prev_receipt_hash(), search.prev);
+}
+
+#[test]
+fn a_cursor_key_shows_nothing_of_itself() {
+    let key = CursorKey::new([0x5A; 32]);
+    assert_eq!(format!("{key:?}"), "CursorKey { .. }");
 }
