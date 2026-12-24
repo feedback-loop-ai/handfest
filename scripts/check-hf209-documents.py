@@ -65,6 +65,8 @@ REQUIRED = [
     Statement(PAGE, "window in the use", "| Window of the grant or proof passed between the commit and the use | The permit | As the receipt says | Nothing | Ends |"),
     Statement(PAGE, "format page", "**[The format page](mail-conformance-format.md) defines every member and word of these files:**"),
     Statement(PAGE, "one cursor key", "one cursor key and the same sequence of blinding values in every case and on every adapter"),
+    Statement(FORMAT, "tenant", "**The server under test is one server of the tenant `acme`,**"),
+    Statement(PAGE, "limit: shared call limit", "A call limit on a grant is shared by everyone whose chain holds that grant."),
     Statement(FORMAT, "aliases", "**A server must not follow them.**"),
     Statement(FORMAT, "references alone", "or a list asks for `ref` and nothing else"),
     Statement(FORMAT, "order", "An event is offered to the registrations in the order in which they opened"),

@@ -434,8 +434,9 @@ fn a_difference_between_the_adapters_is_named() {
     }
     let [rest, mut mcp] = replay(suite(), case(list)).unwrap();
     mcp.steps.pop();
+    let last = case(list).steps.len() - 1;
     let Err(RunError::Disagreement(at, "steps")) = agree(&rest, &mcp) else {
         panic!("a missing step passes");
     };
-    assert_eq!(at.step, Some(1));
+    assert_eq!(at.step, Some(last));
 }

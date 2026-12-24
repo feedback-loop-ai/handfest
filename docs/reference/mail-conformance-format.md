@@ -2,6 +2,8 @@
 
 This page says what every member and word of the [mail conformance suite](mail-conformance.md) means, so that a runner can be written from the published files and these two pages alone. The version is `handfest.mail-conformance/v1`.
 
+**The server under test is one server of the tenant `acme`,** and `policy.json` is bound to that tenant when it is loaded. The directory also holds a mailbox of the tenant `beta`, and one session is of `beta`: neither gets a policy of its own.
+
 All JSON objects refuse unknown and repeated members. Every value is synthetic.
 
 ## The mailboxes and the definition

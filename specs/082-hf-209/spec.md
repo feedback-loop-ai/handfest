@@ -247,6 +247,7 @@ Checks that only a Swarmail build can answer, listed apart on the page: authenti
 * A caller learns its own message IDs, and from a cursor the mailbox ID.
 * A folder with more than 1,000 candidates refuses the list, which shows that there are that many.
 * A wait that ended frees its place among the caller's registrations before the caller is told. A caller at the highest number could notice this by registering again, and learn that something ended it, an event after a used-up limit among the causes.
+* The bound on all open registrations is shared by all callers, and a call limit is shared by everyone whose chain holds the grant. Near either, a caller can learn that others waited or called.
 * A revoked or expired caller is not told at once. Its wait stays silent until the lifetime ends.
 * A permit whose use is withheld spends a call for an event that the caller was allowed to see and did not get.
 * The suite shows what a server that keeps its duties decides and discloses. It does not show that a server keeps them.

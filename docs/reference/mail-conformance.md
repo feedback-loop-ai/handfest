@@ -71,7 +71,7 @@ A caller gets one of: the data of one read, one page, one push, the notice that 
 
 ## Waits and notices
 
-Each event is one delivery of the [wait gate](../guides/embedding-facts.md#10-recheck-waits-streams-and-queued-effects), with its own decision, receipt and charge. A wait ends after its first shown event. A subscription goes on.
+Each event is one delivery of the [wait gate](../guides/embedding-facts.md#10-recheck-waits-streams-and-queued-effects), with its own decision, receipt and charge. A wait ends after its first shown event, and its place is free for the next registration at once. A subscription goes on.
 
 | Between a registration and a push | Recorded | Charged | Shown | Registration |
 | --- | --- | --- | --- | --- |
@@ -128,7 +128,7 @@ A point that is never reached, a skipped case or step, and an operation that a t
 | Identity | Accepted and refused spellings, and refused directories | `id.domain-case`, `id.local-case`, `id.subaddress`, `id.trailing-dot`, `id.blank`, `id.percent`, `id.literal`, `id.quoted`, `id.unicode`, `id.idn-ascii`, `id.alias`, `id.unknown`, `id.other-tenant`, `id.names`, `id.grant-address`, `id.grant-other-id`, `id.directory` |
 | Facts | Six faults and a false condition on a read, in a list and in a wait | `fact.missing.read`, `fact.missing.list`, `fact.missing.wait`, `fact.unknown.read`, `fact.unknown.list`, `fact.unknown.wait`, `fact.unverified.read`, `fact.unverified.list`, `fact.unverified.wait`, `fact.stale.read`, `fact.stale.list`, `fact.stale.wait`, `fact.producer.read`, `fact.producer.list`, `fact.producer.wait`, `fact.other-message.read`, `fact.other-message.list`, `fact.other-message.wait`, `fact.condition.read`, `fact.condition.list`, `fact.condition.wait`, `fact.fresh` |
 | Wire form | Requests that no operation has, and requests that state a caller, a tenant or a fact | `wire.unknown-member`, `wire.repeated-member`, `wire.array-shape`, `wire.unknown-operation`, `wire.states-caller`, `wire.states-tenant`, `wire.states-fact` |
-| Waits and pushes | Each row of the table above, and the notices | `wait.event`, `wait.no-code`, `wait.refused`, `wait.not-opened`, `wait.ledger-fault`, `push.two`, `push.expired`, `push.expired-in-use`, `push.calls`, `revoke.before-event`, `revoke.observation`, `revoke.use`, `revoke.later`, `age.at-limit`, `age.over`, `idle.revoked`, `idle.expired`, `notice.lapse`, `notice.calls.quiet`, `notice.revoked.quiet`, `notice.expired.quiet`, `notice.calls.busy`, `notice.revoked.busy`, `notice.expired.busy`, `notice.clock-back`, `notice.monotonic-back` |
+| Waits and pushes | Each row of the table above, and the notices | `wait.event`, `wait.no-code`, `wait.refused`, `wait.not-opened`, `wait.place-freed`, `wait.ledger-fault`, `push.two`, `push.expired`, `push.expired-in-use`, `push.calls`, `revoke.before-event`, `revoke.observation`, `revoke.use`, `revoke.later`, `age.at-limit`, `age.over`, `idle.revoked`, `idle.expired`, `notice.lapse`, `notice.calls.quiet`, `notice.revoked.quiet`, `notice.expired.quiet`, `notice.calls.busy`, `notice.revoked.busy`, `notice.expired.busy`, `notice.clock-back`, `notice.monotonic-back` |
 
 ## Checking your own server
 
@@ -171,6 +171,7 @@ Nothing checks these, and the suite does not show that a server keeps them.
 * A folder with more than 1,000 candidates refuses the list, which shows that there are that many.
 * A wait that ended frees its place among the caller's registrations before the caller is told. A caller at the highest number could notice this by registering again, and learn that something ended it, an event after a used-up limit among the causes.
 * **The bound on all open registrations is shared by all callers.** Near it, a caller whose registration is refused, and later accepted, can learn that someone else waited and that this wait ended, in another mailbox or tenant too. A bound for each tenant is not something that the wait gate has.
+* A call limit on a grant is shared by everyone whose chain holds that grant. A caller who is refused under it can infer that others used it up.
 * A revoked or expired caller is not told at once. Its wait stays silent until the lifetime ends.
 * A permit whose use is withheld spends a call for an event that the caller was allowed to see and did not get.
 * **Notices that wait for their time take memory.** Their number is bounded only by how often a caller's registrations end within one lifetime.

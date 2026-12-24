@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-An independent review of the joined tree at `426e28ce` found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Two independent reviews of the joined tree, at `426e28ce` and at `bd9d1da2`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -238,9 +238,12 @@ An independent review of the joined tree at `426e28ce` found a disclosure in the
 | A runner could not be written from the pages alone | [The format page](mail-conformance-format.md). A test requires that the pages define every member and every word of a closed set that the table uses |
 | The bound on open registrations is shared by all callers and shows when a wait of someone else ended | Named in the suite page and in the security model, with a duty |
 | No case let the window of a grant pass between the decision and the use | `push.expired-in-use`. Its first form also made the reading of the revocations too old, which alone withheld the push. A second review noticed that. The window now passes one second after the commit, at a reading of exactly the highest age, and a test requires that the last judgment withheld the push |
+| Nothing required that an answered wait gives its place back to the wait gate | `wait.place-freed`, with three waits in a row at two places for each caller |
+| The refusal of references alone was tested with one reference | `list.code-only` also asks for two |
+| No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 106 cases with 587 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 107 cases with 594 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 
@@ -248,6 +251,8 @@ Guards that were removed on a copy of the repaired tree, each with exit 101:
 | --- | --- |
 | The refusal of references alone, `server.rs` | `every_case_runs_on_both_adapters_and_they_agree`, `paired_worlds_give_equal_bytes_and_no_marker`, 4 more |
 | Its exception for an empty list of fields, which the gate refuses | `every_case_runs_on_both_adapters_and_they_agree`, 2 more |
+| The release of an answered wait's place, `events.rs` | `every_case_runs_on_both_adapters_and_they_agree`, at `wait.place-freed` |
+| The refusal of two references, `server.rs` | The same test, at `list.code-only` |
 | One word of the format page | `the_format_page_defines_every_word_of_the_table` |
 | The withholding by a failed last judgment, in the library's `wait/table.rs` | `every_case_runs_on_both_adapters_and_they_agree`, at `push.expired-in-use` alone |
 
