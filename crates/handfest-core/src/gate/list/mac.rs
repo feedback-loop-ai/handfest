@@ -22,6 +22,8 @@ mod tests {
     }
 
     /// The cases of RFC 4231 whose keys have at most 32 bytes. HMAC pads a shorter key with zeros.
+    /// The function has these vectors in its own module too. Here they hold whatever this module
+    /// imports to them.
     #[test]
     fn published_vectors_hold() {
         let counting: [u8; 25] = core::array::from_fn(|at| u8::try_from(at + 1).unwrap());

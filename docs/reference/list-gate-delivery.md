@@ -271,7 +271,7 @@ Each of these removals was made on the joined tree, and the named test failed. W
 
 A second review found that the gate dropped each row as soon as it was prepared, so that a lock which a server keeps in the row itself was free before the commit. The gate now holds every row, as it holds the view, until the decision is recorded.
 
-The review also found six lines whose removal no list test noticed. There the code was right and did not change. On the joined tree each of these now fails the named test:
+The review also found six lines whose removal no list test noticed. There the code was right and did not change. They are the first six rows below, and the last row is the change above. On the joined tree each of the seven now fails the named test:
 
 | Changed | Failing test |
 | --- | --- |
