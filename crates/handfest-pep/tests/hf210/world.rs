@@ -239,8 +239,9 @@ impl World {
 
     /// The receipts, the identified operations and the charges of each approval.
     pub(crate) fn recorded(&self) -> (usize, usize, Vec<u64>) {
-        let ledger = SqliteLedger::open_read_only(self.ledger_file()).unwrap();
-        let audit = ledger.audit_full_snapshot(None, false).unwrap();
+        // A read-only open keeps a descriptor while any ledger of the process is open for writing,
+        // and a process may keep 64 of them. The concurrent tests together pass that.
+        let audit = self.ledger().audit_full_snapshot(None, false).unwrap();
         let charges = audit.coverage.calls.iter().map(|one| one.stored).collect();
         (
             audit.verified_receipts,

@@ -30,4 +30,5 @@ mod leak_cases;
 mod provider_cases;
 mod retry_cases;
 mod review_cases;
+mod revoke_cases;
 mod world;

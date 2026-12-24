@@ -2,12 +2,29 @@
 //! however many attempts run.
 
 use std::fs;
+use std::os::unix::process::ExitStatusExt as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Barrier;
 use std::thread;
 
+use handfest_core::gate::RevocationSnapshot;
+use handfest_core::operation::{CommitmentKey, OperationId, Payload};
+use handfest_core::receipt::{RefusalCode, VerdictV2};
+use handfest_core::select::CandidateSet;
+use handfest_pep::{
+    authorize_operation, verify_mandate_chain, Authorization, FixedClock, OperationCall,
+    OperationError,
+};
+
+use crate::approval::question;
 use crate::draft_cases::Message;
-use crate::outcome::{AdmitError, HostFailure, Refusal};
-use crate::world::{approve, key, text_for, World, END, NOW, SENDER, START};
+use crate::fake_provider::{Digests, FakeProvider};
+use crate::host::Step;
+use crate::outcome::{AdmitError, HostFailure, Outcome, Refusal};
+use crate::world::{
+    approve, key, parties, policy, text_for, World, AGENT, END, NOW, SENDER, START,
+};
 
 /// The names of what stands in the outbox.
 fn kept_in(world: &World) -> Vec<String> {
@@ -120,4 +137,294 @@ fn other_content_under_a_used_identity() {
         "{refused:?}"
     );
     assert!(world.state() == before);
+}
+
+const STEPS: [Step; 7] = [
+    Step::IntentDurable,
+    Step::Authorized,
+    Step::Claimed,
+    Step::Checked,
+    Step::Compared,
+    Step::HandedOff,
+    Step::Recorded,
+];
+
+/// Starts a host twice after one that ended at `last`, and requires one charge, at most one call and
+/// that a claimed intent is only reported. `called` says how often the ended host called.
+fn restart_after(last: Step, world: &World, operation: &OperationId, called: usize) {
+    let mut provider = FakeProvider::accepting();
+    let (ended, calls) = match last {
+        Step::IntentDurable | Step::Authorized => (Outcome::Accepted, 1),
+        Step::Claimed | Step::Checked | Step::Compared | Step::HandedOff => (Outcome::Unknown, 0),
+        Step::Recorded => (Outcome::Accepted, 0),
+    };
+    let claimed = calls == 0;
+    if claimed {
+        // Nothing of this is read for a claimed intent.
+        *world.trust.policy.borrow_mut() = None;
+        *world.trust.revocations.borrow_mut() = None;
+        fs::remove_file(world.key_file()).unwrap();
+    }
+    for restart in 0..2 {
+        let outcome = world.dispatch(operation, &mut provider, |step| {
+            assert!(!claimed && restart == 0, "{step:?} after {last:?}");
+        });
+        assert_eq!(outcome.unwrap(), ended, "{last:?}");
+        assert_eq!(provider.calls.len(), calls, "{last:?}");
+        assert_eq!(world.recorded(), (1, 1, vec![1]), "{last:?}");
+    }
+    assert!(called + calls <= 1, "{last:?}");
+    assert_eq!(kept_in(world).len(), 1);
+}
+
+#[test]
+fn a_stop_after_each_step() {
+    for last in STEPS {
+        let (world, mut provider) = (World::new(), FakeProvider::accepting());
+        let operation = world.admitted(&Message::sample());
+        world.stop_after(&operation, &mut provider, last);
+        let called = usize::from(matches!(last, Step::HandedOff | Step::Recorded));
+        assert_eq!(provider.calls.len(), called, "{last:?}");
+        restart_after(last, &world, &operation, called);
+    }
+}
+
+const CHILD_ROOT: &str = "HF210_HOST";
+const CHILD_LAST: &str = "HF210_LAST_STEP";
+
+/// Runs in a process of its own, which dies right after the step that its environment names.
+#[test]
+fn hf210_host_child() {
+    let Some(root) = std::env::var_os(CHILD_ROOT) else {
+        return;
+    };
+    let last = std::env::var(CHILD_LAST).unwrap();
+    let world = World::at(&PathBuf::from(root));
+    let operation = world.admitted(&Message::sample());
+    let ended = world.dispatch(&operation, &mut FakeProvider::accepting(), |step| {
+        if format!("{step:?}") == last {
+            std::process::abort();
+        }
+    });
+    panic!("the host outlived {last}: {ended:?}");
+}
+
+/// A process that dies unwinds nothing and closes no file.
+#[test]
+fn a_dead_process_after_each_step() {
+    for last in STEPS {
+        let world = World::new();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "retry_cases::hf210_host_child", "--nocapture"])
+            .env(CHILD_ROOT, &world.root)
+            .env(CHILD_LAST, format!("{last:?}"))
+            .output()
+            .unwrap();
+        let printed = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.signal(), Some(6), "{last:?}: {printed}");
+        let operation = Message::sample().parcel().draft().operation().clone();
+        // Its provider is gone with it. It was called exactly where the step says so.
+        let called = usize::from(matches!(last, Step::HandedOff | Step::Recorded));
+        restart_after(last, &world, &operation, called);
+    }
+}
+
+/// Dispatches on a ledger handle of its own, and waits with the permit for the other attempt.
+fn attempt(root: &Path, operation: &OperationId, permitted: &Barrier) -> (Outcome, usize) {
+    let mut provider = FakeProvider::accepting();
+    let ended = World::at(root).dispatch(operation, &mut provider, |step| {
+        if step == Step::Authorized {
+            permitted.wait();
+        }
+    });
+    (ended.unwrap(), provider.calls.len())
+}
+
+/// Both hold the recorded permit when they try to claim.
+#[test]
+fn two_attempts_one_call() {
+    let world = World::new();
+    let operation = &world.admitted(&Message::sample());
+    let (root, permitted) = (&world.root, &Barrier::new(2));
+    let attempts = thread::scope(|scope| {
+        let attempts = [0, 1].map(|_| scope.spawn(|| attempt(root, operation, permitted)));
+        attempts.map(|attempt| attempt.join().unwrap())
+    });
+    for (ended, calls) in attempts {
+        // The other attempt sees the claim, and the answer only if it is already there.
+        let known = ended == Outcome::Accepted || (calls, ended) == (0, Outcome::Unknown);
+        assert!(known, "{ended:?} after {calls} calls");
+    }
+    assert_eq!(attempts[0].1 + attempts[1].1, 1);
+    assert_eq!(world.recorded(), (1, 1, vec![1]));
+}
+
+#[test]
+fn intent_is_durable_before_the_first_call() {
+    let (world, message) = (World::new(), Message::sample());
+    let operation = world.admitted(&message);
+    let mut seen = false;
+    let sent = world.dispatch(&operation, &mut FakeProvider::accepting(), |step| {
+        if step == Step::IntentDurable {
+            let kept = world.outbox().load(&operation).unwrap().unwrap();
+            assert_eq!(kept.canonical, message.parcel().canonical());
+            assert_eq!(kept.contents, message.contents);
+            assert_eq!(kept.approval.canonical_words, text_for(&message.parcel()));
+            assert_eq!(kept.key_file, world.key_file());
+            assert_eq!(world.recorded(), (0, 0, vec![]));
+            seen = true;
+        }
+    });
+    assert_eq!(sent.unwrap(), Outcome::Accepted);
+    assert!(seen);
+}
+
+#[test]
+fn a_dispatch_without_an_intent_is_named() {
+    let (world, mut provider) = (World::new(), FakeProvider::accepting());
+    let operation = OperationId::parse("send-nothing").unwrap();
+    let ended = world.dispatch(&operation, &mut provider, |step| panic!("{step:?}"));
+    assert!(matches!(ended, Err(HostFailure::NoIntent)), "{ended:?}");
+    assert_eq!(provider.calls, []);
+    assert_eq!(world.recorded(), (0, 0, vec![]));
+}
+
+#[test]
+fn a_claim_that_cannot_be_made_sends_nothing() {
+    let (world, mut provider) = (World::new(), FakeProvider::accepting());
+    let operation = world.admitted(&Message::sample());
+    let ended = world.dispatch(&operation, &mut provider, |step| {
+        assert!(step != Step::Claimed);
+        if step == Step::Authorized {
+            fs::remove_dir_all(world.intent_dir(&operation)).unwrap();
+        }
+    });
+    assert!(matches!(ended, Err(HostFailure::Store)), "{ended:?}");
+    assert_eq!(provider.calls, []);
+    assert_eq!(world.recorded(), (1, 1, vec![1]));
+}
+
+/// The provider answered and the host cannot keep it. It says so, and never sends again.
+#[test]
+fn an_unwritable_outcome_is_not_sent_again() {
+    let (world, mut provider) = (World::new(), FakeProvider::accepting());
+    let operation = world.admitted(&Message::sample());
+    let ended = world.dispatch(&operation, &mut provider, |step| {
+        assert!(step != Step::Recorded);
+        if step == Step::HandedOff {
+            fs::create_dir(world.intent_dir(&operation).join("outcome")).unwrap();
+        }
+    });
+    assert!(matches!(ended, Err(HostFailure::NotRecorded)), "{ended:?}");
+    let again = world.dispatch(&operation, &mut provider, |step| panic!("{step:?}"));
+    assert_eq!(again.unwrap(), Outcome::Unknown);
+    assert_eq!(provider.calls.len(), 1);
+    assert_eq!(world.recorded(), (1, 1, vec![1]));
+}
+
+/// A key that is cut, padded or replaced would turn every later retry into a conflict.
+#[test]
+fn an_unusable_key_file_records_nothing() {
+    let (world, message) = (World::new(), Message::sample());
+    let mut provider = FakeProvider::accepting();
+    let operation = world.admitted(&message);
+    let file = world.key_file();
+    let good = fs::read(&file).unwrap();
+    let mut fails = |case: &str| {
+        let ended = world.dispatch(&operation, &mut provider, |step| {
+            assert_eq!(step, Step::IntentDurable);
+        });
+        assert!(matches!(ended, Err(HostFailure::Key)), "{case}: {ended:?}");
+        assert_eq!(provider.calls, [], "{case}");
+        assert_eq!(world.recorded(), (0, 0, vec![]), "{case}");
+        assert!(!world.intent_dir(&operation).join("claim").exists());
+    };
+    fs::remove_file(&file).unwrap();
+    fails("missing");
+    fs::create_dir(&file).unwrap();
+    fails("a directory");
+    fs::remove_dir(&file).unwrap();
+    fs::write(&file, &good[..31]).unwrap();
+    fails("31 bytes");
+    fs::write(&file, [&good[..], &[0xc7]].concat()).unwrap();
+    fails("33 bytes");
+
+    fs::write(&file, &good).unwrap();
+    let sent = world.dispatch(&operation, &mut provider, |_| {});
+    assert_eq!(sent.unwrap(), Outcome::Accepted);
+    assert_eq!(provider.effects, [Digests::of(&message.parcel())]);
+}
+
+/// The intent names the key file, so a host that is configured with another one since still finds
+/// its decision. Another key under the kept name finds none.
+#[test]
+fn a_retry_uses_the_key_file_of_the_intent() {
+    let (world, mut provider) = (World::new(), FakeProvider::accepting());
+    let operation = world.admitted(&Message::sample());
+    world.stop_after(&operation, &mut provider, Step::Authorized);
+    let good = fs::read(world.key_file()).unwrap();
+    fs::write(world.key_file(), [0x11; 32]).unwrap();
+    let ended = world.dispatch(&operation, &mut provider, |_| {});
+    let conflict = HostFailure::Undecided(OperationError::Conflict);
+    assert_eq!(ended.unwrap_err().to_string(), conflict.to_string());
+    assert!(!world.intent_dir(&operation).join("claim").exists());
+
+    fs::write(world.key_file(), good).unwrap();
+    let mut host = world.host();
+    host.key_file = world.root.join("other.key");
+    fs::write(&host.key_file, [0x11; 32]).unwrap();
+    let ended = host.dispatch(&operation, &mut provider, |_| {});
+    assert_eq!(ended.unwrap(), Outcome::Accepted);
+    assert_eq!(world.recorded(), (1, 1, vec![1]));
+}
+
+/// The host refuses a second identity before it asks. If one asked all the same, the one call of
+/// the approval is used up.
+#[test]
+fn a_second_identity_is_denied_and_uncharged() {
+    let (world, message) = (World::new(), Message::sample());
+    let operation = world.admitted(&message);
+    let sent = world.dispatch(&operation, &mut FakeProvider::accepting(), |_| {});
+    assert_eq!(sent.unwrap(), Outcome::Accepted);
+
+    let parcel = message.parcel();
+    let chain = verify_mandate_chain(&[approve(&parcel)]).unwrap();
+    let asked = question(&parties(), &message.fields.from, parcel.digest());
+    let call = OperationCall {
+        operation: &OperationId::parse("send-again").unwrap(),
+        key: &CommitmentKey::new([0xc7; 32]),
+        payload: Payload::Digest(parcel.digest()),
+        candidates: &CandidateSet::new(key(AGENT).key_id(), vec![chain]).unwrap(),
+        request: &asked.request,
+        facts: &asked.facts,
+        extra_revocations: &RevocationSnapshot::new(),
+        trust: Some(&policy(SENDER, "[]")),
+    };
+    let ruled = authorize_operation(&mut world.ledger(), call, &FixedClock::new(NOW)).unwrap();
+    let Authorization::Denied(record) = ruled else {
+        panic!("{ruled:?}");
+    };
+    let used_up = VerdictV2::Deny(RefusalCode::CallQuotaExhausted);
+    assert_eq!(record.receipt().verdict(), used_up);
+    assert_eq!(world.recorded(), (2, 2, vec![1]));
+}
+
+/// Both signatures give one mandate, so the ledger cannot tell them apart. The intent keeps the
+/// first, and an expired send stays expired.
+#[test]
+fn a_later_signature_does_not_revive() {
+    let (world, message) = (World::new(), Message::sample());
+    let operation = world.admitted(&message);
+    world.time.0.set(END);
+    let text = text_for(&message.parcel());
+    let later = key(SENDER).sign_mandate(&text, "local-ed25519", START, END + 1_000);
+    assert!(world.admit(&message, &later.unwrap()).unwrap() == operation);
+
+    let mut provider = FakeProvider::accepting();
+    for _restart in 0..2 {
+        let ended = world.dispatch(&operation, &mut provider, |_| {});
+        assert_eq!(ended.unwrap(), Outcome::Denied(RefusalCode::InvalidProof));
+    }
+    assert_eq!(provider.calls, []);
+    assert_eq!(world.recorded(), (1, 1, vec![]));
 }
