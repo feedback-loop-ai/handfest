@@ -83,8 +83,8 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
 
     /// The one transaction of the `evaluate_and_record` calls: authenticates every stored
     /// revocation, rules on `eval`, under `binding` when there is one, records the receipt with its
-    /// reason and applies the receipt's own charges. A selection, an identified call and a resource gate have their own.
-    /// What it read is returned with the ruling.
+    /// reason and applies the receipt's own charges. A selection, an identified call and a resource
+    /// gate have their own. What it read is returned with the ruling.
     pub(crate) fn evaluate_in_transaction<P, G, FPre, FPost, FAfter>(
         &mut self,
         eval: AtomicEvalRequest<'_>,

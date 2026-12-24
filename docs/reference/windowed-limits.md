@@ -59,7 +59,7 @@ Handfest has no trusted clock. It counts by the decision time that the enforceme
 | Programs with different clocks on one ledger | The limit holds in decision times. In true time, s is the spread between the clocks |
 | Someone chooses the time who should not | The limit gives no protection in true time. Lifetime limits are not affected |
 
-**Whoever controls the time controls the window.** `handfest check --now` takes the time from its caller, so only the host may set it. The three proxies read the clock of their host. These programs read the time before the ledger is locked, so the wait for the lock is part of the error. The [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) and [identified calls](operations.md#the-time-of-a-judgment) read it while they hold the lock.
+**Whoever controls the time controls the window.** `handfest check --now` takes the time from its caller, so only the host may set it. The three proxies read the clock of their host. These programs read the time before the ledger is locked, so the wait for the lock is part of the error. The [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource), the [list gate](../guides/embedding-facts.md#11-list-and-search-your-own-resources) and [identified calls](operations.md#the-time-of-a-judgment) read it while they hold the lock.
 
 ## Delegation
 
@@ -111,7 +111,7 @@ The receipts of a ledger and the signed texts are enough to compute every window
 
 ## What a decision costs
 
-A decision on a chain with no limit over a period reads no history. With one, the ledger reads its receipts once in the deciding transaction and decodes each one that names a grant with such a limit, denials included. **The work grows with the number of receipts in the ledger**, however old they are. An actor who may ask can lengthen later decisions about their own grant by collecting denials.
+A decision on a chain with no limit over a period reads no history, unless it is an [identified call](operations.md#cost-and-busy-writers), which verifies the whole ledger. The table below is for calls without an identity. With a limit over a period, the ledger reads its receipts once in the deciding transaction and decodes each one that names a grant with such a limit, denials included. **The work grows with the number of receipts in the ledger**, however old they are. An actor who may ask can lengthen later decisions about their own grant by collecting denials.
 
 One decision, measured in a release build on a disk, with one receipt in ten naming the limited grant:
 

@@ -250,12 +250,20 @@ No further false sentence was found. That is not proof that none exists.
 
 **Source comments.** Of the searched words, 66 comment lines in 38 files, 219 in 77 and 2 in 2 stand in the base, and all of them stand there still. They speak of other things under the same words, or of parts that this story uses as they say. The [plan](../../specs/083-hf-210/plan.md#sentences-and-comments-that-this-story-makes-false) judges each group, and the finished source changes no judgment. Of this story's own comments one said too much: that a kept intent is handed off "at most once ever". A restored outbox can hand it off again, so it now says once at most while the outbox keeps its claim.
 
-**Follow-up for the owner of HF-207's interface.** Two lines of the comment on `check_fresh_authority` in `crates/handfest-pep/src/operation.rs` read as incomplete. They are not false, and this story edits no library source.
+**Comments of HF-207's interface.** Two lines of the comment on `check_fresh_authority` in `crates/handfest-pep/src/operation.rs` read as incomplete. They were completed when the stories were joined: `recorded` can also be the record of the authority that the committing call gave, and a host that must notice what changes while it claims asks once more after the claim. No library code changed.
 
-* Line 39 says that `recorded` is the permit that the host holds from a replay or from `find_operation`. The example also passes the record of the authority that the committing call gave.
-* Line 41 says to claim and send without delay after the answer, or to ask again. The example claims first, asks and then sends without delay.
+## Joined with the stories before it
+
+The story was joined with HF-204, HF-211 and HF-911 and with the last corrections of HF-207. Its results, coverage and guard trials above are those of the story alone, at the named revisions. On the joined tree the 71 cases of `hf210` pass, and so do the document checks of every story.
+
+| Story | Settled |
+| --- | --- |
+| HF-204 | `dispatch_cases::the_resource_gate_refuses_the_approval` still refuses, and no list gate decides a send. The pages of both stories keep their statements |
+| HF-211 | The run broker example has no operation that sends. The introduction of the status page names both examples |
 
 ## Rechecks with other stories
+
+The rows below are as the story left them. The section above settles those of HF-204 and HF-211. Those of HF-103 and HF-209 are open.
 
 Repeat each row on the tree that holds both changes, whichever merges first. No code of another story was copied. For every document that a row names, recheck also that the statements of both stories stay and that the document checks of both pass on the merged tree.
 

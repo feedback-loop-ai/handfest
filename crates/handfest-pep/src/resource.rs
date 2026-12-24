@@ -1,4 +1,5 @@
-//! The gate of a server that enforces profiled grants on its own resource (HF-203).
+//! The gate for one operation on one resource of a server that enforces profiled grants itself
+//! (HF-203). It filters no rows: a list or a search goes through [`ListGate`](crate::ListGate).
 //!
 //! The server supplies a view of its resource and one use of it. [`ResourceGate`] decides before the
 //! view is opened, has the facts observed through that view, records and charges the decision in one
@@ -98,8 +99,10 @@ pub struct GateCall<'a> {
     pub blinding: EvidenceBlinding,
 }
 
-/// The resource could not be opened. It carries no detail, so that nothing about the resource can
-/// reach a receipt or a message: log the cause on your own side.
+/// The resource could not be opened, or, in a [`ListGate`](crate::ListGate), the collection could not
+/// be opened or [`ListView::candidates`](crate::ListView::candidates) could not produce its rows. It
+/// carries no detail, so that nothing about the resource can reach a receipt or a message: log the
+/// cause on your own side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ViewUnavailable;
 

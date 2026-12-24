@@ -71,7 +71,9 @@ The same identity and the same bound values return the recorded decision: the sa
 
 It leaves the operation's own charge out of the usage. A limit that this operation filled therefore does not refuse it, and neither does a lifetime limit that later ones used up.
 
-**Under a [limit over a period](windowed-limits.md), later operations can refuse it.** The period is counted back from the time of the check. When this operation's charge no longer counts there and others have filled the period, acting now would exceed the limit. The refusal is `CallQuotaExhausted` or `SumQuotaExceeded`, and it ends when the others stop counting.
+**Under a [limit over a period](windowed-limits.md), later operations can refuse it.** The period is counted back from the time of the check. When others have filled the period, acting now would exceed the limit. This happens once this operation's own charge no longer counts there, or if the clock went back and later operations count as well. The refusal is `CallQuotaExhausted` or `SumQuotaExceeded`, and it ends when the others stop counting.
+
+**The period limits when permits are given, not when they are used.** A passed check takes up no period. A host that holds permits back can hand over more actions within one period than the limit names, though never more than it has permits. If the pace of the actions matters, hand each one over soon after its permit.
 
 It refuses:
 
@@ -92,7 +94,7 @@ The host has these duties for the clock and for the values that it reads before 
 * **The clock runs while the ledger is locked.** It must return promptly and must not use the ledger.
 * **Extra revocations, the policy and the facts are those that the host read before the call.** A call can wait for the lock after that. Record a revocation in the ledger so that a call that already waits sees it.
 
-The [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) also reads its clock under the lock. Every other call reads it before it waits for the lock.
+The [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) and the [list gate](../guides/embedding-facts.md#11-list-and-search-your-own-resources) also read their clock under the lock. Every other call reads it before it waits for the lock.
 
 ## What the host does around the calls
 

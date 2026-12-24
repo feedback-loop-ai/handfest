@@ -317,10 +317,17 @@ fn hf207_replay_reads_an_upgraded_ledger() {
             EntryCause::Reproduced
         ]
     );
-    assert_eq!(
-        open(&site.ledger).stored_revocations().unwrap(),
-        RevocationSnapshot::new()
-    );
+
+    let unrelated = RevocationTarget::Mandate(MandateId::sha256(b"another grant"));
+    let stored = revocation(unrelated, 4_000, 1_500);
+    let verified = handfest_anchors::verify_revocation(&stored).unwrap();
+    let mut ledger = open(&site.ledger);
+    ledger
+        .record_revocation(&verified, &stored.signature_hex)
+        .unwrap();
+    let mut expected = RevocationSnapshot::new();
+    expected.insert(verified).unwrap();
+    assert_eq!(ledger.stored_revocations().unwrap(), expected);
 }
 
 #[test]

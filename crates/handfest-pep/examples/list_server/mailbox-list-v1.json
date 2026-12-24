@@ -1,0 +1,52 @@
+{
+  "schema": "handfest.domain-profile/v1",
+  "id": "mailbox.list.v1",
+  "actions": {
+    "mail.body.read": {
+      "meaning": "Read the body of one stored message.",
+      "resource_kinds": ["message"]
+    },
+    "mail.code.read": {
+      "meaning": "Read the one-time code of one stored message and nothing else of it.",
+      "resource_kinds": ["message"]
+    },
+    "mail.date.read": {
+      "meaning": "Read when one stored message arrived. A list in the order of arrival reads it of every returned message.",
+      "resource_kinds": ["message"]
+    },
+    "mail.headers.read": {
+      "meaning": "Read the sender and the subject of one stored message.",
+      "resource_kinds": ["message"]
+    },
+    "mail.message.search": {
+      "meaning": "List or search the messages of one folder. It shows of a message only the fields whose own read actions are granted.",
+      "resource_kinds": ["folder"]
+    }
+  },
+  "resources": {
+    "folder": {
+      "meaning": "One folder of one mailbox: mailbox/<mailbox>/<folder>.",
+      "id_scope": "mailbox/*"
+    },
+    "message": {
+      "meaning": "One stored message: mailbox/<mailbox>/<folder>/<message>.",
+      "id_scope": "mailbox/*"
+    }
+  },
+  "facts": {
+    "message.count": {
+      "meaning": "One for every message, so that a sum of it counts messages.",
+      "type": "decimal",
+      "unit": "rows",
+      "producers": ["mail.store"],
+      "max_age_seconds": 30
+    },
+    "message.label": {
+      "meaning": "The label that the store gave the message.",
+      "type": "str",
+      "unit": null,
+      "producers": ["mail.store"],
+      "max_age_seconds": 30
+    }
+  }
+}

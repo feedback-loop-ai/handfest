@@ -36,7 +36,8 @@
         "docs/guides/README.md",
         "docs/guides/embedding-facts.md",
         "docs/reference/operations.md",
-        "docs/status.md"
+        "docs/status.md",
+        "crates/handfest-pep/src/operation.rs"
       ]
     }
   ]

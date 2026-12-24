@@ -98,7 +98,8 @@ CREATE TABLE operations (entry_seq INTEGER PRIMARY KEY, actor_key TEXT NOT NULL,
 const RECEIPTS_TOMBSTONE: &str = tombstone_ddl!("receipts");
 const REVOCATIONS_TOMBSTONE: &str = tombstone_ddl!("revocations");
 
-/// The tables that both v2 layouts have and the v1 layout lacks. The transition creates them beside the kept counters.
+/// The tables that both v2 layouts have and the v1 layout lacks. The transition creates them beside
+/// the kept counters.
 pub(crate) const V2_TABLES: [&str; 6] = [
     CARRIED_RECEIPTS,
     RECEIPTS_V2,

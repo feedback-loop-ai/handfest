@@ -53,8 +53,8 @@ pub fn verify_profiled_mandate_chain(
 /// the structure of the chain: parents, delegation and narrowing are unchecked, and so is who may
 /// own the resource.
 ///
-/// Give the result to a [`ResourceGate`](crate::ResourceGate), which judges the structure itself and
-/// records a chain that does not hold. Every other use must check it, as
+/// Give the result to a [`ResourceGate`](crate::ResourceGate) or a [`ListGate`](crate::ListGate),
+/// which judge the structure themselves and record a chain that does not hold. Every other use must check it, as
 /// [`verify_mandate_chain_with`] and [`verify_profiled_mandate_chain_with`] do.
 pub fn verify_mandate_envelopes_with<V: AnchorVerifier + ?Sized>(
     verifier: &V,
@@ -114,7 +114,8 @@ pub fn verify_revocations(signed: &[SignedRevocation]) -> Result<RevocationSnaps
 ///
 /// The shipped enforcement points have no trusted profile definitions, so an otherwise valid chain
 /// that pins a profile is refused at its first profiled hop. A [`ResourceGate`](crate::ResourceGate)
-/// is given one, and its chain comes from [`verify_mandate_envelopes_with`] instead.
+/// and a [`ListGate`](crate::ListGate) are given one, and their chain comes from
+/// [`verify_mandate_envelopes_with`] instead.
 pub fn validate_verified_chain(verified: &[VerifiedMandate]) -> Result<Vec<MandateId>, PepError> {
     verify_legacy_chain_structure(verified).map_err(PepError::ChainStructure)
 }

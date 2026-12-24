@@ -228,7 +228,7 @@ impl Commitment {
 }
 
 /// HMAC-SHA-256 (RFC 2104) with a key of 32 bytes, which both uses have.
-fn hmac_sha256(key: &[u8; 32], message: &[u8]) -> [u8; 32] {
+pub(crate) fn hmac_sha256(key: &[u8; 32], message: &[u8]) -> [u8; 32] {
     const BLOCK: usize = 64;
     let pad = |byte: u8| {
         let mut block = [byte; BLOCK];
