@@ -208,15 +208,6 @@ impl Drop for Readers {
     }
 }
 
-/// SQLite itself makes this wait, and no fixture can give it a clock. It is one wait and not two.
-#[track_caller]
-fn assert_one_wait(waited: Duration) {
-    assert!(
-        (WRITER_WAIT..2 * WRITER_WAIT).contains(&waited),
-        "expected one 5 s wait, waited {waited:?}"
-    );
-}
-
 #[track_caller]
 fn assert_requires_recovery<T: std::fmt::Debug>(result: Result<T, LedgerError>) {
     assert!(
@@ -491,15 +482,35 @@ fn every_writer_of_a_v2_ledger_stays_counted_and_keeps_its_lock() {
     }
 }
 
-/// Holds SQLite's shared lock on `ledger` for `hold`, which blocks every exclusive transaction.
-fn hold_shared_lock(ledger: &Path, hold: Duration) -> JoinHandle<()> {
-    let conn = Connection::open(ledger).unwrap();
-    conn.execute_batch("BEGIN; SELECT count(*) FROM sqlite_master;")
-        .unwrap();
-    std::thread::spawn(move || {
-        std::thread::sleep(hold);
-        conn.execute_batch("ROLLBACK").unwrap();
-    })
+/// Holds SQLite's shared lock, which blocks every exclusive transaction, until this thread's calls
+/// have waited for `hold` on a stepped clock.
+struct SharedLock {
+    clock: Stepped,
+    hold: Duration,
+    conn: Connection,
+}
+
+impl SharedLock {
+    fn take(ledger: &Path, hold: Duration) -> Rc<Self> {
+        let conn = Connection::open(ledger).unwrap();
+        conn.execute_batch("BEGIN; SELECT count(*) FROM sqlite_master;")
+            .unwrap();
+        let clock = Stepped::new();
+        Rc::new(Self { clock, hold, conn })
+    }
+}
+
+impl Watch for SharedLock {
+    fn now(&self) -> Instant {
+        self.clock.now()
+    }
+
+    fn pause(&self, span: Duration) {
+        self.clock.pause(span);
+        if self.clock.elapsed() == self.hold {
+            self.conn.execute_batch("ROLLBACK").unwrap();
+        }
+    }
 }
 
 type Operation<'a> = Box<dyn FnOnce() -> Result<(), LedgerError> + 'a>;
@@ -534,18 +545,16 @@ fn run_beside_a_shared_lock((label, prepare): Prepared, outlasts: bool) {
     };
     let hold = if outlasts { 2 * WRITER_WAIT } else { HOLD };
     let operation = prepare(&site);
-    let started = Instant::now();
-    let holder = hold_shared_lock(&site.ledger, hold);
+    let lock = SharedLock::take(&site.ledger, hold);
+    let installed = install(Rc::clone(&lock) as Rc<dyn Watch>);
     let result = operation();
-    let waited = started.elapsed();
-    holder.join().unwrap();
+    drop(installed);
     if outlasts {
         assert_locked(result);
-        assert_one_wait(waited);
     } else {
         assert!(result.is_ok(), "{label}: {result:?}");
-        assert!(waited >= HOLD, "{label}: {waited:?}");
     }
+    assert_eq!(lock.clock.elapsed(), hold.min(WRITER_WAIT), "{label}");
 }
 
 #[test]
@@ -702,10 +711,12 @@ fn upgrade_of_a_write_ahead_log_that_another_connection_uses_is_refused_unchange
         })
     };
     assert_eq!(count().unwrap(), 2);
-    let started = Instant::now();
+    let clock = Rc::new(Stepped::new());
+    let installed = install(Rc::clone(&clock) as Rc<dyn Watch>);
     let refused = upgrade(&site);
+    drop(installed);
     assert_locked(refused);
-    assert!(started.elapsed() < 2 * WRITER_WAIT, "at most one wait");
+    assert_eq!(clock.elapsed(), Duration::ZERO, "SQLite refuses at once");
     assert_eq!(count().unwrap(), 2);
     drop(other);
     upgrade(&site).unwrap();

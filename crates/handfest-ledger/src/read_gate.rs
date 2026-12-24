@@ -429,16 +429,17 @@ fn decide<T>(
     }
 }
 
-/// Lets a test watch the calls that its own thread makes, and keep their time.
+/// Lets a test watch the calls that its own thread makes, and keep their time. The lock wait of
+/// writable handles keeps the same time.
 #[cfg(test)]
-mod watched {
+pub(crate) mod watched {
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
     use super::ReadCaller;
 
-    pub(super) trait Watch {
+    pub(crate) trait Watch {
         /// A call enters the gate. This thread holds no lock of the ledger here.
         fn entered(&self, _caller: ReadCaller) {}
 
@@ -472,7 +473,7 @@ mod watched {
         Installed(())
     }
 
-    pub(super) fn current() -> Option<Rc<dyn Watch>> {
+    pub(crate) fn current() -> Option<Rc<dyn Watch>> {
         WATCH.with_borrow(Clone::clone)
     }
 }

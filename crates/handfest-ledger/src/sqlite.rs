@@ -587,18 +587,26 @@ impl<A: RevocationAuthenticator> TransactionalLedger for SqliteLedger<A> {
 /// Busy handler of writable handles. SQLite's own timeout handler sleeps up to 100 ms between
 /// attempts, so it can miss every moment at which a busy ledger is free.
 fn wait_for_lock(earlier_attempts: i32) -> bool {
+    #[cfg(test)]
+    if let Some(watch) = crate::read_gate::watched::current() {
+        return keeps_waiting(earlier_attempts, watch.now(), |span| watch.pause(span));
+    }
+    keeps_waiting(earlier_attempts, Instant::now(), std::thread::sleep)
+}
+
+fn keeps_waiting(earlier_attempts: i32, now: Instant, pause: impl FnOnce(Duration)) -> bool {
     thread_local! {
         static WAIT_START: Cell<Option<Instant>> = const { Cell::new(None) };
     }
     let start = WAIT_START
         .get()
         .filter(|_| earlier_attempts > 0)
-        .unwrap_or_else(Instant::now);
+        .unwrap_or(now);
     WAIT_START.set(Some(start));
-    if start.elapsed() >= LOCK_WAIT {
+    if now.duration_since(start) >= LOCK_WAIT {
         return false;
     }
-    std::thread::sleep(LOCK_POLL_INTERVAL);
+    pause(LOCK_POLL_INTERVAL);
     true
 }
 
