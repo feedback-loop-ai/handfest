@@ -155,7 +155,7 @@ The IDs below are the planned table. The pages name them, and a missing one fail
 | Parts | `read.code`, `read.headers`, `read.body`, `read.preview`, `read.code-only`, `read.headers-only`, `read.body-only` |
 | Denials, each with its control | `deny.root-unowned`, `deny.root-other-owner`, `deny.actor`, `deny.mailbox`, `deny.widened-child`, `deny.envelope`, `deny.revoked`, `deny.expired`, `deny.calls`, `deny.ledger-fault` |
 | Codes | `code.none` (unknown message, no code, link, stretch of text, 3, 13), `code.bounds` (4, 12), `code.form` (a hyphen and a blank at an accepted length) |
-| Lists | `list.code-only`, `list.headers`, `list.other-field`, `list.pages`, `list.cursor-foreign`, `list.bounds`, `list.unknown-folder`, `search.code`, `search.hidden-text`, `search.other-parts` |
+| Lists | `list.code-only`, `list.headers`, `list.other-field`, `list.other-folder`, `list.pages`, `list.cursor-foreign`, `list.bounds`, `list.unknown-folder`, `search.code`, `search.hidden-text`, `search.other-parts` |
 | Paired | `paired.reads.a`, `paired.reads.b`, `paired.lists.a`, `paired.lists.b`, `paired.waits.a`, `paired.waits.b` |
 | Identity | `id.domain-case`, `id.local-case`, `id.subaddress`, `id.trailing-dot`, `id.blank`, `id.percent`, `id.literal`, `id.quoted`, `id.unicode`, `id.idn-ascii`, `id.alias`, `id.unknown`, `id.other-tenant`, `id.names`, `id.grant-address`, `id.grant-other-id`, `id.directory` |
 | Facts | `fact.F.read`, `fact.F.list`, `fact.F.wait` for each `F` of `missing`, `unknown`, `unverified`, `stale`, `producer`, `other-message`, `condition`; `fact.fresh` (`read_seconds_ago` 29) |

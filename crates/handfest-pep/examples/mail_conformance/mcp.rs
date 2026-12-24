@@ -64,6 +64,20 @@ struct WatchArguments {
     part: Part,
 }
 
+/// The name of the tool, which must be written as a text. The reader of [`Call`] alone also takes an
+/// object with the name as its one member.
+#[derive(Deserialize)]
+struct Named {
+    #[serde(rename = "params")]
+    _params: Tool,
+}
+
+#[derive(Deserialize)]
+struct Tool {
+    #[serde(rename = "name")]
+    _name: String,
+}
+
 /// The one member that a badly formed message is still read for, so that its caller can tell which
 /// request was refused.
 #[derive(Deserialize)]
@@ -121,7 +135,9 @@ impl Adapter for Mcp {
             let id = serde_json::from_str::<Object<IdAlone>>(input);
             return (id.ok().map(|Object(message)| message.id), None);
         };
-        let is_call = message.jsonrpc == "2.0" && message.method == "tools/call";
+        let is_call = message.jsonrpc == "2.0"
+            && message.method == "tools/call"
+            && serde_json::from_str::<Named>(input).is_ok();
         let operation = is_call.then(|| operation(message.params.0));
         (Some(message.id), operation)
     }

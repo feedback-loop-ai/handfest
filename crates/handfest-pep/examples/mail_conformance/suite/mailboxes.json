@@ -9,7 +9,7 @@
     {"address": "helpdesk@example.org", "target": "m-alpha"},
     {"address": "pilot.alias@example.net", "target": "m-bravo"}
   ],
-  "folders": ["archive", "inbox"],
+  "folders": ["archive", "inbox", "inbox-old"],
   "worlds": {
     "first": {
       "m-alpha": [

@@ -165,11 +165,14 @@ fn an_unknown_member_or_operation_is_refused_at_every_level_of_rest() {
         post(&list, r#"{"fields":["code"],"limit":-1}"#),
         post(&list, r#"{"fields":["subject"],"limit":2}"#),
         post(&list, r#"{"fields":["code"]}"#),
+        post(&list, r#"{"fields":[{"code":null}],"limit":2}"#),
+        post(&list, r#"{"fields":"code","limit":2}"#),
         post(&list, r#"{"fields":["code"],"limit":2} true"#),
         post(&list, ""),
         post(&wait, r#"["code"]"#),
         post(&wait, r#"{"part":"code","caller":"reader"}"#),
         post(&wait, r#"{"part":"ref"}"#),
+        post(&wait, r#"{"part":{"code":null}}"#),
         // A query, a body where none belongs, another method, and other routes.
         get(&format!("{path}?part=body")),
         post(&format!("{list}?limit=2"), accepted),
@@ -229,6 +232,12 @@ fn an_unknown_member_or_operation_is_refused_at_every_level_of_mcp() {
         change(r#""part""#, r#""part":"code","part""#),
         change(r#""part":"code""#, r#""part":"subject""#),
         change(r#","part":"code""#, ""),
+        change(r#""part":"code""#, r#""part":{"code":null}"#),
+        change(r#""name":"mail_read""#, r#""name":{"mail_read":null}"#),
+        call(
+            "mail_list",
+            r#"{"address":"pilot@example.org","folder":"inbox","fields":[{"code":null}],"limit":2}"#,
+        ),
         call(
             "mail_read",
             r#"["pilot@example.org","inbox","some-message","code"]"#,

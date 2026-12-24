@@ -29,7 +29,7 @@ A message states `id`, `folder` (in a world; one that arrives gets it from its s
 | `code` | `code`, if it is 4 to 12 ASCII letters and digits. Otherwise the message has no code |
 | `headers` | Four lines, joined by one line feed and with none at the end: `From: <sender_name> <<sender>>`, `To: <recipient_name> <<recipient address>>`, `Subject: <subject>`, `Date: <date>`. The inner pair of `<` and `>` around each address is written |
 | `body` | `body` |
-| `preview` | The first 32 characters of `body` |
+| `preview` | The first 32 characters of `body`. A character is one Unicode scalar value, and neither a byte nor a UTF-16 unit |
 | `ref` | `id`. A list alone has this field |
 
 The fact `message.from.domain` is what follows `@` in `sender`, and `message.auth.dmarc` is `dmarc`.

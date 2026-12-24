@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Three independent reviews of the joined tree, at `426e28ce`, at `bd9d1da2` and at `32fe68fd`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Four independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd` and `359e8f84`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -245,10 +245,13 @@ Three independent reviews of the joined tree, at `426e28ce`, at `bd9d1da2` and a
 | The suite page did not say that a message without any visible part is hidden as a whole, and gave a wrong reason for equal blinding values | `mail-conformance.md` |
 | No case showed that a search compares exact bytes | `search.code` also asks in lower case |
 | The operator then changed the server and the adapters in 152 small ways, one at a time. 140 of these built, and 13 went unnoticed. Eight of the 13 showed five gaps: searches of headers, text and references; a search over two fields; a code of an accepted length with a hyphen or a blank; an ending that a new registration finds; and three characters of the address form | `search.other-parts`, `code.form`, `wait.end-found-late` and one more accepted address in `identity.rs` |
+| Both adapters took an object with the word as its one member, as in `{"code":null}`, for a part, a field or a tool name. It gave the operation that the word gives | A word must be a JSON text. `adapters.rs` asks for each |
+| No folder name began with the name of another one, so a server that finds the messages of a folder by a name prefix passed | The folder `inbox-old` and `list.other-folder` |
+| Every published text was ASCII, so a server that cuts a preview by bytes passed | `push.preview` holds other characters, and the format page says what a character is |
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 113 cases with 618 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 114 cases with 622 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 

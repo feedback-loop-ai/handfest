@@ -13,7 +13,7 @@ use serde::ser::{Serialize, SerializeMap, Serializer};
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize,
 )]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", try_from = "String")]
 pub(crate) enum Part {
     Code,
     Headers,
@@ -21,15 +21,52 @@ pub(crate) enum Part {
     Preview,
 }
 
+impl Part {
+    pub(crate) fn named(word: &str) -> Option<Self> {
+        match word {
+            "code" => Some(Self::Code),
+            "headers" => Some(Self::Headers),
+            "body" => Some(Self::Body),
+            "preview" => Some(Self::Preview),
+            _ => None,
+        }
+    }
+}
+
+/// A word must be written as a JSON text. A derived reader alone also takes an object with the word
+/// as its one member.
+impl TryFrom<String> for Part {
+    type Error = &'static str;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        Self::named(&word).ok_or("no such part")
+    }
+}
+
 /// What a list can show of a message. `Ref` is its opaque reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", try_from = "String")]
 pub(crate) enum Field {
     Code,
     Headers,
     Body,
     Preview,
     Ref,
+}
+
+impl TryFrom<String> for Field {
+    type Error = &'static str;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        Ok(match Part::named(&word) {
+            Some(Part::Code) => Self::Code,
+            Some(Part::Headers) => Self::Headers,
+            Some(Part::Body) => Self::Body,
+            Some(Part::Preview) => Self::Preview,
+            None if word == "ref" => Self::Ref,
+            None => return Err("no such field"),
+        })
+    }
 }
 
 /// Every value is as the request wrote it, and untrusted.

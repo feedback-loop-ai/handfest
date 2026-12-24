@@ -84,7 +84,7 @@ fn operation(request: &Request) -> Option<Operation> {
             address,
             folder,
             message: (*message).to_string(),
-            part: part_named(part)?,
+            part: Part::named(part)?,
         }),
         ("POST", ["list"], Some(body)) => {
             let Object(body) = serde_json::from_str::<Object<ListBody>>(body).ok()?;
@@ -113,16 +113,6 @@ fn operation(request: &Request) -> Option<Operation> {
                 }
             })
         }
-        _ => None,
-    }
-}
-
-fn part_named(word: &str) -> Option<Part> {
-    match word {
-        "code" => Some(Part::Code),
-        "headers" => Some(Part::Headers),
-        "body" => Some(Part::Body),
-        "preview" => Some(Part::Preview),
         _ => None,
     }
 }
