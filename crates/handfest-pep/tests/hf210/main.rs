@@ -10,6 +10,8 @@ mod approval;
 mod codec;
 #[path = "../../examples/draft_send/draft.rs"]
 mod draft;
+#[path = "../../examples/draft_send/flow.rs"]
+mod flow;
 #[path = "../../examples/draft_send/host.rs"]
 mod host;
 #[path = "../../examples/draft_send/outbox.rs"]
@@ -18,6 +20,8 @@ mod outbox;
 mod outcome;
 #[path = "../../examples/draft_send/proposal.rs"]
 mod proposal;
+#[path = "../../examples/draft_send/provider.rs"]
+mod provider;
 #[path = "../../examples/draft_send/review.rs"]
 mod review;
 
@@ -25,6 +29,7 @@ mod approval_cases;
 mod change_cases;
 mod dispatch_cases;
 mod draft_cases;
+mod example_cases;
 mod fake_provider;
 mod leak_cases;
 mod provider_cases;
