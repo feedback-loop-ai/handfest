@@ -198,9 +198,20 @@ impl ReadGate {
         conn: &'c Connection,
         caller: ReadCaller,
     ) -> Result<Transaction<'c>, LedgerError> {
-        self.begin_with(conn, caller, &SYSTEM_TIMING, |shared_held| {
-            self.source.writer_of(self.file, shared_held)
-        })
+        let begin = |timing: &Timing<'_>| {
+            self.begin_with(conn, caller, timing, |shared_held| {
+                self.source.writer_of(self.file, shared_held)
+            })
+        };
+        #[cfg(test)]
+        if let Some(watch) = watched::current() {
+            watch.entered(caller);
+            return begin(&Timing {
+                now: &|| watch.now(),
+                pause: &|span| watch.pause(span),
+            });
+        }
+        begin(&SYSTEM_TIMING)
     }
 
     fn begin_with<'c>(
@@ -418,9 +429,61 @@ fn decide<T>(
     }
 }
 
+/// Lets a test watch the calls that its own thread makes, and keep their time.
+#[cfg(test)]
+mod watched {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use super::ReadCaller;
+
+    pub(super) trait Watch {
+        /// A call enters the gate. This thread holds no lock of the ledger here.
+        fn entered(&self, _caller: ReadCaller) {}
+
+        fn now(&self) -> Instant {
+            Instant::now()
+        }
+
+        /// A pass was refused, and the call waits for `span` before the next one.
+        fn pause(&self, span: Duration) {
+            std::thread::sleep(span);
+        }
+    }
+
+    thread_local! {
+        static WATCH: RefCell<Option<Rc<dyn Watch>>> = const { RefCell::new(None) };
+    }
+
+    /// Ends the watch when it drops.
+    pub(super) struct Installed(());
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            WATCH.set(None);
+        }
+    }
+
+    #[must_use]
+    pub(super) fn install(watch: Rc<dyn Watch>) -> Installed {
+        let earlier = WATCH.replace(Some(watch));
+        assert!(earlier.is_none(), "one watch at a time");
+        Installed(())
+    }
+
+    pub(super) fn current() -> Option<Rc<dyn Watch>> {
+        WATCH.with_borrow(Clone::clone)
+    }
+}
+
 #[cfg(test)]
 #[path = "read_gate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "read_rounds_tests.rs"]
+mod rounds_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "read_gate_v2_tests.rs"]

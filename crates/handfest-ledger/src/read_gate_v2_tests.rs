@@ -5,13 +5,14 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use super::tests::linux::proven;
+use super::watched::{install, Watch};
 use super::WRITER_WAIT;
 use crate::lock_probe_test_util::{assert_cross_process_lock, LockProbeMode};
 use crate::log_files::faults::{self, Step};
@@ -28,6 +29,8 @@ use crate::{
 
 /// Long enough to tell a reader that waits from one that does not.
 const HOLD: Duration = Duration::from_millis(400);
+/// Ends a fixture whose reader never comes. Nothing is judged by it.
+const HANG: Duration = Duration::from_secs(60);
 /// The revocations of the v1 fixture, which holds no receipt.
 const V1_RECORDS: usize = 2;
 
@@ -45,39 +48,131 @@ fn open_reader(ledger: &Path) -> Result<SqliteLedger<UnverifiedStandIn>, LedgerE
         .map(|reader| reader.with_revocation_authenticator(UnverifiedStandIn))
 }
 
-/// A new open and an open reader, each on a thread of its own.
-struct Readers(Vec<JoinHandle<(Reading, Duration)>>);
+/// The clock of readers beside a writer that the fixture holds. It stands at `start` until a reader
+/// makes its first pause, then at `start + HOLD`, and goes on from there once the writer is done.
+struct HeldClock {
+    start: Instant,
+    released: OnceLock<Instant>,
+}
+
+/// One reader's view of that clock.
+struct HeldReader {
+    clock: Arc<HeldClock>,
+    first_pause: Cell<Option<mpsc::Sender<()>>>,
+    has_paused: Cell<bool>,
+}
+
+impl Watch for HeldReader {
+    fn now(&self) -> Instant {
+        if !self.has_paused.get() {
+            return self.clock.start;
+        }
+        let since = self.clock.released.get().map(Instant::elapsed);
+        self.clock.start + HOLD + since.unwrap_or_default()
+    }
+
+    fn pause(&self, span: Duration) {
+        self.has_paused.set(true);
+        if let Some(observer) = self.first_pause.take() {
+            let _ = observer.send(());
+        }
+        std::thread::sleep(span);
+    }
+}
+
+/// Counts the pauses of this thread's calls.
+#[derive(Default)]
+struct Pauses(Cell<u32>);
+
+impl Watch for Pauses {
+    fn pause(&self, span: Duration) {
+        self.0.set(self.0.get() + 1);
+        std::thread::sleep(span);
+    }
+}
+
+type BoxedRead = Box<dyn FnOnce() -> Reading + Send>;
+
+/// A new open and an open reader.
+fn reads(ledger: &Path, open: Option<SqliteLedger<UnverifiedStandIn>>) -> Vec<BoxedRead> {
+    let ledger = ledger.to_path_buf();
+    let mut reads: Vec<BoxedRead> = vec![Box::new(move || read(&open_reader(&ledger)?))];
+    if let Some(open) = open {
+        reads.push(Box::new(move || read(&open)));
+    }
+    reads
+}
+
+/// [`reads`], each on a thread of its own.
+struct Readers {
+    threads: Vec<JoinHandle<(Reading, Duration)>>,
+    /// Readers on the system clock have none.
+    clock: Option<Arc<HeldClock>>,
+}
 
 impl Readers {
+    /// Readers that measure their wait on the system clock.
     fn start(ledger: &Path, open: Option<SqliteLedger<UnverifiedStandIn>>) -> Self {
-        let ledger = ledger.to_path_buf();
-        let timed = |read: Box<dyn FnOnce() -> Reading + Send>| {
-            let (starting, has_started) = mpsc::channel();
-            let reader = std::thread::spawn(move || {
+        let timed = |read: BoxedRead| {
+            std::thread::spawn(move || {
                 let started = Instant::now();
-                starting.send(()).unwrap();
                 (read(), started.elapsed())
-            });
-            // A hold that begins after this lies within the reader's own time.
-            has_started.recv().unwrap();
-            reader
+            })
         };
-        let mut readers = vec![timed(Box::new(move || read(&open_reader(&ledger)?)))];
-        if let Some(open) = open {
-            readers.push(timed(Box::new(move || read(&open))));
+        Self {
+            threads: reads(ledger, open).into_iter().map(timed).collect(),
+            clock: None,
         }
-        Self(readers)
     }
 
-    fn assert_waiting(&self) {
-        std::thread::sleep(HOLD);
-        for reader in &self.0 {
+    /// Readers on a held clock, once each of them has made its first pause.
+    #[track_caller]
+    fn waiting(ledger: &Path, open: Option<SqliteLedger<UnverifiedStandIn>>) -> Self {
+        let clock = Arc::new(HeldClock {
+            start: Instant::now(),
+            released: OnceLock::new(),
+        });
+        let (mut threads, mut pauses) = (Vec::new(), Vec::new());
+        for read in reads(ledger, open) {
+            let (first_pause, paused) = mpsc::channel();
+            let clock = Arc::clone(&clock);
+            pauses.push(paused);
+            threads.push(std::thread::spawn(move || {
+                let start = clock.start;
+                let watch = Rc::new(HeldReader {
+                    clock,
+                    first_pause: Cell::new(Some(first_pause)),
+                    has_paused: Cell::new(false),
+                });
+                let _installed = install(Rc::clone(&watch) as Rc<dyn Watch>);
+                let reading = read();
+                (reading, watch.now() - start)
+            }));
+        }
+        let clock = Some(clock);
+        let readers = Self { threads, clock };
+        for paused in pauses {
+            // A reader that ends without a pause drops its sender, which ends this at once.
+            let paused = paused.recv_timeout(HANG);
+            assert_eq!(paused, Ok(()), "the reader must wait");
+        }
+        for reader in &readers.threads {
             assert!(!reader.is_finished(), "the reader must wait");
         }
+        readers
     }
 
-    fn results(self) -> Vec<(Reading, Duration)> {
-        let results = self.0.into_iter().map(|reader| reader.join().unwrap());
+    /// The writer is done, or the test has failed: the readers' time goes on.
+    fn release(&self) {
+        if let Some(clock) = &self.clock {
+            clock.released.get_or_init(Instant::now);
+        }
+    }
+
+    fn results(mut self) -> Vec<(Reading, Duration)> {
+        self.release();
+        let threads = std::mem::take(&mut self.threads);
+        let results = threads.into_iter().map(|reader| reader.join().unwrap());
         results.collect()
     }
 
@@ -97,6 +192,16 @@ impl Readers {
                 "{reading:?}"
             );
             assert_bound(waited);
+        }
+    }
+}
+
+/// After a failed assertion the readers still end, at the latest with the 5 s wait.
+impl Drop for Readers {
+    fn drop(&mut self) {
+        self.release();
+        for reader in self.threads.drain(..) {
+            let _ = reader.join();
         }
     }
 }
@@ -136,9 +241,7 @@ fn readers_at(
     let slot = Rc::new(Cell::new(None));
     let (ledger, filled) = (ledger.to_path_buf(), Rc::clone(&slot));
     faults::visit_at(step, move || {
-        let readers = Readers::start(&ledger, open);
-        readers.assert_waiting();
-        filled.set(Some(readers));
+        filled.set(Some(Readers::waiting(&ledger, open)));
     });
     slot
 }
@@ -289,9 +392,7 @@ fn a_failed_commit_is_read_back_under_the_registry_and_the_lock() {
     let (ledger, filled) = (site.ledger.clone(), Rc::clone(&slot));
     faults::visit_at(Step::ReadBack, move || {
         assert_eq!(active_writer_count(), 2, "both handles are registered");
-        let readers = Readers::start(&ledger, Some(open));
-        readers.assert_waiting();
-        filled.set(Some(readers));
+        filled.set(Some(Readers::waiting(&ledger, Some(open))));
     });
     let failed = permit(&mut writer, 1).map(|_| ());
     faults::clear();
@@ -554,10 +655,12 @@ fn journal_of_a_writer_killed_after_its_commit_hides_nothing() {
     // The lock mode that outlasts a commit zeroes the journal and does not delete it.
     assert_eq!(kill_at(&site, Step::MarkRename, "permit"), 0);
     for reader in [reader, open_reader(&site.ledger).unwrap()] {
-        let started = Instant::now();
+        let pauses = Rc::new(Pauses::default());
+        let watched = install(Rc::clone(&pauses) as Rc<dyn Watch>);
         let (snapshot, files) =
             audit_snapshot_with_checkpoint_path(&reader, None, &site.log).unwrap();
-        assert!(started.elapsed() < super::RECOVERY_GRACE);
+        drop(watched);
+        assert_eq!(pauses.0.get(), 0, "must not wait");
         assert_eq!(snapshot.verified_receipts, 2);
         assert_eq!(files.unpublished.unwrap().in_ledger, Some(true));
     }

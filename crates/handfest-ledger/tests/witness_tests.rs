@@ -25,11 +25,18 @@ use handfest_ledger::{
     WitnessRegistry, CHECKPOINT_DIGEST_DOMAIN_PREFIX, EMPTY_RECEIPT_TIP_HASH,
 };
 use tempfile::TempDir;
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+#[path = "support/contention.rs"]
+mod contention;
 #[path = "support/recording_witness.rs"]
 mod recording_witness;
 use recording_witness::RecordingWitness;
 
 use common::{forge_record, unprotected_refusal, v1_checkpoint, UnverifiedStandIn};
+use contention::Meeting;
 
 const NOW: i64 = 1_764_000_000;
 
@@ -1080,7 +1087,7 @@ impl CheckpointWitness for SyncMockWitness {
 
 #[test]
 fn concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader_audit() {
-    use std::sync::{Arc, Barrier};
+    use std::sync::Arc;
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("concurrent.sqlite");
     let _ = SqliteLedger::open(&db_path).unwrap();
@@ -1096,12 +1103,15 @@ fn concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader
     seed.evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW)
         .unwrap();
     drop(seed);
-    let barrier = Arc::new(Barrier::new(4));
+    let barrier = Arc::new(Meeting::of(4));
+    // A writer waits behind the two others of its step at most.
+    let next_step = Arc::new(Meeting::of(3));
     let mut handles = Vec::new();
     for tid in 0..3u64 {
         let db = db_path.clone();
         let sc = sidecar.clone();
         let bar = Arc::clone(&barrier);
+        let next = Arc::clone(&next_step);
         handles.push(std::thread::spawn(move || {
             let (c, r, _, _) = fixture_chain_and_req();
             let mut writer = AnchoredLedger::with_checkpoint_file(
@@ -1113,6 +1123,7 @@ fn concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader
             .unwrap();
             bar.wait();
             for step in 0..3u64 {
+                next.wait();
                 let ts = NOW + 10 + i64::try_from(tid * 10 + step).unwrap();
                 let (v, _) = writer
                     .evaluate_and_record(&c, &r, &VerifiedFacts::new(), ts)

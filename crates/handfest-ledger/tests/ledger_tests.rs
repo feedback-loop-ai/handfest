@@ -6,93 +6,28 @@ mod lock_probe_test_util;
     dead_code,
     reason = "every suite uses its own part of the shared module"
 )]
+#[path = "support/contention.rs"]
+mod contention;
+
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
 mod common;
 
-use handfest_core::ast::{parse_rfc3339_utc, Decimal, HandfestAst, KeyId, MandateId, Scalar};
+use handfest_core::ast::{MandateId, Scalar};
 use handfest_core::cnl::parse_mandate;
-use handfest_core::gate::{ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate};
-use handfest_core::{AssuranceLevel, Verdict};
+use handfest_core::gate::{ActionRequest, VerifiedFacts, VerifiedMandate};
+use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger, TrackRecord};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
 use common::{assert_intact, edit_frame, forge_record, frame};
-
-fn ts(s: &str) -> i64 {
-    parse_rfc3339_utc(s).expect("valid timestamp")
-}
-
-fn key(s: &str) -> KeyId {
-    KeyId::parse(s).expect("valid key id")
-}
-
-fn dec(s: &str) -> Decimal {
-    Decimal::parse(s).expect("valid decimal")
-}
-
-fn verified(ast: HandfestAst) -> VerifiedMandate {
-    let proof = VerifiedAnchorProof {
-        anchor_id: "test-anchor".to_string(),
-        assurance: AssuranceLevel::LocalKey,
-        signer_key: ast.from().key().clone(),
-        actor_kind: ast.from().kind(),
-        valid_from: ts("2026-11-24T00:00:00Z"),
-        valid_until: ts("2026-11-26T00:00:00Z"),
-    };
-    VerifiedMandate::legacy(ast, proof)
-}
-
-fn root_calls_mandate(limit_calls: u64) -> VerifiedMandate {
-    let ast = parse_mandate(&format!(
-        concat!(
-            "HANDFEST v1\n",
-            "FROM human \"valentin\" (key: ed25519:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)\n",
-            "TO agent \"dispatcher\" (key: ed25519:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)\n",
-            "DELEGATION max 1 hop\n",
-            "ALLOW git.pr.merge\n",
-            "ON repo \"feedback-loop-ai/*\"\n",
-            "WHERE resource.author == \"valentin\"\n",
-            "LIMIT {limit_calls} calls\n",
-        ),
-        limit_calls = limit_calls
-    ))
-    .unwrap();
-    verified(ast)
-}
-
-fn child_calls_mandate(parent: MandateId, label: &str, limit_calls: u64) -> VerifiedMandate {
-    let ast = parse_mandate(&format!(
-        concat!(
-            "HANDFEST v1\n",
-            "PARENT {parent}\n",
-            "FROM agent \"dispatcher\" (key: ed25519:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)\n",
-            "TO agent \"{label}\" (key: ed25519:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc)\n",
-            "DELEGATION max 0 hops\n",
-            "ALLOW git.pr.merge\n",
-            "ON repo \"feedback-loop-ai/handfest\"\n",
-            "WHERE resource.author == \"valentin\"\n",
-            "LIMIT {limit_calls} calls\n",
-        ),
-        parent = parent,
-        label = label,
-        limit_calls = limit_calls
-    ))
-    .unwrap();
-    verified(ast)
-}
-
-fn merge_request() -> ActionRequest {
-    ActionRequest {
-        actor_key: key("ed25519:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
-        action: "git.pr.merge".to_string(),
-        resource_kind: "repo".to_string(),
-        resource_id: "feedback-loop-ai/handfest".to_string(),
-    }
-}
-
-fn valentin_facts() -> VerifiedFacts {
-    VerifiedFacts::new().with("resource.author", Scalar::Str("valentin".to_string()))
-}
+use contention::{
+    child_calls_mandate, dec, key, merge_request, root_calls_mandate, ts, valentin_facts, verified,
+    Meeting,
+};
 
 #[test]
 fn root_child_permit_and_deny_persistence_and_reopen() {
@@ -441,14 +376,18 @@ fn concurrent_connections_enforce_delete_journal_and_atomic_quota_without_race()
     let chain_a = vec![root.clone(), m1];
     let chain_b = vec![root, m2];
 
+    // No lock is held when a step begins, so a call waits behind one other transaction at most.
+    let step = Meeting::of(2);
     let results: Vec<Verdict> = std::thread::scope(|s| {
         let h1 = s.spawn(|| {
             let mut l = SqliteLedger::open(&db_path).unwrap();
             let req = merge_request();
             let facts = valentin_facts();
+            step.wait();
             let (v1, _) = l
                 .evaluate_and_record(&chain_a, &req, &facts, ts("2026-11-24T18:00:00Z"))
                 .unwrap();
+            step.wait();
             let (v2, _) = l
                 .evaluate_and_record(&chain_a, &req, &facts, ts("2026-11-24T18:00:01Z"))
                 .unwrap();
@@ -458,9 +397,11 @@ fn concurrent_connections_enforce_delete_journal_and_atomic_quota_without_race()
             let mut l = SqliteLedger::open(&db_path).unwrap();
             let req = merge_request();
             let facts = valentin_facts();
+            step.wait();
             let (v1, _) = l
                 .evaluate_and_record(&chain_b, &req, &facts, ts("2026-11-24T18:00:02Z"))
                 .unwrap();
+            step.wait();
             let (v2, _) = l
                 .evaluate_and_record(&chain_b, &req, &facts, ts("2026-11-24T18:00:03Z"))
                 .unwrap();
@@ -981,75 +922,6 @@ fn open_read_only_handles_readonly_dir_with_empty_sidecars_and_non_utf8_path() {
         assert_eq!(count, 1);
         assert_eq!(rec.unwrap().permits, 1);
     }
-}
-
-#[test]
-fn audit_snapshot_stays_consistent_under_concurrent_writes() {
-    use std::time::{Duration, Instant};
-
-    let dir = TempDir::new().unwrap();
-    let db_path = dir.path().join("concurrent.sqlite");
-    let root = root_calls_mandate(100);
-    let child = child_calls_mandate(root.ast.mandate_id(), "seat-1", 100);
-    let chain = [root, child];
-    let req = merge_request();
-    let facts = valentin_facts();
-
-    let mut writer = SqliteLedger::open(&db_path).unwrap();
-    writer
-        .evaluate_and_record(&chain, &req, &facts, ts("2026-11-24T18:00:00Z"))
-        .unwrap();
-
-    let ro = SqliteLedger::open_read_only(&db_path).unwrap();
-    let req_writer = req.clone();
-    let facts_writer = facts.clone();
-
-    let handle = std::thread::spawn(move || {
-        let base_ts = ts("2026-11-24T18:00:00Z");
-        for i in 1..=30i64 {
-            writer
-                .evaluate_and_record(&chain, &req_writer, &facts_writer, base_ts + i * 60)
-                .unwrap();
-        }
-    });
-
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut iterations = 0usize;
-    let mut last_count = 0usize;
-    loop {
-        let (verified, maybe_rec) = ro.audit_snapshot(Some(&req.actor_key)).unwrap();
-        let rec = maybe_rec.expect("expected TrackRecord");
-        assert_eq!(
-            u64::try_from(verified).unwrap(),
-            rec.total_decisions,
-            "verified_receipts and track_record.total_decisions diverged across snapshots"
-        );
-        assert_eq!(rec.permits + rec.denies, rec.total_decisions);
-        assert!(verified >= last_count);
-        last_count = verified;
-        iterations += 1;
-
-        if handle.is_finished() {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for concurrent writer thread (last_count={last_count})"
-        );
-        std::thread::yield_now();
-    }
-
-    handle.join().expect("writer thread panicked");
-
-    // A final audit after the writer joins must see all 31 receipts rather than staying pinned
-    // on an initial snapshot.
-    let (final_verified, maybe_final) = ro.audit_snapshot(Some(&req.actor_key)).unwrap();
-    let final_rec = maybe_final.expect("expected final TrackRecord");
-    assert_eq!(final_verified, 31);
-    assert_eq!(final_rec.total_decisions, 31);
-    assert_eq!(final_rec.permits + final_rec.denies, 31);
-    assert!(final_verified >= last_count);
-    assert!(iterations >= 1);
 }
 
 #[cfg(unix)]

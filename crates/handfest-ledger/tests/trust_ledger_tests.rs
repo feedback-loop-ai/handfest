@@ -9,12 +9,18 @@
 )]
 mod common;
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+#[path = "support/contention.rs"]
+mod contention;
+
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Barrier;
 use std::thread;
 
 use handfest_core::ast::{
@@ -43,6 +49,7 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use common::UnverifiedStandIn;
+use contention::Meeting;
 
 const ALICE: u8 = 0xa1;
 const BOB: u8 = 0xb2;
@@ -744,9 +751,31 @@ fn hf108_ledger_revocation_refused() {
     }
 }
 
+fn attempt_at(
+    start: &Meeting,
+    db: &Path,
+    chain: &[VerifiedMandate],
+    binding: &TrustBinding,
+) -> TrustRuling {
+    let mut ledger = SqliteLedger::open(db).unwrap();
+    let (request, facts) = (request(), facts());
+    let eval = AtomicEvalRequest {
+        chain,
+        request: &request,
+        facts: &facts,
+        extra_revocations: &RevocationSnapshot::new(),
+        now: NOW,
+    };
+    start.wait();
+    let ruling = ledger.evaluate_and_record_with_trust(eval, binding);
+    ruling.expect("every attempt gets a decision")
+}
+
 #[test]
 fn hf108_concurrent_mixed_chains_charge_one_permit() {
-    const THREADS_PER_LEAF: usize = 4;
+    const WAVES: usize = 2;
+    const THREADS_PER_LEAF: usize = 2;
+    const ATTEMPTS: usize = WAVES * 2 * THREADS_PER_LEAF;
     let root = grant(None, ALICE, actor(ActorKind::Human, BOB), 1, "acme/*");
     let to = || actor(ActorKind::Agent, AGENT);
     let meeting = with_presence(&grant(Some(&root), BOB, to(), 1, "acme/*"));
@@ -763,29 +792,21 @@ fn hf108_concurrent_mixed_chains_charge_one_permit() {
     for _ in 0..5 {
         let rig = Rig::new(None);
         let (db, binding) = (&rig.db, &presence_at_leaf());
-        let start = &Barrier::new(2 * THREADS_PER_LEAF);
-        let rulings: Vec<(bool, TrustRuling)> = thread::scope(|scope| {
-            let attempts: Vec<_> = (0..2 * THREADS_PER_LEAF)
-                .map(|n| {
-                    let chain = &chains[n % 2];
-                    scope.spawn(move || {
-                        let mut ledger = SqliteLedger::open(db).unwrap();
-                        let (request, facts) = (request(), facts());
-                        let eval = AtomicEvalRequest {
-                            chain,
-                            request: &request,
-                            facts: &facts,
-                            extra_revocations: &RevocationSnapshot::new(),
-                            now: NOW,
-                        };
-                        start.wait();
-                        let ruling = ledger.evaluate_and_record_with_trust(eval, binding);
-                        (n % 2 == 0, ruling.expect("every attempt gets a decision"))
+        let start = &Meeting::of(2 * THREADS_PER_LEAF);
+        // A call waits behind the three others of its wave at most.
+        let wave = |_| {
+            thread::scope(|scope| {
+                let attempts: Vec<_> = (0..2 * THREADS_PER_LEAF)
+                    .map(|n| {
+                        let chain = &chains[n % 2];
+                        scope.spawn(move || (n % 2 == 0, attempt_at(start, db, chain, binding)))
                     })
-                })
-                .collect();
-            attempts.into_iter().map(|a| a.join().unwrap()).collect()
-        });
+                    .collect();
+                let rulings = attempts.into_iter().map(|a| a.join().unwrap());
+                rulings.collect::<Vec<_>>()
+            })
+        };
+        let rulings: Vec<(bool, TrustRuling)> = (0..WAVES).flat_map(wave).collect();
 
         let permits: Vec<bool> = rulings
             .iter()
@@ -809,11 +830,8 @@ fn hf108_concurrent_mixed_chains_charge_one_permit() {
         let stored = rig.stored();
         assert_eq!(stored.quotas[..2], charged);
         assert_eq!(stored.quotas.len(), 4, "two call rows and two sum rows");
-        assert_eq!(stored.receipts.len(), 2 * THREADS_PER_LEAF);
-        assert_eq!(
-            rig.plain().verify_integrity().unwrap(),
-            2 * THREADS_PER_LEAF
-        );
+        assert_eq!(stored.receipts.len(), ATTEMPTS);
+        assert_eq!(rig.plain().verify_integrity().unwrap(), ATTEMPTS);
     }
 }
 

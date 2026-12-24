@@ -53,8 +53,17 @@ impl Fixture {
         caller: ReadCaller,
         lookup: impl FnMut(bool) -> Result<WriterLock, LedgerError>,
     ) -> Result<i64, LedgerError> {
+        self.rows_on(&SYSTEM_TIMING, caller, lookup)
+    }
+
+    fn rows_on(
+        &self,
+        timing: &Timing<'_>,
+        caller: ReadCaller,
+        lookup: impl FnMut(bool) -> Result<WriterLock, LedgerError>,
+    ) -> Result<i64, LedgerError> {
         let gate = self.gate();
-        let tx = gate.begin_with(&self.conn, caller, &SYSTEM_TIMING, lookup)?;
+        let tx = gate.begin_with(&self.conn, caller, timing, lookup)?;
         Ok(tx.query_row("SELECT count(*) FROM t", [], |row| row.get(0))?)
     }
 }
@@ -214,30 +223,35 @@ fn lookup_and_unexpected_sqlite_errors_leave_the_gate_on_first_occurrence() {
 
 thread_local! {
     static BLOCKER: Cell<Option<Connection>> = const { Cell::new(None) };
-    static BLOCKED_SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
     static ATTEMPTS: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Busy handler of a reader: counts the attempt and releases the writer once `after` has passed
-/// since the first one. Never lets SQLite wait itself.
-fn count_and_release(after: Duration) -> bool {
+/// Busy handler of a reader: counts the attempt. Never lets SQLite wait itself.
+fn count(_: i32) -> bool {
     ATTEMPTS.set(ATTEMPTS.get() + 1);
-    let since = BLOCKED_SINCE.get().unwrap_or_else(Instant::now);
-    BLOCKED_SINCE.set(Some(since));
-    if since.elapsed() >= after {
-        BLOCKER.set(None);
-    }
     false
 }
 
-fn read_past_blocker(fx: &mut Fixture, caller: ReadCaller, handler: fn(i32) -> bool) -> u32 {
+/// As [`count`], and the writer releases on the first busy answer.
+fn count_and_release(calls: i32) -> bool {
+    BLOCKER.set(None);
+    count(calls)
+}
+
+fn read_past_blocker(
+    fx: &mut Fixture,
+    caller: ReadCaller,
+    timing: &Timing<'_>,
+    handler: fn(i32) -> bool,
+) -> u32 {
     let writer = Connection::open(&fx.db).unwrap();
     writer.execute_batch("BEGIN EXCLUSIVE;").unwrap();
     BLOCKER.set(Some(writer));
-    BLOCKED_SINCE.set(None);
     ATTEMPTS.set(0);
     fx.conn.busy_handler(Some(handler)).unwrap();
-    let rows = fx.rows(caller, |_| unreachable!("the writer holds no journal"));
+    let rows = fx.rows_on(timing, caller, |_| {
+        unreachable!("the writer holds no journal")
+    });
     assert_eq!(rows.unwrap(), 1);
     ATTEMPTS.get()
 }
@@ -246,7 +260,7 @@ fn read_past_blocker(fx: &mut Fixture, caller: ReadCaller, handler: fn(i32) -> b
 fn reader_retries_a_busy_ledger_until_the_writer_releases_it() {
     let mut fx = Fixture::new();
     for caller in [ReadCaller::Open, ReadCaller::Reader] {
-        let attempts = read_past_blocker(&mut fx, caller, |_| count_and_release(Duration::ZERO));
+        let attempts = read_past_blocker(&mut fx, caller, &SYSTEM_TIMING, count_and_release);
         assert_eq!(attempts, 1, "the writer released on the first busy answer");
     }
 }
@@ -261,10 +275,8 @@ fn wal_ledger_is_refused_once_the_writer_that_hid_its_mode_releases_it() {
         )
         .unwrap();
     BLOCKER.set(Some(writer));
-    BLOCKED_SINCE.set(None);
     ATTEMPTS.set(0);
-    let release: fn(i32) -> bool = |_| count_and_release(Duration::ZERO);
-    fx.conn.busy_handler(Some(release)).unwrap();
+    fx.conn.busy_handler(Some(count_and_release)).unwrap();
     let res = fx.rows(ReadCaller::Open, |_| unreachable!("no rollback journal"));
     assert_eq!(
         ATTEMPTS.get(),
@@ -281,12 +293,21 @@ fn wal_ledger_is_refused_once_the_writer_that_hid_its_mode_releases_it() {
     );
 }
 
+/// The clock moves by the pauses that the gate asks for, so a slow machine takes no attempt away.
 #[test]
 fn reader_polls_often_enough_to_meet_short_gaps_between_writers() {
     let mut fx = Fixture::new();
-    let attempts = read_past_blocker(&mut fx, ReadCaller::Reader, |_| {
-        count_and_release(Duration::from_millis(200))
-    });
+    let (start, spent) = (Instant::now(), Cell::new(Duration::ZERO));
+    let timing = Timing {
+        now: &|| start + spent.get(),
+        pause: &|span| {
+            spent.set(spent.get() + span);
+            if spent.get() >= Duration::from_millis(200) {
+                BLOCKER.set(None);
+            }
+        },
+    };
+    let attempts = read_past_blocker(&mut fx, ReadCaller::Reader, &timing, count);
     assert!(attempts >= 10, "only {attempts} attempts in 200 ms");
 }
 
@@ -672,9 +693,15 @@ mod shortage {
 
         let taken: Vec<_> = std::iter::from_fn(|| fs::File::open("/dev/null").ok()).collect();
         assert!(!taken.is_empty());
-        let started = Instant::now();
-        let refused = fx.rows(caller, |_| Ok(WriterLock::Unprovable));
-        let elapsed = started.elapsed();
+        let pauses = Cell::new(0_u32);
+        let timing = Timing {
+            now: &Instant::now,
+            pause: &|span| {
+                pauses.set(pauses.get() + 1);
+                std::thread::sleep(span);
+            },
+        };
+        let refused = fx.rows_on(&timing, caller, |_| Ok(WriterLock::Unprovable));
         drop(taken);
         let expected = format!(
             "no file descriptor is free to open rollback journal '{}': ",
@@ -682,9 +709,9 @@ mod shortage {
         );
         assert!(
             matches!(&refused, Err(LedgerError::Storage(m)) if m.starts_with(&expected)),
-            "expected Storage starting '{expected}', got after {elapsed:?}: {refused:?}"
+            "expected Storage starting '{expected}', got: {refused:?}"
         );
-        assert!(elapsed < RECOVERY_GRACE, "must not wait, took {elapsed:?}");
+        assert_eq!(pauses.get(), 0, "must not wait");
         assert_eq!(fs::read(fx.journal()).unwrap(), journal);
         assert_eq!(read().unwrap(), 1);
     }
