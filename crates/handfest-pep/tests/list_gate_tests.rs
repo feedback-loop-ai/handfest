@@ -81,7 +81,7 @@ fn a_page_holds_exactly_the_permitted_rows_and_the_asked_fields() {
 fn a_term_in_a_field_that_was_not_asked_for_gives_no_hit() {
     let codes =
         "ALLOW mail.search, mail.code.read, mail.date.read\nON folder \"box/*\", message \"box/*\"";
-    let server = Server::new([codes, codes], vec![Mail::new("a", "1")]);
+    let server = Server::new([codes, codes], vec![Mail::new("a", "2031")]);
     let (page, record) = server.page(&search("body of", &["code"]));
     assert_eq!(
         page,
@@ -92,8 +92,11 @@ fn a_term_in_a_field_that_was_not_asked_for_gives_no_hit() {
     );
     assert_eq!(record.left_out, []);
     assert_eq!(server.names(&search("code-", &["code"])), ["a"]);
-    // Neither the ID nor the order field is searched.
-    assert_eq!(server.names(&search("box/in", &["code", "date"])), [""; 0]);
+    // Neither the ID nor the order field is searched, asked for or not.
+    for fields in [&["code"][..], &["code", "date"]] {
+        assert_eq!(server.names(&search("box/in", fields)), [""; 0]);
+        assert_eq!(server.names(&search("2031", fields)), [""; 0]);
+    }
 }
 
 /// One call with everything that a refusal can depend on.
