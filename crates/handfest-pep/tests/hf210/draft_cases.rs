@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use crate::codec::{encode, sha256, Parcel};
 use crate::draft::{AddressFault, Attachment, Bound, Draft, DraftRefusal, Fields, Member};
 use crate::proposal::Proposal;
+use crate::world::World;
 
 /// The items of a draft with the contents of its attachments, open to any change.
 #[derive(Clone)]
@@ -606,4 +607,29 @@ fn the_decoder_accepts_only_what_the_encoder_writes() {
     undecodable(finished(upper), DraftRefusal::Encoding);
     let not_utf8 = Layout::opened().list(&["a@b.c"]).list(&[]).list(&[]);
     undecodable(not_utf8.number(1).raw(&[0xff]), DraftRefusal::Encoding);
+}
+
+/// Equal messages are two drafts, each with an identity and a blinding value that the host drew.
+#[test]
+fn two_drafts_of_one_proposal_differ() {
+    let world = World::new();
+    let mut drawn = 0;
+    let mut entropy = || {
+        drawn += 1;
+        [drawn; 32]
+    };
+    let mut draft = || {
+        let input = proposal().to_string();
+        let proposal = Proposal::parse(input.as_bytes(), vec![b"synthetic".to_vec()]).unwrap();
+        world.host().draft(proposal, &mut entropy).unwrap()
+    };
+    let (first, second) = (draft(), draft());
+    let items = |parcel: &Parcel| {
+        let fields = parcel.draft().fields();
+        (fields.identity.clone(), fields.blinding)
+    };
+    let identity = |byte: &str| format!("send-{}", byte.repeat(16));
+    assert_eq!(items(&first), (identity("01"), [2; 32]));
+    assert_eq!(items(&second), (identity("03"), [4; 32]));
+    assert_ne!(first.digest(), second.digest());
 }

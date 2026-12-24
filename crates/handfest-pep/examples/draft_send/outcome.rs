@@ -44,6 +44,10 @@ pub(crate) enum Refusal {
     /// The approval does not verify, or its window is empty.
     Signature,
     Policy(PolicyCause),
+    /// The policy cannot be read, or its bytes are no policy of single tenancy.
+    PolicyUnreadable,
+    /// The identity has an intent for another draft.
+    OtherDraft,
     /// The review cannot show the start or the end of the window, so there is no screen.
     Window,
 }
@@ -61,9 +65,54 @@ impl fmt::Display for Refusal {
             Self::NotThisApproval => f.write_str("the signed text does not approve this draft"),
             Self::Signature => f.write_str("the approval does not verify"),
             Self::Policy(cause) => write!(f, "the trust policy refuses: {}", cause.name()),
+            Self::PolicyUnreadable => f.write_str("the trust policy cannot be read"),
+            Self::OtherDraft => f.write_str("the operation identity has another draft"),
             Self::Window => f.write_str("the validity window cannot be shown"),
         }
     }
 }
 
 impl std::error::Error for Refusal {}
+
+/// The host could not do its work. It says nothing about the draft or about a send, and the same
+/// call is made again.
+#[derive(Debug)]
+pub(crate) enum HostFailure {
+    /// The outbox cannot be read or written.
+    Store,
+}
+
+impl fmt::Display for HostFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Store => f.write_str("the outbox cannot be read or written"),
+        }
+    }
+}
+
+impl std::error::Error for HostFailure {}
+
+/// What an admission gives instead of an identity.
+#[derive(Debug)]
+pub(crate) enum AdmitError {
+    Refused(Refusal),
+    /// An intent may have been published all the same.
+    Failed(HostFailure),
+}
+
+impl From<Refusal> for AdmitError {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl fmt::Display for AdmitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(refusal) => refusal.fmt(f),
+            Self::Failed(failure) => failure.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for AdmitError {}

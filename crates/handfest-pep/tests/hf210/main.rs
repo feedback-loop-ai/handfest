@@ -10,6 +10,10 @@ mod approval;
 mod codec;
 #[path = "../../examples/draft_send/draft.rs"]
 mod draft;
+#[path = "../../examples/draft_send/host.rs"]
+mod host;
+#[path = "../../examples/draft_send/outbox.rs"]
+mod outbox;
 #[path = "../../examples/draft_send/outcome.rs"]
 mod outcome;
 #[path = "../../examples/draft_send/proposal.rs"]
@@ -19,5 +23,6 @@ mod review;
 
 mod approval_cases;
 mod draft_cases;
+mod retry_cases;
 mod review_cases;
 mod world;

@@ -12,11 +12,13 @@ use handfest_core::ActorKind;
 use handfest_pep::verify_mandate_chain;
 
 use crate::approval::{approval_text, check_approval, question, screen, Parties, Question};
-use crate::codec::Parcel;
-use crate::draft_cases::Message;
-use crate::outcome::{PolicyCause, Refusal};
+use crate::codec::{encode, sha256, Parcel};
+use crate::draft::{Draft, DraftRefusal};
+use crate::draft_cases::{Message, EDITS};
+use crate::outcome::{AdmitError, PolicyCause, Refusal};
 use crate::world::{
-    approve, key, parties, policy, sign, text_for, AGENT, NOW, SENDER, START, STRANGER,
+    approve, key, parties, policy, policy_bytes, sign, text_for, World, AGENT, NOW, SENDER, START,
+    STRANGER,
 };
 
 const MAILBOX: &str = "Desk@example.org";
@@ -204,4 +206,110 @@ fn an_empty_window_is_a_signature_refusal() {
     let chain = check_approval(&text, &empty.unwrap()).unwrap();
     let refused = screen(&chain, &question_for(&parcel), &policy(SENDER, "[]")).unwrap_err();
     assert_eq!(refused, Refusal::Signature);
+}
+
+/// Offers bytes and contents and requires the refusal, with every file as it was.
+#[track_caller]
+fn refuses(world: &World, offered: (&[u8], &[Vec<u8>]), approval: &SignedMandate, cause: Refusal) {
+    let before = world.state();
+    match world.host().admit(offered.0, offered.1, approval) {
+        Err(AdmitError::Refused(refused)) => assert_eq!(refused, cause),
+        other => panic!("{other:?} instead of {cause:?}"),
+    }
+    assert!(world.state() == before, "a refusal changed a file");
+}
+
+fn offer(parcel: &Parcel) -> (&[u8], &[Vec<u8>]) {
+    (parcel.canonical(), parcel.contents())
+}
+
+/// Runs the case on a host without an intent and on one that keeps the sample's.
+fn with_and_without_intent(case: impl Fn(&World)) {
+    let world = World::new();
+    case(&world);
+    world.admitted(&Message::sample());
+    case(&world);
+}
+
+#[test]
+fn each_edit_is_refused_with_nothing_changed() {
+    let approval = approve(&Message::sample().parcel());
+    with_and_without_intent(|world| {
+        for (item, edit) in EDITS {
+            let mut edited = Message::sample();
+            edit(&mut edited);
+            println!("{item}");
+            let parcel = edited.parcel();
+            refuses(world, offer(&parcel), &approval, Refusal::NotThisApproval);
+        }
+    });
+}
+
+/// The approved bytes with other content beside them, which their digest does not notice.
+#[test]
+fn other_content_under_the_approved_bytes_is_refused() {
+    let message = Message::sample();
+    let approved = message.parcel();
+    let approval = approve(&approved);
+
+    let mut changed = message.contents.clone();
+    changed[1][0] ^= 1;
+    let mut more = message.contents.clone();
+    more.push(Vec::new());
+    let fewer = message.contents[..1].to_vec();
+    // Signed bytes that declare a wrong length beside the right digest.
+    let mut longer = message.fields.clone();
+    longer.attachments[0].length += 1;
+    let longer = encode(&Draft::new(longer).unwrap());
+    let text = approval_text(&parties(), MAILBOX, sha256(&longer)).unwrap();
+    let longer_approval = sign(SENDER, &text);
+
+    with_and_without_intent(|world| {
+        for (contents, cause) in [
+            (&changed, DraftRefusal::Content(1)),
+            (&more, DraftRefusal::ContentCount),
+            (&fewer, DraftRefusal::ContentCount),
+        ] {
+            let offered = (approved.canonical(), contents.as_slice());
+            refuses(world, offered, &approval, Refusal::Draft(cause));
+        }
+        let cause = Refusal::Draft(DraftRefusal::Content(0));
+        refuses(world, (&longer, &message.contents), &longer_approval, cause);
+    });
+}
+
+#[test]
+fn the_agents_or_another_keys_signature_sends_nothing() {
+    let parcel = Message::sample().parcel();
+    let world = World::new();
+    for seed in [AGENT, STRANGER] {
+        let forged = forged(&parcel, seed);
+        refuses(&world, offer(&parcel), &forged, Refusal::Signature);
+    }
+    let other = sign(SENDER, &wider("ALLOW mail.*\nON mailbox \"*\""));
+    refuses(&world, offer(&parcel), &other, Refusal::NotThisApproval);
+    assert_eq!(world.recorded(), (0, 0, vec![]));
+}
+
+/// The sender's key is the configured one and signs the exact text, and does not own the mailbox.
+#[test]
+fn a_policy_with_another_owner_refuses_at_admission() {
+    let parcel = Message::sample().parcel();
+    let world = World::new();
+    *world.trust.policy.borrow_mut() = Some(policy_bytes(STRANGER, "[]"));
+    let cause = Refusal::Policy(PolicyCause::UntrustedOwnerRoot);
+    refuses(&world, offer(&parcel), &approve(&parcel), cause);
+    assert_eq!(world.recorded(), (0, 0, vec![]));
+}
+
+/// The identity is an item of the draft, so the same message under a second one is a second draft.
+#[test]
+fn another_identity_is_another_draft() {
+    let first = Message::sample();
+    let world = World::new();
+    world.admitted(&first);
+    let mut second = first.clone();
+    second.fields.identity = "send-again".to_string();
+    let (approval, second) = (approve(&first.parcel()), second.parcel());
+    refuses(&world, offer(&second), &approval, Refusal::NotThisApproval);
 }
