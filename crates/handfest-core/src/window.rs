@@ -138,14 +138,27 @@ impl WindowTally {
     /// After an error the tally tracks nothing and supplies nothing, so the gate refuses every limit
     /// that depends on it.
     pub fn observe(&mut self, receipt: &ReceiptV2) -> Result<(), WindowError> {
-        let counted = self.count(receipt);
+        self.observe_as(receipt, true)
+    }
+
+    /// Reads the receipt of a permit that is judged again, in its place among the others.
+    ///
+    /// It is one of the permits, adds to the totals and sets the counted time as in
+    /// [`Self::observe`], but it takes up no period. Otherwise a permit that filled a limit would
+    /// refuse itself.
+    pub fn observe_judged_again(&mut self, receipt: &ReceiptV2) -> Result<(), WindowError> {
+        self.observe_as(receipt, false)
+    }
+
+    fn observe_as(&mut self, receipt: &ReceiptV2, takes_up: bool) -> Result<(), WindowError> {
+        let counted = self.count(receipt, takes_up);
         if counted.is_err() {
             self.tracked.clear();
         }
         counted
     }
 
-    fn count(&mut self, receipt: &ReceiptV2) -> Result<(), WindowError> {
+    fn count(&mut self, receipt: &ReceiptV2, takes_up: bool) -> Result<(), WindowError> {
         for group in receipt.charges() {
             let mandate_id = group.mandate_id();
             let Some(history) = self.tracked.get_mut(&mandate_id) else {
@@ -155,7 +168,7 @@ impl WindowTally {
             history.permits += 1;
             let (now, counted_time) = (self.now, history.counted_time);
             let counts = |window: &WindowLength| {
-                counted_time >= now.saturating_sub(i64::from(window.seconds()))
+                takes_up && counted_time >= now.saturating_sub(i64::from(window.seconds()))
             };
             for (window, calls) in &mut history.counting.calls {
                 *calls += u64::from(counts(window));

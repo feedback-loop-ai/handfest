@@ -75,18 +75,24 @@ pub fn authorize_profiled(
 
 /// Everything one version 2 profile-aware decision reads beside its resolved chain.
 ///
-/// The host states every member: none has a default. An auditor who has them all reproduces the
-/// receipt and its evidence digest without a clock, a source or a network.
+/// No member has a default. For the decision on one request the host states every member, and an
+/// auditor who has them all reproduces the receipt and its evidence digest without a clock, a source
+/// or a network. A list call is sealed through these inputs too: there the list judgment states the
+/// request, the facts and the blinding value, and the call is replayed from its call record with
+/// [`authorize_list`](super::authorize_list) instead.
 pub struct ProfiledInputs<'a> {
     pub request: &'a ActionRequest,
-    /// Everything the host supplied for this request, defective items included.
+    /// For one request, all that the host supplied for it, defective items included. The list
+    /// judgment states none here: the sets that a server supplied for the rows of a list, defective
+    /// ones included, enter only through the derived blinding value.
     pub facts: &'a ProfileFacts,
     /// True prior consumption of every mandate of the chain.
     pub usage: &'a QuotaSnapshot,
     /// Current authenticated revocations.
     pub revocations: &'a RevocationSnapshot,
     pub prev_receipt_hash: Option<MandateId>,
-    /// Fresh for each decision, unpredictable, and kept with the recorded inputs.
+    /// A host draws its own for each decision, unpredictable, and keeps it with the recorded inputs.
+    /// The list judgment derives this one from the call secret and the statement of the call.
     pub blinding: EvidenceBlinding,
     /// Decision time in UTC seconds.
     pub now: i64,
@@ -139,17 +145,28 @@ pub fn authorize_profiled_v2(
     }
 }
 
-/// The permit of one complete evaluation, or its first refusal. Every version 2 permit of a
-/// profiled request comes from here.
+/// The permit of one complete evaluation of one request, or its first refusal.
 pub(super) fn evaluate_and_seal(
     resolved: &ResolvedProfiledChain<'_>,
     inputs: &ProfiledInputs<'_>,
 ) -> ResourceRuling {
+    seal_ruling(resolved, inputs, |ctx, sink| {
+        evaluate_profiled(resolved, ctx, inputs.facts, sink)
+    })
+}
+
+/// Runs `check` and seals the permit or the first refusal. Every version 2 permit under a profile
+/// comes from here, for one request through [`evaluate_and_seal`] and for a list call through
+/// [`authorize_list`](super::authorize_list).
+pub(super) fn seal_ruling(
+    resolved: &ResolvedProfiledChain<'_>,
+    inputs: &ProfiledInputs<'_>,
+    check: impl FnOnce(&EvalContext<'_>, &mut ProfiledSink<'_>) -> Result<(), ProfiledDenial>,
+) -> ResourceRuling {
     let mut recorders = Recorders::new();
-    let outcome = evaluate_profiled(
-        resolved,
-        &context(inputs, &VerifiedFacts::new()),
-        inputs.facts,
+    let facts = VerifiedFacts::new();
+    let outcome = check(
+        &context(inputs, &facts),
         &mut recorders.sink(inputs.blinding),
     );
     if let Err(denial) = outcome {
@@ -181,8 +198,9 @@ pub(super) fn refuse_by(
 /// bytes included, so a host can stop before it asks a source for anything.
 ///
 /// `None` is **not** a permit: neither the observations nor the signed grants have been judged.
-/// This function never permits: only [`authorize_profiled_v2`] or the resource gate's judgment,
-/// [`authorize_resource`](super::authorize_resource), does.
+/// This function never permits. [`authorize_profiled_v2`], the resource gate's judgment
+/// [`authorize_resource`](super::authorize_resource) and the list gate's judgment
+/// [`authorize_list`](super::authorize_list) do.
 #[must_use]
 pub fn refuse_before_observations(
     resolved: &ResolvedProfiledChain<'_>,

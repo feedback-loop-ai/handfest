@@ -26,7 +26,7 @@ macro_rules! v1_receipts_ddl {
     };
 }
 
-/// DDL of a revocation table, equal in both layouts but for the name.
+/// DDL of a revocation table, equal in every layout but for the name.
 macro_rules! revocations_ddl {
     ($name:literal) => {
         concat!(
@@ -91,10 +91,15 @@ CREATE TABLE receipts_v2 (seq INTEGER PRIMARY KEY AUTOINCREMENT, frame BLOB NOT 
 const COVERAGE_BOUNDARY: &str = "\
 CREATE TABLE coverage_boundary (id INTEGER PRIMARY KEY CHECK (id = 1),
     v1_count INTEGER NOT NULL CHECK (v1_count >= 0), v1_tip_hash TEXT, boundary_hash TEXT NOT NULL)";
+/// The table that an upgrade adds: the operation identity of a decision, by the decision's `seq`.
+pub(crate) const OPERATIONS: &str = "\
+CREATE TABLE operations (entry_seq INTEGER PRIMARY KEY, actor_key TEXT NOT NULL,
+    identity_digest BLOB NOT NULL, commitment BLOB NOT NULL, UNIQUE (actor_key, identity_digest))";
 const RECEIPTS_TOMBSTONE: &str = tombstone_ddl!("receipts");
 const REVOCATIONS_TOMBSTONE: &str = tombstone_ddl!("revocations");
 
-/// The tables that only the v2 layout has. The transition creates them beside the kept counters.
+/// The tables that both v2 layouts have and the v1 layout lacks. The transition creates them beside
+/// the kept counters.
 pub(crate) const V2_TABLES: [&str; 6] = [
     CARRIED_RECEIPTS,
     RECEIPTS_V2,
@@ -177,6 +182,11 @@ const V2_OBJECTS: [SchemaObject; 13] = [
     auto_index("sqlite_autoindex_carried_calls_1", "carried_calls"),
     auto_index("sqlite_autoindex_carried_sums_1", "carried_sums"),
 ];
+/// What the upgraded layout has beside [`V2_OBJECTS`].
+const OPERATION_OBJECTS: [SchemaObject; 2] = [
+    table("operations", OPERATIONS),
+    auto_index("sqlite_autoindex_operations_1", "operations"),
+];
 /// Kept by SQLite itself, so present or absent in every layout.
 const SEQUENCE_OBJECT: SchemaObject =
     table("sqlite_sequence", "CREATE TABLE sqlite_sequence(name,seq)");
@@ -190,32 +200,36 @@ pub(crate) enum LedgerLayout {
     PreRevocation,
     V1,
     V2,
+    /// The v2 layout with the `operations` table.
+    V2Operations,
 }
 
 impl LedgerLayout {
     /// The table that holds the hash-chained revocations of this layout.
     pub(crate) const fn revocation_table(self) -> &'static str {
         match self {
-            Self::V2 => "revocation_log",
+            Self::V2 | Self::V2Operations => "revocation_log",
             Self::Empty | Self::PreRevocation | Self::V1 => "revocations",
         }
     }
 
-    /// Accepts only the layout that a current writer may write.
+    /// Accepts only the two layouts that a current writer may write.
     pub(crate) fn require_writable(self, path: &Path) -> Result<(), LedgerError> {
         match self {
-            Self::V2 => Ok(()),
+            Self::V2 | Self::V2Operations => Ok(()),
             Self::V1 => Err(LedgerError::TransitionRequired(path.to_path_buf())),
             Self::PreRevocation => Err(LedgerError::PreRevocation(path.to_path_buf())),
             Self::Empty => Err(missing_object("table", "receipts")),
         }
     }
 
-    /// Accepts the two layouts that audit reads.
+    /// Accepts the three layouts that audit reads.
     pub(crate) fn require_readable(self, path: &Path) -> Result<(), LedgerError> {
         match self {
             Self::V1 => Ok(()),
-            Self::V2 | Self::PreRevocation | Self::Empty => self.require_writable(path),
+            Self::V2 | Self::V2Operations | Self::PreRevocation | Self::Empty => {
+                self.require_writable(path)
+            }
         }
     }
 }
@@ -305,6 +319,10 @@ fn classify_schema_rows(rows: &[SchemaRow]) -> Result<LedgerLayout, LedgerError>
             .any(|row| row.obj_type == obj.obj_type && row.name == obj.name)
     };
     if V2_OBJECTS.iter().any(has) {
+        if OPERATION_OBJECTS.iter().any(has) {
+            validate_schema_rows(rows, &[&V2_OBJECTS, &QUOTA_OBJECTS, &OPERATION_OBJECTS])?;
+            return Ok(LedgerLayout::V2Operations);
+        }
         validate_schema_rows(rows, &[&V2_OBJECTS, &QUOTA_OBJECTS])?;
         return Ok(LedgerLayout::V2);
     }
@@ -526,258 +544,5 @@ fn printf_call(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn create(conn: &mut Connection) -> Result<(), LedgerError> {
-        verify_or_create_layout(conn, Path::new("memory"), true)
-    }
-
-    fn v1_connection() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        let v1 = V1_RECEIPT_OBJECTS.iter().chain(&V1_REVOCATION_OBJECTS);
-        for ddl in v1.chain(&QUOTA_OBJECTS).filter_map(|object| object.ddl) {
-            conn.execute_batch(ddl).unwrap();
-        }
-        conn
-    }
-
-    fn validate_v1(rows: &[SchemaRow]) -> Result<(), LedgerError> {
-        validate_schema_rows(
-            rows,
-            &[&V1_RECEIPT_OBJECTS, &QUOTA_OBJECTS, &V1_REVOCATION_OBJECTS],
-        )
-    }
-
-    #[test]
-    fn canonical_schema_initializes_and_validates_cleanly() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        create(&mut conn).unwrap();
-        // Second call on existing DB verifies without modifying schema.
-        create(&mut conn).unwrap();
-    }
-
-    #[test]
-    fn schema_validation_rejects_missing_duplicate_rebound_and_tampered_objects() {
-        let conn = v1_connection();
-        let valid_rows = load_sqlite_master_rows(&conn).unwrap();
-        validate_v1(&valid_rows).unwrap();
-
-        // Missing required object.
-        assert!(matches!(validate_v1(&[]), Err(LedgerError::Integrity(_))));
-
-        // Duplicate object row.
-        let mut dup_rows = valid_rows.clone();
-        dup_rows.push(valid_rows[0].clone());
-        assert!(matches!(
-            validate_v1(&dup_rows),
-            Err(LedgerError::Integrity(_))
-        ));
-
-        // Rebound index pointing at wrong table.
-        let mut rebound = valid_rows.clone();
-        let idx_row = rebound
-            .iter_mut()
-            .find(|r| r.name == "idx_receipts_actor_key")
-            .unwrap();
-        idx_row.tbl_name = "quota_calls".to_string();
-        assert!(matches!(
-            validate_v1(&rebound),
-            Err(LedgerError::Integrity(_))
-        ));
-
-        // Tampered DDL (COLLATE NOCASE).
-        let mut tampered = valid_rows.clone();
-        let sums_row = tampered
-            .iter_mut()
-            .find(|r| r.name == "quota_sums")
-            .unwrap();
-        sums_row.sql = Some(
-            "CREATE TABLE quota_sums (mandate_id TEXT NOT NULL COLLATE NOCASE, unit TEXT NOT NULL, field TEXT NOT NULL, total TEXT NOT NULL, PRIMARY KEY (mandate_id, unit, field))".to_string(),
-        );
-        assert!(matches!(
-            validate_v1(&tampered),
-            Err(LedgerError::Integrity(_))
-        ));
-
-        // Autoindex unexpectedly having SQL.
-        let mut bad_auto = valid_rows;
-        let auto_row = bad_auto
-            .iter_mut()
-            .find(|r| r.name == "sqlite_autoindex_receipts_1")
-            .unwrap();
-        auto_row.sql = Some("CREATE UNIQUE INDEX fake ON receipts(receipt_hash)".to_string());
-        assert!(matches!(
-            validate_v1(&bad_auto),
-            Err(LedgerError::Integrity(_))
-        ));
-    }
-
-    #[test]
-    fn integrity_check_result_and_error_mapping_fail_closed() {
-        validate_integrity_check_results(&["ok".to_string()]).unwrap();
-        assert!(matches!(
-            validate_integrity_check_results(&[]),
-            Err(LedgerError::Integrity(_))
-        ));
-        assert!(matches!(
-            validate_integrity_check_results(&["row 1 missing from index".to_string()]),
-            Err(LedgerError::Integrity(_))
-        ));
-        assert!(matches!(
-            validate_integrity_check_results(&["ok".to_string(), "extra".to_string()]),
-            Err(LedgerError::Integrity(_))
-        ));
-    }
-
-    #[test]
-    fn schema_initialization_is_atomic_on_partial_failure_and_invisible_mid_transaction() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let db_path = dir.path().join("atomic_schema_init.sqlite");
-        let mut conn = Connection::open(&db_path).unwrap();
-
-        // 1. Mid-init failure after CREATE TABLE receipts must roll back completely rather than
-        //    leaving a half-initialized database that bricks subsequent opens.
-        let err = verify_or_create_layout_with_hook(&mut conn, &db_path, true, || {
-            let observer = Connection::open(&db_path).unwrap();
-            let visible_rows: i64 = observer
-                .query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))
-                .unwrap();
-            assert_eq!(
-                visible_rows, 0,
-                "other connections must not observe uncommitted half-initialized schema"
-            );
-            Err(LedgerError::Storage(
-                "simulated mid-init failure".to_string(),
-            ))
-        })
-        .unwrap_err();
-        assert!(matches!(err, LedgerError::Storage(_)));
-
-        let remaining: i64 = conn
-            .query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(
-            remaining, 0,
-            "partial schema initialization failure must roll back all DDL"
-        );
-
-        // 2. Subsequent initialization succeeds cleanly on the rolled-back database.
-        create(&mut conn).unwrap();
-    }
-
-    #[test]
-    fn verify_existing_schema_rejects_empty_db_without_initializing_and_accepts_initialized_db() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        let err = verify_or_create_layout(&mut conn, Path::new("memory"), false).unwrap_err();
-        assert!(matches!(err, LedgerError::Integrity(_)));
-        let remaining: i64 = conn
-            .query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(
-            remaining, 0,
-            "verify_existing_schema must never create tables in an empty database"
-        );
-
-        create(&mut conn).unwrap();
-        verify_or_create_layout(&mut conn, Path::new("memory"), false).unwrap();
-    }
-
-    fn layout_after(conn: &Connection, sql: &str) -> Result<LedgerLayout, LedgerError> {
-        conn.execute_batch(sql).unwrap();
-        classify_layout(conn)
-    }
-
-    #[test]
-    fn layouts_are_told_apart_by_exact_ddl_and_everything_else_is_refused() {
-        let empty = Connection::open_in_memory().unwrap();
-        assert_eq!(classify_layout(&empty).unwrap(), LedgerLayout::Empty);
-        let v1 = classify_layout(&v1_connection()).unwrap();
-        assert_eq!(v1, LedgerLayout::V1);
-        let pre = layout_after(&v1_connection(), "DROP TABLE revocations").unwrap();
-        assert_eq!(pre, LedgerLayout::PreRevocation);
-
-        for sql in [
-            "CREATE TABLE extra (x)",
-            "DROP TABLE quota_sums",
-            "DROP INDEX idx_receipts_actor_key",
-            "DROP TABLE revocations; CREATE VIEW revocations AS SELECT 1",
-            "DROP TABLE revocations; DROP TABLE quota_sums",
-            "DROP TABLE revocations; CREATE TABLE extra (x)",
-        ] {
-            let layout = layout_after(&v1_connection(), sql);
-            assert!(matches!(layout, Err(LedgerError::Integrity(_))), "{sql}");
-        }
-        for sql in [
-            "CREATE INDEX idx_receipts_actor_key ON receipts_v1(actor_key)",
-            "DROP VIEW receipts",
-            "DROP VIEW revocations",
-            "DROP TABLE coverage_boundary",
-            "DROP TABLE receipts_v2",
-            "DROP VIEW receipts; CREATE VIEW receipts AS SELECT 'v3' AS ledger_format",
-        ] {
-            let mut conn = Connection::open_in_memory().unwrap();
-            create(&mut conn).unwrap();
-            let layout = layout_after(&conn, sql);
-            assert!(matches!(layout, Err(LedgerError::Integrity(_))), "{sql}");
-        }
-    }
-
-    #[test]
-    fn each_layout_has_its_exact_access_refusal() {
-        let path = Path::new("/l");
-        let access =
-            |layout: LedgerLayout| [layout.require_writable(path), layout.require_readable(path)];
-        assert!(access(LedgerLayout::V2).iter().all(Result::is_ok));
-        let [write, read] = access(LedgerLayout::V1);
-        assert!(matches!(write, Err(LedgerError::TransitionRequired(p)) if p == path));
-        assert!(read.is_ok());
-        for result in access(LedgerLayout::PreRevocation) {
-            assert!(matches!(result, Err(LedgerError::PreRevocation(p)) if p == path));
-        }
-        for result in access(LedgerLayout::Empty) {
-            assert!(matches!(result, Err(LedgerError::Integrity(_))));
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn quoted_words_give_the_exact_bytes_under_each_posix_shell() {
-        use std::os::unix::ffi::OsStrExt;
-        let names: [&[u8]; 9] = [
-            b"plain.sqlite",
-            b"a 'quoted' name",
-            b"$HOME `id` \"x\" \\ !",
-            b"tab\tand%percent\\back'quote",
-            b"-n\x01",
-            b"-not utf-8 \xff",
-            b"ends in newline\n",
-            b"\xffends in two\n\n",
-            b"inner\nnewline",
-        ];
-        for name in names {
-            let path = Path::new(OsStr::from_bytes(name));
-            let command = printed_command("printf %s", path, "");
-            assert!(!command.chars().any(char::is_control), "{command:?}");
-            let json = json_file_name(path.as_os_str());
-            for shell in ["dash", "bash"] {
-                let run = |script: &str| {
-                    let mut child = std::process::Command::new(shell);
-                    child.args(["-c", script]).output().unwrap().stdout
-                };
-                assert_eq!(run(&command), name, "{shell}: {command}");
-                if json.encoding.is_some() {
-                    assert_eq!(run(&format!("printf %s {}", json.text)), name, "{shell}");
-                }
-            }
-            let exact = std::str::from_utf8(name).ok();
-            assert_eq!(json.encoding, exact.is_none().then_some("shell"));
-            assert!(exact.is_none_or(|text| text == json.text));
-        }
-        assert_eq!(quote_path(Path::new("/a b/it's")), "'/a b/it'\\''s'");
-        assert_eq!(
-            printed_command("run --ledger", Path::new("/a\n"), " --now"),
-            "nl=$(printf '\\012_'); run --ledger \"$(printf '/a')${nl%_}\" --now"
-        );
-    }
-}
+#[path = "schema_tests.rs"]
+mod tests;

@@ -198,6 +198,9 @@ impl<'a> ResolvedProfiledChain<'a> {
 
     /// Returns every fact field the signed grants read, once each and in ascending order. A decision
     /// needs an observation of each. `context.time` is left out: the trusted gate time answers it.
+    ///
+    /// A list needs each for every row and judged action. It states a row count itself only where no
+    /// signed condition reads that field.
     pub fn required_fields(&self) -> impl Iterator<Item = &'a str> {
         required_fields(self.chain).into_keys()
     }

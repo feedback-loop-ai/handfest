@@ -497,6 +497,9 @@ pub(crate) fn execute_audit_with_registry(
         "unpublished_checkpoint": files.unpublished.as_ref().map(unpublished_json),
         "lost_checkpoints": files.lost.as_deref().map(lost_checkpoints_json),
     });
+    if snapshot.identified_operations > 0 {
+        output["identified_operations"] = json!(snapshot.identified_operations);
+    }
     if let Some(coverage) = witnessed {
         output["verified_checkpoints"] = json!(coverage.checkpoints);
     }

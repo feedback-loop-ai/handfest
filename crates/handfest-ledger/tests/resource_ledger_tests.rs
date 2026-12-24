@@ -255,8 +255,13 @@ fn hf206_the_gate_holds_a_limit_over_a_period() {
     let mail = MailCall::limited("2 calls in any 1 hour");
     let full = "profile_calls_exhausted".to_string();
     let expected = [(0, None), (10, None), (3_600, Some(full)), (3_601, None)];
-    for is_witnessed in [false, true] {
+    for (is_witnessed, is_upgraded) in [(false, false), (true, false), (false, true), (true, true)]
+    {
         let site = Site::new();
+        if is_upgraded {
+            drop(site.plain());
+            SqliteLedger::upgrade(&site.ledger, &common::UnverifiedStandIn).unwrap();
+        }
         for (after, reason) in &expected {
             let decided = if is_witnessed {
                 decide(&mut site.strict(), &mail, NOW + after)

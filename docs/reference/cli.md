@@ -1,8 +1,8 @@
 # Handfest CLI Reference
 
-Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with the domain profile options added since by HF-201 and the `--candidate` option of `handfest check` added since by HF-205, and except the [`handfest preview-revocation`](#handfest-preview-revocation) entry, which was also added later and is compared with the built command by `crates/handfest-cli/tests/revoke_preview_tests.rs`. All 5 binaries fail closed with deterministic exit codes:
+Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with the domain profile options added since by HF-201, the `--candidate` option of `handfest check` added since by HF-205 and the [`handfest upgrade-ledger`](#handfest-upgrade-ledger---ledger-path) command added since by HF-207, and except the [`handfest preview-revocation`](#handfest-preview-revocation) entry, which was also added later and is compared with the built command by `crates/handfest-cli/tests/revoke_preview_tests.rs`. All 5 binaries fail closed with deterministic exit codes:
 
-* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest verify`, `sign`, `fmt` and `profile-preflight` profile failures and suppressed unsafe messages, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger`, `handfest repair-checkpoint`, `handfest check --capture` and the trust files of `handfest replay`). `handfest replay` exits **`0`** only where every decision is reproduced and **`10`** to **`14`** for its [other results](decision-replay.md#results). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`, `replay`, `revoke`, the `preview-revocation` rendering, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, the `preview-revocation` timestamp check, and `keygen`/`sign`/`request` with `--out`.
+* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest verify`, `sign`, `fmt` and `profile-preflight` profile failures and suppressed unsafe messages, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger`, `handfest upgrade-ledger`, `handfest repair-checkpoint`, `handfest check --capture` and the trust files of `handfest replay`). `handfest replay` exits **`0`** only where every decision is reproduced and **`10`** to **`14`** for its [other results](decision-replay.md#results). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `upgrade-ledger`, `repair-checkpoint`, `replay`, `revoke`, the `preview-revocation` rendering, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, the `preview-revocation` timestamp check, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).
 
 ---
@@ -11,7 +11,7 @@ Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with th
 
 | Binary | Crate | Purpose |
 | --- | --- | --- |
-| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, preview-revocation, verify, check and audit mandates, transition a v1 ledger (`transition-ledger`), repair an unpublished checkpoint (`repair-checkpoint`) and replay recorded decisions (`replay`) |
+| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, preview-revocation, verify, check and audit mandates, transition a v1 ledger (`transition-ledger`), let a v2 ledger record operation identities (`upgrade-ledger`), repair an unpublished checkpoint (`repair-checkpoint`) and replay recorded decisions (`replay`) |
 | `handfest-approver` | `handfest-approver` | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`/`desktop`/`tmux`/`tty`) |
 | `handfest-mcp` | `handfest-mcp` | Fail-closed MCP stdio JSON-RPC 2.0 proxy with chain hot-reload |
 | `handfest-exec` | `handfest-exec` | Shell-free CLI wrapper (direct child spawn, buffered output) with credential injection |
@@ -90,7 +90,7 @@ handfest <SUBCOMMAND>
 
 *Note: For every `handfest` subcommand, Clap argument/usage errors print plain-text diagnostics to `stderr` and exit `2`, while runtime errors print `error: ...` (or the subcommand's structured JSON error where noted below) and exit `1`.*
 
-**A ledger that does not open.** A ledger of an earlier layout is refused in one line, with the path quoted. Other failures to open a ledger print the path as given, so a path with a line break splits that message. This applies to `check`, `init`, `revoke`, `audit`, `verify`, `transition-ledger` and `repair-checkpoint`, and to `handfest-mcp`, `handfest-exec` and `handfest-http`. Where the message is a JSON string, the line break is escaped.
+**A ledger that does not open.** A ledger of an earlier layout is refused in one line, with the path quoted. Other failures to open a ledger print the path as given, so a path with a line break splits that message. This applies to `check`, `init`, `revoke`, `audit`, `verify`, `transition-ledger`, `upgrade-ledger` and `repair-checkpoint`, and to `handfest-mcp`, `handfest-exec` and `handfest-http`. Where the message is a JSON string, the line break is escaped.
 
 ### `handfest fmt <FILE>`
 Parses a `HANDFEST v1` mandate file and prints its unique canonical text to `stdout`. A draft may state a [limit over a period](windowed-limits.md) in any unit, and the canonical text uses the largest that fits.
@@ -176,7 +176,7 @@ Signs a canonical `HANDFEST REVOKE v1` statement and optionally records it in a 
 error: ledger evaluation failed: ledger integrity error: stored revocation sha256:<id> at seq <n> failed authentication: <reason>
 ```
 
-`handfest verify --ledger`, `handfest audit` and `handfest init` refuse the same ledger as `stored revocation sha256:<id> failed cryptographic verification: <reason>`. The structural reads of the library still work on it. See [authentication of stored revocations](revocation-authentication.md).
+`handfest verify --ledger`, `handfest audit` and `handfest init` refuse the same ledger as `stored revocation sha256:<id> failed cryptographic verification: <reason>`. `handfest upgrade-ledger`, and `handfest transition-ledger` on a v1 ledger, refuse it with the code `revocation_rejected`. The structural reads of the library still work on it. See [authentication of stored revocations](revocation-authentication.md).
 
 `handfest revoke --ledger` checks its own new signature, but it does not authenticate the records already stored. Recording another revocation therefore succeeds and does not unblock the ledger. A denial recorded because no mandate chain is available reads no stored revocation, so it still appends a receipt.
 
@@ -184,8 +184,8 @@ error: ledger evaluation failed: ledger integrity error: stored revocation sha25
 
 1. Keep the database and the signed files as evidence. `handfest audit` refuses the ledger and names the record.
 2. If the cause is a wrong or missing verifier, or a key scheme that the installed version lacks, run a version with the right one. Nothing in the ledger needs to change.
-3. Otherwise restore a copy that verifies, and compare it with an independently retained checkpoint where one exists. Then record again every genuine revocation issued since. A restored copy also has the older quota counters, so budget that was spent since is available again.
-4. Or start a new ledger. **This resets every quota counter and loses every revocation that is not recorded again.** Record them all again, and consider revoking and reissuing the affected grants.
+3. Otherwise restore a copy that verifies, and compare it with an independently retained checkpoint where one exists. Then record again every genuine revocation issued since. A restored copy also has the older quota counters, so budget that was spent since is available again. It has also forgotten the [operation identities](operations.md#retention-restored-copies-and-new-ledgers) recorded since, so a host with an outbox must compare it with the ledger before any retry.
+4. Or start a new ledger. **This resets every quota counter and loses every revocation that is not recorded again.** It also forgets every operation identity, with the same duty for the host. Record all revocations again, and consider revoking and reissuing the affected grants.
 
 There is no command that repairs a record or deletes it.
 
@@ -303,10 +303,10 @@ error: candidate 0: attenuation_failed hop=1 (first file 'team-root.json')
 
 **Who chooses the candidates.** Take the files from a place that the requesting actor cannot write. Offering a chain offers its whole authority: a parent offered beside its narrower child permits what the child does not.
 
-**Only `check` has this option.** `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest request`, `handfest verify` and the approver take one chain. An earlier `handfest` refuses `--candidate` as an unknown option. A server can use `authorize_candidates` of `handfest-pep`, which makes and records the same choice.
+**Only `check` has this option.** `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest request`, `handfest verify` and the approver take one chain. An earlier `handfest` refuses `--candidate` as an unknown option. A server can use `authorize_candidates` of `handfest-pep`, which makes and records the same choice, or [`authorize_operation`](operations.md), which does so once for an operation identity.
 
 ### `handfest audit --ledger <PATH> [OPTIONS]`
-Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chain/revocation/quota verification, and prints `{"status":"ok","verified_receipts":N, ...}` to `stdout`. It compares the counters with the receipts and judges no limit, neither over a lifetime nor [over a period](windowed-limits.md).
+Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chain/revocation/quota verification, with the [operation identities](operations.md#what-an-audit-shows) of an upgraded ledger, and prints `{"status":"ok","verified_receipts":N, ...}` to `stdout`. It compares the counters with the receipts and judges no limit, neither over a lifetime nor [over a period](windowed-limits.md).
 * `--ledger <PATH>` — SQLite ledger path.
 * `--actor-key <KEY_ID>` — also compute and include a `track_record` projection.
 * `--verify-witness` — verify all persisted witness proofs in `<canonical_ledger_path>.checkpoints.jsonl` and check consistency between the SQLite ledger and its sidecar against one atomic snapshot (catching ledger-only rollback or truncation; emits structured JSON `{"error":"witness_verification_failed","code":...}` on `stderr` if verification fails).
@@ -314,7 +314,7 @@ Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chai
   * **Recomputing `checkpoint_digest`.** It is the SHA-256 of a prefix followed by the fields of the record's `checkpoint`: `receipt_seq`, `receipt_hash`, `revocation_seq`, one byte `00` without a `revocation_tip_hash` or `01` and that hash with one, and `timestamp`. A checkpoint that has a `ledger_tip_hash`, as every checkpoint of a v2 ledger does, uses the prefix `handfest-v2-checkpoint\0` and ends with that hash. One without it, from a v1 ledger, uses `handfest-v1-checkpoint\0`. Numbers are eight bytes, big-endian, and hashes are 32 raw bytes. Both kinds can stand in one log.
 * **Exit codes:** `0` on clean audit; `1` on tamper, rollback, missing sidecar, an unpublished or lost checkpoint record with `--verify-witness`, or verification error.
 * **Beside a writer:** a read waits about 5 seconds for a busy ledger and then reports it as busy. A slow disk can make a single file operation, and so the command, take longer. A ledger whose writer crashed before it finished is refused as needing recovery.
-* **Beside a witnessed write, an upgrade or a repair:** each holds the ledger's lock to its end, so an audit waits and then reads all of its result or none of it. After about 5 seconds the audit reports the ledger as busy. A witnessed write holds the lock until its checkpoint is in the log. An audit that is open during an upgrade reads the version 2 ledger afterwards. A ledger in write-ahead-log mode cannot be audited before its upgrade.
+* **Beside a witnessed write, a transition, an upgrade, an identified call or a repair:** each holds the ledger's lock to its end, so an audit waits and then reads all of its result or none of it. After about 5 seconds the audit reports the ledger as busy. A witnessed write holds the lock until its checkpoint is in the log. An audit that is open during a transition (`transition-ledger`) or an upgrade (`upgrade-ledger`) reads the changed ledger afterwards. A ledger in write-ahead-log mode cannot be audited. Its transition ends that mode, and on a v2 ledger any `handfest check` does.
 * **After an interrupted write:** a program killed before its commit can leave a journal that SQLite itself reads past. Audit then refuses the ledger, as above, and so does `verify --ledger`, until the next write is recorded in it. Opening the ledger or running `repair-checkpoint` does not clear such a journal. One killed after its commit leaves a journal that hides nothing, and audit reads the ledger with the write in it.
 * **Known limit:** if a writer crashes after the audit has opened the ledger, the audit looks for that writer in the system's lock table for half a second. The table can omit entries, and on a stalled disk or a very busy ledger the audit may look only twice. If both looks miss the audit's own lock, it reads the last committed and verified data and does not report that recovery is needed. It never reads uncommitted data. Decisions do not use this path.
 * **Where the lock table proves nothing:** this holds in most containers (any process ID namespace but the system's first one), on systems other than Linux, and on Linux filesystems for which the table names another device than the file does, such as btrfs subvolumes and some overlay mounts. The table then cannot show that a writer is gone. A leftover journal that holds data but no valid header, because the header never reached the disk, then gets a different answer. An empty or all-zero journal is no obstacle anywhere.
@@ -330,6 +330,7 @@ Audit changes no file. Beside `status`, `verified_receipts` and the other fields
 | `coverage.format`, `coverage.history` | `v1` or `v2`, and `complete` or `partial`. Only `complete` means that every charge was reconciled with a receipt. `status: "ok"` means that the checks passed, not that history is whole. |
 | `coverage.boundary` | Position and hash of the last v1 receipt of a transitioned ledger, or `null` |
 | `coverage.calls`, `coverage.sums` | For each counter the `carried` amount from before the transition, the `committed` amount of the v2 receipts and the `stored` total. A sum with v1 history is `carried_not_reconstructed`: v1 receipts do not record amounts, so its carried part is not proven. `null` is not zero. |
+| `identified_operations` | The number of decisions with an [operation identity](operations.md). Present only when it is above zero |
 | `external_coverage` | With `--verify-witness`, the last receipt (`through_seq`) and revocation (`through_revocation_seq`) that a verified checkpoint covers, and whether one carries the ledger tip (`includes_boundary`), which commits to the boundary of a transitioned ledger. Later denials do not fail the audit; a later permit or revocation does. |
 | `unpublished_checkpoint` | `null`, or the staged file found: `staged` is `pending`, `committed`, `partial`, `both` or `unreadable`, and `in_ledger` says whether the ledger holds its write. See `repair-checkpoint` below. |
 | `lost_checkpoints` | Every retained copy that fails its check, with its `fault`. `null` where audit cannot check. See [Lost saved checkpoint record](#lost-saved-checkpoint-record). |
@@ -372,9 +373,34 @@ Such a ledger cannot be upgraded, nothing else may write to it and no command re
 
 **Hosts that use the library.** A host that batches checkpoints under `BatchEvery` has a healthy log that leaves writes uncovered. It must transition through `SqliteLedger::transition` with its own policy and must keep its log. A host whose writers keep their log at another path must also transition through the library and name that log, since the command then claims no coverage and keeps no copy.
 
+### `handfest upgrade-ledger --ledger <PATH>`
+
+Lets a v2 ledger record operation identities, so that a Rust host can make [identified calls](operations.md) on it. The upgrade adds one table in one transaction and keeps every record, hash, counter and checkpoint. A ledger that takes no identified call needs no upgrade, and a new ledger is not upgraded.
+
+**Before the command.** Stop every program that uses the ledger, and copy the ledger with every file beside it. Install all programs from one release: a program from before this command refuses an upgraded ledger whole and writes nothing to it. Start the programs after the command. **There is no way back.** A restored copy forgets every charge and identity made since. A v1 ledger needs `handfest transition-ledger` first.
+
+The command audits the whole ledger and authenticates every stored revocation with the default registry, once before it writes anything and again under the lock of the change. It audits the ledger once more after the change. It reads no checkpoint log and writes no checkpoint.
+
+* **Success:** exit `0` and `{"status":"upgraded","coverage":{...}}` on `stdout`. `coverage` has the fields that `handfest audit` prints.
+* **Failure:** exit `1` and `{"error":"ledger_upgrade_failed","code":"...","message":"..."}` on `stderr`. Every record, counter and checkpoint is unchanged. A ledger that these checks refuse also keeps its journal mode. If a lock or a storage failure stops the command after them, a ledger in write-ahead-log mode can be left in rollback mode.
+
+| `code` | Cause |
+| --- | --- |
+| `missing_ledger` | There is no file at the path |
+| `already_upgraded` | The ledger already takes identified calls |
+| `transition_required` | A v1 ledger |
+| `pre_revocation_ledger` | A ledger from before revocations were stored |
+| `invalid_ledger` | An unknown layout, or a ledger that fails its audit |
+| `revocation_rejected` | A stored revocation that does not authenticate |
+| `storage_error` | A lock, a permission or an I/O failure |
+
+These are errors of the command and not [refusal codes](decision-receipts.md#closed-refusal-code-table) of a receipt. On an upgraded ledger every other command works as before, and `transition-ledger` answers `already_transitioned`.
+
+**Rust hosts:** `SqliteLedger::upgrade` is the same step with your own authenticator. `AuditSnapshot` has the new public field `identified_operations`, so code that builds that struct with a literal must add it.
+
 ### `handfest repair-checkpoint --ledger <PATH> [--set-aside-unconfirmed]`
 
-Finishes or sets aside the checkpoint of an interrupted witnessed write. A witnessed write stages its checkpoint beside the log before it commits and publishes it to the log afterwards. If it fails or is killed after its commit, the staged file stays and every later witnessed write is refused until this command has run. Nothing recovers on its own, and audit only reports the file. Writes without a witness are not affected.
+Finishes or sets aside the checkpoint of an interrupted witnessed write. A witnessed write stages its checkpoint beside the log before it commits and publishes it to the log afterwards. If it fails or is killed after its commit, the staged file stays and every later witnessed write is refused until this command has run. So are a witnessed replay of an [identified call](operations.md) and a witnessed check for fresh authority. Nothing recovers on its own, and audit only reports the file. Writes without a witness are not affected.
 
 The refused `check` or `revoke` records nothing, prints nothing on `stdout` and exits `1` with this line:
 
@@ -418,11 +444,11 @@ No command clears a staged file that repair cannot read as one record. These ste
 4. Run `repair-checkpoint` again. Before any caller resumes, record again every revocation that the ledger lacks.
 5. Confirm with `audit --verify-witness`, then restart the callers.
 
-Where the file was the only record of a committed permit or revocation, strict witnessed writes stay refused because that write is uncovered.
+Where the file was the only record of a committed permit or revocation, strict witnessed writes stay refused because that write is uncovered. So do witnessed replays of identified calls and checks for fresh authority.
 
 #### Lost saved checkpoint record
 
-Handfest keeps a copy, `<log>.published-<sha256>`, of each published record that is the first to cover a revocation, and of each record that repair publishes. Witnessed writers, repair and the transition make them. If the log no longer holds the record of a copy, every witnessed write and witnessed audit is refused with a message that names the copy. The faults are `not_in_log` (the log lacks the record), `malformed` (the copy is damaged or misnamed), `unreadable` (the copy cannot be read) and `not_regular_file`.
+Handfest keeps a copy, `<log>.published-<sha256>`, of each published record that is the first to cover a revocation, and of each record that repair publishes. Witnessed writers, repair and the transition make them. If the log no longer holds the record of a copy, every witnessed write, witnessed audit, witnessed replay of an identified call and witnessed check for fresh authority is refused with a message that names the copy. The faults are `not_in_log` (the log lacks the record), `malformed` (the copy is damaged or misnamed), `unreadable` (the copy cannot be read) and `not_regular_file`.
 
 The cost is one small file for each such record, and each is read on every witnessed operation. Keep signed revocation files: a copy holds hashes, not the revocation. Whoever moves a log aside must move its copies with it.
 

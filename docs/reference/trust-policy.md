@@ -2,7 +2,7 @@
 
 A signed grant shows who signed it. It does not show that the signer owns the resource it names, so anyone can sign a well-formed grant over your repository with their own key. A trust policy is the operator's answer. For each resource and action it lists the keys that may give authority and the evidence their grants must carry.
 
-The policy is a separate file from the grants and from the tool, command and route maps. It can only turn a permit into a denial. In the shipped programs, and wherever `TrustBinding::authorize` rules, a request that the grants refuse stays refused, for the same reason and with the same receipt. The [resource gate](#profiled-grants-in-your-own-server) of an embedding server asks the policy before the conditions and limits of the grants, so there the recorded reason can be the policy's. It still only refuses.
+The policy is a separate file from the grants and from the tool, command and route maps. It can only turn a permit into a denial. In a list, a rule on a row leaves that row out and does not refuse the call. In the shipped programs, and wherever `TrustBinding::authorize` rules, a request that the grants refuse stays refused, for the same reason and with the same receipt. The [resource gate](#profiled-grants-in-your-own-server) of an embedding server asks the policy before the conditions and limits of the grants, so there the recorded reason can be the policy's. It still only refuses.
 
 * [The setting every invocation needs](#the-setting-every-invocation-needs)
 * [Document format](#document-format)
@@ -143,7 +143,7 @@ A policy is identified by the SHA-256 digest of its exact bytes, shown as `sha25
 
 A rule applies when its tenant, resource kind, resource pattern and action all match the request.
 
-* **No rule applies:** the request is denied.
+* **No rule applies:** the request is denied. A row of a list is left out.
 * **One applies:** the key that signed the first grant must be in `owners`, and every requirement must be met.
 * **Several apply:** the key must be in the `owners` of **every** one, and all their requirements are added together. The order of rules does not matter.
 
@@ -153,7 +153,7 @@ Only the first grant's signer counts as the owner. A key that appears at a later
 
 ## Order of refusals
 
-This is the order of `TrustBinding::authorize` and of the shipped programs. The resource gate has [its own](#profiled-grants-in-your-own-server).
+This is the order of `TrustBinding::authorize` and of the shipped programs. The resource gate has [its own](#profiled-grants-in-your-own-server). So does the list gate.
 
 1. The existing checks run first: the chain, revocations, the request's syntax, then each grant's actions, resources, conditions and limits. Their denials keep their own reasons. A call that cannot be mapped, or a chain that cannot be loaded or verified, is refused earlier still.
 2. If they permit, the policy is asked. It reports the first of these that applies:
@@ -172,10 +172,11 @@ The policy is part of the same transaction as revocations and quotas. A policy d
 
 ### Profiled grants in your own server
 
-An embedding server can enforce a profiled grant with the [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource), which always has a policy. There is no unpinned mode.
+An embedding server can enforce a profiled grant with the [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource), which always has a policy. There is no unpinned mode. Lists and searches go through the [list gate](../guides/embedding-facts.md#11-list-and-search-your-own-resources), which always has a policy too.
 
 * **What a rule means.** A rule names a resource kind, a pattern and actions. On a profiled grant these are the names of the one definition that the gate holds, with the meanings it gives them. The format, the rules and the causes are those of this page.
-* **When the policy is asked.** After the signed `ALLOW` and `ON` terms, and **before the resource is opened, any fact is observed and any condition or limit is judged**. So someone who signs their own grant over your resource cannot make the server read it. A request that the facts would refuse as well records the policy's refusal.
+* **When the resource gate asks the policy.** After the signed `ALLOW` and `ON` terms, and **before the resource is opened, any fact is observed and any condition or limit is judged**. So someone who signs their own grant over your resource cannot make the server read it. A request that the facts would refuse as well records the policy's refusal.
+* **When the list gate asks the policy.** For the list action on the collection, after the signed `ALLOW` and `ON` terms and before the collection is opened. For each field action on a row, after the candidates are read and before a fact of that row is asked for. A row that a rule does not admit is left out. So a policy needs a rule for the list action on the collection and for each field action on the rows.
 * **Which tenant.** The gate is bound to one tenant, or to none for a single-tenant policy. A caller whose authenticated tenant differs is refused with `tenant_mismatch` before the grants are looked at.
 
 A policy still never permits what the grants refuse. The gate judges it again in the transaction that records the decision.
@@ -245,17 +246,17 @@ The hook checks them itself before it runs `handfest check`. It blocks the tool 
 
 * **Editing a policy.** `handfest-mcp` and `handfest-http` read the file once, at startup, and keep that policy for every decision, also after `handfest-mcp` reloads a changed chain. Restart them after an edit. `handfest check`, `handfest-exec` and the hook read it on each run.
 * **Upgrading.** Update the hook script and the `handfest` binary together. An older hook gives the new binary no choice, so every call is blocked. A newer hook passes flags that an older binary rejects. Installed templates are copies: rerun `plugins/install.sh` and merge the new `--trust-policy` lines into your configuration yourself. The installer never writes your `trust-policy.json`.
-* **Rolling back.** Older binaries reject these flags, so remove them when you downgrade. The owner and evidence checks are then gone. The ledger does not go back with them: a program from before the version 2 ledger refuses it, with or without policy denials, and there is [no downgrade](cli.md#handfest-transition-ledger---ledger-path).
+* **Rolling back.** Older binaries reject these flags, so remove them when you downgrade. The owner and evidence checks are then gone. The ledger does not go back with them: a program from before the version 2 ledger refuses it, with or without policy denials, and there is [no downgrade](cli.md#handfest-transition-ledger---ledger-path). A program from before `handfest upgrade-ledger` likewise refuses an [upgraded ledger](operations.md#upgrade-a-ledger).
 
 ## Library use
 
-`handfest_pep::resolve_trust_mode` applies the rules above to a set of flags. `GateEngine`, `McpProxy` and `HttpProxy` take a policy through `with_trust_policy`, and `SqliteLedger` and `AnchoredLedger` rule under one through `TrustPolicyLedger::evaluate_and_record_with_trust`. `TrustBinding::authorize` is the pure rule under all of them. A server that embeds Handfest for several tenants holds one binding per tenant and picks it from its own authenticated context.
+`handfest_pep::resolve_trust_mode` applies the rules above to a set of flags. `GateEngine`, `McpProxy` and `HttpProxy` take a policy through `with_trust_policy`, and `SqliteLedger` and `AnchoredLedger` rule under one through `TrustPolicyLedger::evaluate_and_record_with_trust`. The [identified call and the check for fresh authority](operations.md) take a policy in `OperationCall::trust` and rule under it. `TrustBinding::authorize` is the pure rule under all of them. A server that embeds Handfest for several tenants holds one binding per tenant and picks it from its own authenticated context.
 
 A policy does not replace the [authentication of stored revocations](revocation-authentication.md). The ledger authenticates every stored revocation before the policy rules, and one that fails refuses the call without a receipt or a charge. Attach a verifier with `SqliteLedger::with_revocation_authenticator`. The shipped programs do so in both modes.
 
-Calls without a policy behave as before and need no option, and they **establish no owner binding and no evidence requirement**. These are `authorize` and `authorize_with_revocations`, the ledger methods `evaluate_and_record`, `evaluate_and_record_with_revocations` and `evaluate_and_record_atomic`, and an engine or proxy on which `with_trust_policy` was not called. Using one of those ledger methods through `GateEngine::ledger_mut` also passes by an installed policy.
+Calls without a policy behave as before and need no option, and they **establish no owner binding and no evidence requirement**. These are `authorize` and `authorize_with_revocations`, the ledger methods `evaluate_and_record`, `evaluate_and_record_with_revocations` and `evaluate_and_record_atomic`, an engine or proxy on which `with_trust_policy` was not called, and an identified call or a check for fresh authority whose `OperationCall::trust` is `None`. Using one of those ledger methods through `GateEngine::ledger_mut` also passes by an installed policy.
 
-The v2 evaluators, `authorize_v2`, `authorize_v2_with_revocations`, `authorize_v2_with_reason`, `authorize_profiled_v2` and `refuse_before_observations`, take no policy at all, with the same limit. `authorize_profiled` and `decide_profiled`, which decide on grants with a [domain profile](../guides/embedding-facts.md), take no policy either. None of these calls establishes an owner binding or an evidence requirement. For profiled grants `ResourceGate` in `handfest-pep`, and `screen_resource` and `authorize_resource` under it, [rule under a policy](#profiled-grants-in-your-own-server). `TrustBinding::authorize` returns a [v2 receipt](decision-receipts.md). Its code `TrustPolicy` says that the policy refused, and the cause is in the reason that the ledger records beside it.
+The v2 evaluators, `authorize_v2`, `authorize_v2_with_revocations`, `authorize_v2_with_reason`, `authorize_profiled_v2` and `refuse_before_observations`, take no policy at all, with the same limit. `authorize_profiled` and `decide_profiled`, which decide on grants with a [domain profile](../guides/embedding-facts.md), take no policy either. None of these calls establishes an owner binding or an evidence requirement. For profiled grants `ResourceGate` in `handfest-pep`, and `screen_resource` and `authorize_resource` under it, [rule under a policy](#profiled-grants-in-your-own-server). So do `ListGate`, and `screen_list` and `authorize_list` under it. `TrustBinding::authorize` returns a [v2 receipt](decision-receipts.md). Its code `TrustPolicy` says that the policy refused, and the cause is in the reason that the ledger records beside it.
 
 ## Limits
 

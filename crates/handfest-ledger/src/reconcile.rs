@@ -1,5 +1,5 @@
-//! Reconciliation of a whole ledger inside one read snapshot: records, boundary, counters and
-//! revocations, and the coverage that the result can claim.
+//! Reconciliation of a whole ledger inside one read snapshot: records, boundary, counters,
+//! revocations and identity records, and the coverage that the result can claim.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -88,6 +88,8 @@ pub(crate) struct Reconciled {
     pub(crate) chain_hashes: LedgerChainHashes,
     pub(crate) coverage: LedgerCoverage,
     pub(crate) revocations: Vec<StoredRevocation>,
+    /// The number of decisions with an operation identity.
+    pub(crate) identified: usize,
 }
 
 type CallTotals = BTreeMap<MandateId, u64>;
@@ -137,6 +139,7 @@ pub(crate) fn reconcile<F: FnOnce()>(
         Ok(())
     })?;
     after_receipts();
+    verify_identity_rows(conn, layout, tips.v1_count)?;
 
     let v2 = if let Some(StatedBoundary { boundary, hash }) = &stated {
         verify_sqlite_sequence_hwm(conn, "receipts_v1", tips.v1_count)?;
@@ -171,7 +174,37 @@ pub(crate) fn reconcile<F: FnOnce()>(
         },
         coverage,
         revocations: revocations.stored,
+        identified: tips.identified,
     })
+}
+
+/// Refuses an identity row that belongs to no decision. The scan has checked every other one beside
+/// its decision, and the two constraints of the table keep each of them single.
+fn verify_identity_rows(
+    conn: &Connection,
+    layout: LedgerLayout,
+    v1_count: i64,
+) -> Result<(), LedgerError> {
+    match layout {
+        LedgerLayout::Empty | LedgerLayout::PreRevocation | LedgerLayout::V1 | LedgerLayout::V2 => {
+            Ok(())
+        }
+        LedgerLayout::V2Operations => {
+            let without_entry: Option<i64> = conn.query_row(
+                "SELECT min(entry_seq) FROM operations
+                 WHERE entry_seq NOT IN (SELECT seq FROM receipts_v2)",
+                [],
+                |row| row.get(0),
+            )?;
+            match without_entry {
+                None => Ok(()),
+                Some(entry) => Err(LedgerError::Integrity(format!(
+                    "seq {}: operation identity without a decision",
+                    v1_count.saturating_add(entry)
+                ))),
+            }
+        }
+    }
 }
 
 fn load_stated_boundary(
@@ -180,7 +213,7 @@ fn load_stated_boundary(
 ) -> Result<Option<StatedBoundary>, LedgerError> {
     match layout {
         LedgerLayout::Empty | LedgerLayout::PreRevocation | LedgerLayout::V1 => Ok(None),
-        LedgerLayout::V2 => {
+        LedgerLayout::V2 | LedgerLayout::V2Operations => {
             let row = load_boundary_row(conn)?;
             let calls = load_call_totals(conn, "carried_calls")?;
             let sums = load_sum_totals(conn, "carried_sums", &calls)?;

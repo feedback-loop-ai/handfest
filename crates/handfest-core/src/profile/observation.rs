@@ -14,6 +14,10 @@ use super::{FactDefinition, ProfileDigest, ProfileRefusalCode};
 ///
 /// Every member is required: there is no default and no constructor. `Debug` prints no member.
 ///
+/// The list judgment builds one such value itself: the row count, and only where no signed condition
+/// reads that field. No source read it and no host supplied it. It holds the declared unit, the first
+/// declared producer, the row, the decision time, the greatest age limit and the pinned digest.
+///
 /// # Every member is required
 ///
 /// This observation is complete:
@@ -181,7 +185,8 @@ pub struct ProfileObservation {
     pub producer: String,
     /// Kind of the resource the value was read for.
     pub resource_kind: String,
-    /// ID of the resource the value was read for, byte for byte as the request names it.
+    /// ID of the resource the value was read for, byte for byte as the request names it. In a list it
+    /// is the row of the question.
     pub resource_id: String,
     /// When the source observed the value, in UTC seconds.
     pub observed_at: i64,
@@ -200,8 +205,8 @@ impl fmt::Debug for ProfileObservation {
 /// Error returned for every item supplied to a field that it duplicates or that was already
 /// duplicated.
 ///
-/// The item is kept, so ignoring this error does not hide it: a decision that needs the field
-/// refuses.
+/// The item is kept, so ignoring this error does not hide it: a decision on one request that needs
+/// the field is refused, and a list leaves the row out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateObservation {
     pub field: String,
@@ -223,10 +228,11 @@ impl fmt::Display for DuplicateObservation {
 
 impl core::error::Error for DuplicateObservation {}
 
-/// One item a host supplied for a field.
+/// One item a host supplied for a field, or the row count that the list judgment puts into its own
+/// copy of a list's set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Supplied {
-    /// A value from an authenticated source.
+    /// A value from an authenticated source, or the row count that core states.
     Observed(ProfileObservation),
     /// A claim without an authenticated source.
     Unverified,
@@ -234,7 +240,8 @@ pub enum Supplied {
     Unknown,
 }
 
-/// Per-request observations supplied by trusted embedding code.
+/// Per-request observations supplied by trusted embedding code. Where the list judgment states a row
+/// count, it does so in its own copy of a list's set and never in the set that the server supplied.
 ///
 /// Untrusted request data has no path to the verified form: a claim without authenticated
 /// provenance is recorded as unverified, whatever producer it names.
@@ -454,6 +461,14 @@ impl ProfileFacts {
 
     pub(super) fn items(&self, field: &str) -> &[Supplied] {
         self.entries.get(field).map_or(&[], Vec::as_slice)
+    }
+
+    /// A copy in which `field` holds `observation` and nothing else.
+    pub(crate) fn with_only(&self, field: &str, observation: ProfileObservation) -> Self {
+        let mut copy = self.clone();
+        let only = alloc::vec![Supplied::Observed(observation)];
+        copy.entries.insert(field.into(), only);
+        copy
     }
 
     fn insert(&mut self, field: String, item: Supplied) -> Result<(), DuplicateObservation> {

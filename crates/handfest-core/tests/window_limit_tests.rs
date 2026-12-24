@@ -581,6 +581,38 @@ fn hf206_sums_of_other_units_and_fields_stay_apart() {
     }
 }
 
+/// The permit that is judged again takes up no period, but a permit that is recorded after it with
+/// an earlier time still counts from its time.
+#[test]
+fn hf207_permit_judged_again_sets_the_counted_time() {
+    let ast = root("LIMIT 2 calls in any 1 hour\n");
+    let (mandate, window) = (ast.mandate_id(), ast.limits()[0].window().unwrap());
+    let permit = |timestamp: i64| {
+        let input = OracleFrameInput {
+            timestamp,
+            chain_ids: vec![mandate.0],
+            charges: vec![OracleChargeGroup {
+                mandate_id: mandate.0,
+                calls: 1,
+                sums: vec![],
+            }],
+            ..two_sum_vector_input(None)
+        };
+        ReceiptV2::decode(&encode_v2_frame(&input).0).unwrap()
+    };
+    let calls = |own_time: i64| {
+        let mut tally = WindowTally::new(NOW + 3_600, [&ast]);
+        tally.observe_judged_again(&permit(own_time)).unwrap();
+        tally.observe(&permit(NOW - 1)).unwrap();
+        assert_eq!(tally.permits(&mandate), 2);
+        let mut usage = QuotaSnapshot::new();
+        tally.supply(&mut usage);
+        usage.window_calls(&mandate, window)
+    };
+    assert_eq!(calls(NOW), Some(1), "the later permit counts from NOW");
+    assert_eq!(calls(NOW - 1), Some(0), "both are older than the period");
+}
+
 fn code_of(receipt: &ReceiptV2) -> RefusalCode {
     assert!(receipt.charges().is_empty(), "a denial charges nothing");
     match receipt.verdict() {
