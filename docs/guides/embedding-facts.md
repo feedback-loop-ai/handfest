@@ -284,7 +284,7 @@ wake(waits.check(|_| fresh_blinding()).ended);
 `open` and `use_view` are those of [section 9](#9-enforce-on-your-own-resource). A registration permits nothing and charges nothing, and one that opens records nothing. It binds the caller, the chain, one action and one watched resource. A watched ID that ends in `/` covers every ID that begins with it, and any other covers itself alone. The grants and the trust policy must cover the watched ID itself: a grant `ON message "mailbox/pilot/inbox/*"` covers `mailbox/pilot/inbox/`.
 
 * **A wait or a stream** is one `deliver` for each event. Each has its own receipt and its own charge.
-* **A queued effect that cannot be taken back**, such as a send, is one `handoff`. It is attempted at most once.
+* **A queued effect that cannot be taken back**, such as a send, is one `handoff`. It is attempted at most once. Its registration lives in memory, so after a restart the same send is a new decision. A send that must keep one decision over a restart is an identified operation, as in [Approve One Exact Draft](exact-draft-approval.md). One send never uses both.
 * **An idle caller** is rechecked by `check`, which discloses and charges nothing.
 
 ### The order of a delivery

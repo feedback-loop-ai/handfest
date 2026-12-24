@@ -202,7 +202,8 @@ impl<L: OperationLedger, C: Clock, S: TrustSource> Host<L, C, S> {
         Ok(operation.clone())
     }
 
-    /// Hands a kept intent to the provider, at most once ever, or says why not.
+    /// Hands a kept intent to the provider, once at most while the outbox keeps its claim, or says
+    /// why not.
     ///
     /// It takes nothing but the identity, so that every retry uses the inputs of the first attempt.
     pub(crate) fn dispatch(
