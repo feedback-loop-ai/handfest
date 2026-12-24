@@ -13,12 +13,14 @@ No library interface is added or changed. The names below are those of the examp
 | `Proposal::parse(json, contents)` | The agent's bytes | A proposal, or `DraftRefusal` |
 | `Host::draft(proposal, entropy)` | Host-drawn identity and blinding value | `Parcel`, or `DraftRefusal` |
 | `Parcel::new(canonical, contents)` | Bytes and contents as received | A `Parcel` whose contents match its bytes, or `DraftRefusal` |
-| `review(parties, canonical, contents, valid_from, valid_until)` | On the sender's side, what that side received | The screen and the text to sign, or `Refusal` |
+| `review(parties, canonical, contents, valid_from, valid_until)` | On the sender's side, what that side received | The screen and the text to sign, or `Refusal`, `Window` among them |
 | `Host::admit(canonical, contents, approval)` | The offered draft and a `SignedMandate` | The `OperationId` of the durable intent, or `AdmitError` |
 | `Host::dispatch(identity, provider, observe)` | The kept intent only | `Outcome`, or `HostFailure` |
 | `Provider::send(checked_parcel, key)` | The checked bytes, by move | `Some(Accepted)`, `Some(Refused)` or `None` for no answer |
 
-The host is built from the configured parties, an `OperationLedger`, a `Clock`, the outbox, the key file and a source of the current trust policy bytes and extra revocations. `observe` is told each durable step: `IntentDurable`, `Authorized`, `Claimed`, `Checked`, `Compared`, `HandedOff`, `Recorded`. It changes nothing by itself.
+The host is built from the configured parties, an `OperationLedger`, a `Clock`, the outbox, the path of the key file and a source of the current trust policy bytes and extra revocations. The source has one fallible reading for each, `policy()` and `revocations()`. A failed reading is never an empty value and never an earlier one. Bytes that are not a policy of single tenancy count as an unreadable policy. `observe` is told each durable step: `IntentDurable`, `Authorized`, `Claimed`, `Checked`, `Compared`, `HandedOff`, `Recorded`. It changes nothing by itself.
+
+`dispatch` reads the key file that the intent's `key-ref` names once, after the kept intent has checked and before the identified call, and uses those bytes for the call and the check. The file holds exactly 32 bytes. A claimed intent reads no key, policy or revocation.
 
 `review` and `admit` take bytes and contents, and no value that another side vouches for. Each builds the `Parcel` first, so each content is verified against its declared length and digest before anything else happens, and `admit` does so before it looks up or publishes an intent.
 
@@ -30,7 +32,7 @@ The host is built from the configured parties, an `OperationLedger`, a `Clock`, 
 | --- | --- | --- | --- | --- |
 | `AdmitError::Refused` from `admit` | Refused before anything | Nothing | Nothing new | Not called |
 | `AdmitError::Failed` from `admit` | The outbox failed | Nothing | Possibly a published intent | Not called |
-| `Outcome::Refused(Refusal)` | A kept intent no longer checks | Nothing | Unchanged | Not called |
+| `Outcome::Refused(Refusal)` | A kept intent no longer checks | Nothing by this run. A permit and charge of an earlier run stand | Unchanged | Not called |
 | `Outcome::Denied(code)` | A recorded denial, final | The denial, uncharged | The intent | Not called |
 | `Outcome::NotHandedOff(Cause)` | Stopped after the claim | The permit and its charge | Claim and cause | Not called |
 | `Outcome::Accepted` | | The permit | Claim and answer | Called once by this host |
@@ -44,12 +46,14 @@ None of them says that a message was delivered. A permit is never returned as a 
 | Type | Variants | Meaning |
 | --- | --- | --- |
 | `DraftRefusal` | Too large or over a bound (which), syntax, repeated, unknown or missing member, wrong kind of value, version, address (role, position, fault), duplicate recipient (role, position), no recipient, subject, attachment name, media type or content (position), content count, identity, encoding | No draft, digest or intent |
-| `Refusal` | `Draft(DraftRefusal)`, `NotThisApproval`, `Signature`, `Policy(cause)`, `PolicyUnreadable`, `OtherDraft`, `IdentityMismatch` | Nothing new is kept or recorded |
+| `Refusal` | `Draft(DraftRefusal)`, `NotThisApproval`, `Signature`, `Policy(cause)`, `PolicyUnreadable`, `OtherDraft`, `IdentityMismatch`, `Window` | Nothing new is kept or recorded |
 | `AdmitError` | `Refused(Refusal)`, `Failed(HostFailure)`, the latter only with `Store` | What `admit` returns instead of an identity |
-| `Cause` | `Refused(RefusalCode)` (revoked mandate, revoked key, invalid proof for expiry, and the rest), `Policy(cause)`, `PolicyUnreadable`, `CheckFailed` (a busy or failing ledger included), `Changed(draft, approval, payload, attachment or unreadable)` | Closed as not handed off |
-| `HostFailure` | `NoIntent`, `Store`, `Policy` (unreadable before the call), `Undecided(OperationError)`, `NotRecorded` | Says nothing about a send. The same call is made again: `dispatch` replays, decides or reports `Unknown`; `admit` publishes, or finds the intent, compares and syncs |
+| `Cause` | `Refused(RefusalCode)` (revoked mandate, revoked key, invalid proof for expiry, and the rest), `Policy(cause)`, `PolicyUnreadable`, `RevocationsUnreadable`, `CheckFailed` (a busy or failing ledger included), `Changed(draft, approval, payload, attachment or unreadable)` | Closed as not handed off |
+| `HostFailure` | `NoIntent`, `Store`, `Policy` and `Revocations` (unreadable before the identified call), `Key` (the key file is missing, unreadable or not 32 bytes), `Undecided(OperationError)`, `NotRecorded` | Says nothing about a send. `Policy`, `Revocations` and `Key` record and claim nothing. The same call is made again: `dispatch` replays, decides or reports `Unknown`; `admit` publishes, or finds the intent, compares and syncs |
 
-`Signature` means that the envelope does not verify, or that the policy screen's gate itself, and not the policy, refuses the approval at its own start time. An empty validity window causes the latter. In `DraftRefusal`, content without the declared length or digest is named by its position, and another number of contents than of entries by the content count.
+`Signature` means that the envelope does not verify, or that the policy screen's gate itself, and not the policy, refuses the approval at its own start time. An empty validity window causes the latter. An inverted window, or a time outside the range of RFC 3339, does not verify.
+
+`Window` is the review's alone: the start or the end is a time that RFC 3339 cannot express, so it cannot be shown, and no screen or text is returned. The review writes both with `try_format_rfc3339_utc` of core. In `DraftRefusal`, content without the declared length or digest is named by its position, and another number of contents than of entries by the content count.
 
 No variant, `Display` or `Debug` holds a recipient, subject, body, content or blinding value, or a name that the input chose: members are named only where the name is one of the fixed ones. The reason text of a ledger's refusal is not kept.
 

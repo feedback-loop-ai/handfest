@@ -87,20 +87,22 @@ It is rendered by `try_render_canonical` from a `HandfestAstBuilder` with no pro
 | `draft` | Canonical bytes | At publication |
 | `attachment-<n>` | Content of entry n | At publication |
 | `approval.json` | The `SignedMandate` of the first admitted attempt | At publication |
-| `key-ref` | Path of the commitment key file, not the key | At publication |
+| `key-ref` | Path of the commitment key file that the host was configured with, not the key | At publication |
 | `claim` | Empty | `create_new`, file and directory synced |
 | `outcome` | One line | By the claim holder, temporary file, sync, rename, directory sync |
 
+`dispatch` reads the key file that `key-ref` names, also where the host's configuration has changed since. A `key-ref` that cannot be read is a failure of the outbox. A key file that is missing, unreadable or not exactly 32 bytes is `HostFailure::Key`; its bytes are never cut, padded or replaced. Nothing is recorded or claimed in either case.
+
 Publication writes a directory with a name that starts with `.` and is unique to the attempt, syncs every file and the directory, and renames it. If the target exists, the attempt removes its own and compares. Every successful return of `admit`, the one that found an intent included, comes after a sync of the outbox directory. A left temporary directory of a dead host is ignored and holds a draft, so it is as confidential as the rest.
 
-`outcome` is one of `accepted`, `provider-refused`, `not-handed-off refused <code byte>`, `not-handed-off policy <name>`, `not-handed-off policy-unreadable`, `not-handed-off check-failed` and `not-handed-off changed <name>`. Any other content reads as `Unknown`.
+`outcome` is one of `accepted`, `provider-refused`, `not-handed-off refused <code byte>`, `not-handed-off policy <name>`, `not-handed-off policy-unreadable`, `not-handed-off revocations-unreadable`, `not-handed-off check-failed` and `not-handed-off changed <name>`. Any other content reads as `Unknown`.
 
 ### States of one identity
 
 | State | Holds | Next |
 | --- | --- | --- |
 | No intent | Nothing | `admit` |
-| Intent | The four inputs | `dispatch`: a denial leaves it here and replays; a ledger error leaves it here |
+| Intent | The four inputs | `dispatch`: a denial leaves it here and replays; a ledger error, or a policy, revocation source or key that cannot be read before the call, leaves it here |
 | Claimed | `claim` | Only the attempt that created it goes on |
 | Closed | `claim` and `outcome` | Nothing. `dispatch` returns the outcome |
 | Unknown | `claim` without a readable `outcome` | Nothing automatic. A person or the provider settles it |
@@ -109,7 +111,7 @@ Publication writes a directory with a name that starts with `.` and is unique to
 
 Labels start in column 0. Every value is on lines of its own, `  "<chunk>"` for the first and `  +"<chunk>"` for a continuation, or `  (none)`. Inside a chunk `\` is `\\`, `"` is `\"`, line feed, carriage return and tab are `\n`, `\r` and `\t`, and every other character outside `0x20..=0x7E` is `\u{X}`. A chunk has at most 72 characters and no escape is split. The body is one value for each line, ending with its `\n`.
 
-Every label is fixed text, alone on its line from column 0, and ends with a colon. In order: `Handfest example draft, format 1:`, which has no value; `Operation:`, `Blinding value:`, `From:`, `To:`, `Cc:`, `Bcc:`, `Subject:`, `Body:`; for each attachment `Attachment <n> name:`, `Attachment <n> media type:`, `Attachment <n> length:` and `Attachment <n> SHA-256:`; `Approval digest:`; `Text to be signed:`, followed by each line of the text after `| `, not wrapped; `Valid from:` and `Valid until:`, in RFC 3339. A terminal narrower than 80 columns can still wrap a line.
+Every label is fixed text, alone on its line from column 0, and ends with a colon. In order: `Handfest example draft, format 1:`, which has no value; `Operation:`, `Blinding value:`, `From:`, `To:`, `Cc:`, `Bcc:`, `Subject:`, `Body:`; for each attachment `Attachment <n> name:`, `Attachment <n> media type:`, `Attachment <n> length:` and `Attachment <n> SHA-256:`; `Approval digest:`; `Text to be signed:`, followed by each line of the text after `| `, not wrapped; `Valid from:` and `Valid until:`, in RFC 3339; a time that RFC 3339 cannot express gives no screen at all. A terminal narrower than 80 columns can still wrap a line.
 
 In the signed text only a character outside `0x20..=0x7E` other than the line feed is replaced, as `\u{X}`; everything else is shown as it is signed. The canonical text writes a backslash of a name as two, so a single `\u{` is always the review's own.
 

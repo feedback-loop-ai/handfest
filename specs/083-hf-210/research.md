@@ -33,6 +33,7 @@ Give `Prepared.payload` a draft digest and add cases to `hf207_outbox_tests`. It
 | `WaitGate::handoff` | One attempt per registration, in memory. After a restart a second decision, which a one-call limit turns into a denial that loses the recorded permit. Profiled grants only |
 | Both: identified call inside a handoff | Two approvals and two charges |
 | Fresh check before the claim, as the fixture does | What changes while the claim is made is not seen |
+| One reading that gives the policy and the extra revocations together | One cause for two sources, so an operator cannot tell which one failed. Two readings, each with its own cause, are chosen |
 | Return the claim after a stop that preceded the handoff | Saves an approval; needs proof that nothing left, and a second path that can send twice if it is wrong |
 | Send again with the same idempotency key | Rests on a promise that a provider may not give |
 
