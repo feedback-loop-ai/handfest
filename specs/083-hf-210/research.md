@@ -46,6 +46,15 @@ Give `Prepared.payload` a draft digest and add cases to `hf207_outbox_tests`. It
 | No blinding value | Anyone who saw the message can test bcc candidates against the signed digest |
 | Fold local parts, sort attachments, show Unicode as written | Each lets something change or mislead unseen |
 
+### Attachment content at admission
+
+| Alternative | Cost |
+| --- | --- |
+| Verify contents only before the handoff | The approved bytes beside other content pass the text comparison, so that content would be kept, permitted, charged and claimed before the intent closed as changed. FR-006 asks for refusal before anything is kept |
+| `admit` takes a ready `Parcel` | The type alone carries the check, and no case can show admission refusing with the ledger and outbox unchanged. In a real host the draft comes back to it from another side |
+
+Chosen: `admit` and `review` take bytes and contents and build the parcel through its one verifying constructor.
+
 ### Intent storage
 
 A directory per identity that one `rename` publishes. A rename onto a directory that holds files fails, so exactly one of two attempts publishes, and no reader sees a part. A file written in place with `create_new` can be read half written; a `rename` onto a file replaces it, which would let a later approval take the place of the first. A SQLite table would need a second schema and `rusqlite` in the example.

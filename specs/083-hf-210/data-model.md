@@ -13,7 +13,7 @@ Chosen for this example. No provider or mail standard is the source of a number.
 | Value | Bound |
 | --- | --- |
 | Proposal input | 1,048,576 bytes |
-| One address | 3 to 256 bytes |
+| One address | 5 to 256 bytes, the shortest being `a@b.c`; the length is judged before the form |
 | Recipients over the three roles | 1 to 64 |
 | Subject | 0 to 1,024 bytes |
 | Body | 0 to 65,536 bytes |
@@ -51,7 +51,9 @@ Chosen for this example. No provider or mail standard is the source of a number.
 
 The digest is SHA-256 of all of it. Attachment content is not in the bytes; its digest and length are. The decoder refuses a wrong magic, another version, a truncated or trailing byte, a count or length above its bound before it reserves anything, and any bytes that differ from the encoding of what it read (an unsorted list or an upper-case domain). It uses the same constructor as the proposal, so one place holds every rule.
 
-`Parcel` is the canonical bytes and the contents of the attachments, in order. `CheckedParcel` has the same content and is built only by the comparison before the handoff.
+`Parcel` is the canonical bytes, the draft decoded from them and the contents of the attachments, in order. Its fields are private and it has one constructor, `Parcel::new(canonical, contents)`, which decodes the bytes and then verifies the contents: one for each attachment entry, each of the declared length and SHA-256. It refuses with the content count or content position cause of `DraftRefusal`. So no parcel holds content that its bytes do not name. `Host::draft` returns one, and `review`, `admit` and the loading of a kept intent build one from the bytes they are given before they use them.
+
+`CheckedParcel` has the same content and is built only by the comparison before the handoff, which verifies contents with the same function.
 
 ### Proposal
 
@@ -107,11 +109,11 @@ Publication writes a directory with a name that starts with `.` and is unique to
 
 Labels start in column 0. Every value is on lines of its own, `  "<chunk>"` for the first and `  +"<chunk>"` for a continuation, or `  (none)`. Inside a chunk `\` is `\\`, `"` is `\"`, line feed, carriage return and tab are `\n`, `\r` and `\t`, and every other character outside `0x20..=0x7E` is `\u{X}`. A chunk has at most 72 characters and no escape is split. The body is one value for each line, ending with its `\n`.
 
-The sections are, in order: a first line naming the format and version, `Operation`, `Blinding value`, `From`, `To`, `Cc`, `Bcc`, `Subject`, `Body`, one section for each attachment with its name, media type, length and SHA-256, `Approval digest`, `Text to be signed` with each line of the text after `| `, not wrapped, `Valid from` and `Valid until` in RFC 3339. A terminal narrower than 80 columns can still wrap a line.
+Every label is fixed text, alone on its line from column 0, and ends with a colon. In order: `Handfest example draft, format 1:`, which has no value; `Operation:`, `Blinding value:`, `From:`, `To:`, `Cc:`, `Bcc:`, `Subject:`, `Body:`; for each attachment `Attachment <n> name:`, `Attachment <n> media type:`, `Attachment <n> length:` and `Attachment <n> SHA-256:`; `Approval digest:`; `Text to be signed:`, followed by each line of the text after `| `, not wrapped; `Valid from:` and `Valid until:`, in RFC 3339. A terminal narrower than 80 columns can still wrap a line.
 
 In the signed text only a character outside `0x20..=0x7E` other than the line feed is replaced, as `\u{X}`; everything else is shown as it is signed. The canonical text writes a backslash of a name as two, so a single `\u{` is always the review's own.
 
-The line of an actor or a condition in the signed text can be longer than 80 columns. These lines come from the host's configuration and a hex digest; the one value of the draft in them, the mailbox, has no space or colon and so cannot look like a label.
+Lines of the signed text can be longer than 80 columns: an actor's line, the condition and the `ON` line. A terminal wraps them without the `| `. The actor lines come from the host's configuration and the condition holds a hex digest. The one value of the draft there is the mailbox, up to 256 bytes, which comes from the proposal. An address holds no colon, space, quote or `|`, so no row that a terminal cuts out of it can end with the colon of a label or begin a value line or a signed line.
 
 ### Fake providers
 

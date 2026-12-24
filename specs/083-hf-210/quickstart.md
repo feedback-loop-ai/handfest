@@ -21,10 +21,10 @@ cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 
 git diff --exit-code 038eacac7dc6b30572283941eaf3b4012b2c21e6 -- Cargo.toml Cargo.lock 'crates/*/Cargo.toml' 'crates/*/src'
-cargo +nightly-2026-10-22 llvm-cov --branch -p handfest-pep --test hf210 --disable-default-ignore-filename-regex
+cargo +nightly-2026-10-22 llvm-cov --branch -p handfest-pep --test hf210 --no-default-ignore-filename-regex
 ```
 
-`cargo-llvm-cov` leaves out files under `examples/` unless its default filter is turned off. Read the lines of `examples/draft_send/` only.
+`cargo-llvm-cov` leaves out files under `examples/` unless its default filter is turned off. The flag is written as HF-201's quickstart writes it. It was not checked here, so confirm it with `cargo llvm-cov --help` and record what was run. Read the lines of `examples/draft_send/` only.
 
 For each row of the [verification table](plan.md#verification), run a guard trial: a copy outside this checkout with its own `CARGO_TARGET_DIR`, one guard removed so that the copy still compiles, the named case, a required failure, then delete both. A trial that can block runs under `timeout`. Notes and logs go to `.brokkr/state/hf210`.
 
