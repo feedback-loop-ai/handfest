@@ -426,7 +426,7 @@ the trust policy cannot be read
 the revocations cannot be read
 the commitment key cannot be read
 no decision: the operation identity is already recorded for a different request
-the outcome was not recorded";
+the outcome was not durably recorded";
     let failures = failures.map(|failure| AdmitError::from(failure).to_string());
     assert_eq!(failures, expected.lines().collect::<Vec<_>>()[..]);
 }

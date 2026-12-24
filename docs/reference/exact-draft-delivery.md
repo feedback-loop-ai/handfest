@@ -254,7 +254,7 @@ No further false sentence was found. That is not proof that none exists.
 
 ## Joined with the stories before it
 
-The story was joined with HF-204, HF-211 and HF-911 and with the last corrections of HF-207. Its results, coverage and guard trials above are those of the story alone, at the named revisions. On the joined tree the 76 cases of `hf210` pass, and so do the document checks of every story.
+The story was joined with HF-204, HF-211 and HF-911 and with the last corrections of HF-207. Its results, coverage and guard trials above are those of the story alone, at the named revisions. On the joined tree the 77 cases of `hf210` pass, and so do the document checks of every story.
 
 | Story | Settled |
 | --- | --- |
@@ -272,6 +272,7 @@ A review found that `dispatch` trusted an earlier `admit` to have made the inten
 | No bound on the recipients of all roles together, which the decoder does not judge | `draft_cases::bounds_and_one_beyond` |
 | No bound in `draft.rs` on the subject, the body, the number of attachments, an attachment name or a media type, one at a time, while the decoder keeps its own | the same |
 | Decoder: the format name alone, or trailing bytes alone, while the comparison with its own encoding stays | `draft_cases::the_decoder_accepts_only_what_the_encoder_writes` |
+| The sync after an outcome is put in place | `retry_cases::an_outcome_that_is_not_durable_is_reported` |
 | Fewer characters allowed in a local part, a domain or a media type | `draft_cases::every_allowed_character_is_accepted` |
 
 The rows above for the format name and for trailing bytes, at the earlier revisions, had changed the comparison with the encoding too. They did not show these checks alone. Two cases with another thread now fail, and do not hang, if a dispatch ends before the point where the two meet.

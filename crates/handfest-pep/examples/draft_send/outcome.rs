@@ -270,7 +270,8 @@ pub(crate) enum HostFailure {
     Key,
     /// The identified call gave no decision.
     Undecided(OperationError),
-    /// The intent ended and the outbox did not take the outcome, which is unknown from now on.
+    /// The intent ended and its outcome is not known to be kept. A later attempt reads it if the
+    /// outbox took it after all, and is told unknown if not. Neither sends.
     NotRecorded,
 }
 
@@ -283,7 +284,7 @@ impl fmt::Display for HostFailure {
             Self::Revocations => f.write_str("the revocations cannot be read"),
             Self::Key => f.write_str("the commitment key cannot be read"),
             Self::Undecided(err) => write!(f, "no decision: {err}"),
-            Self::NotRecorded => f.write_str("the outcome was not recorded"),
+            Self::NotRecorded => f.write_str("the outcome was not durably recorded"),
         }
     }
 }

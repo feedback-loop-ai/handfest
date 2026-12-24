@@ -27,7 +27,7 @@ cargo +nightly-2026-10-22 llvm-cov --branch -p handfest-pep --test hf210 --no-de
 
 ## Unchanged library check
 
-No manifest, lock file or library source may differ from the base, and no library source may be new. Run it on the committed tree. The pathspecs need `:(glob)` and `**`: a plain `crates/*/src` matches no file, so a check with it could not fail. The second block shows on a disposable copy that the check fails, for a changed and for an added source.
+No manifest, lock file or library source may differ from the base, and no library source may be new. Run it on the committed tree of the story alone, where the base is the planning base. On the joined tree, give the tree that the story is merged into as the base: there it names one file, `crates/handfest-pep/src/operation.rs`, in which only comment lines differ. The pathspecs need `:(glob)` and `**`: a plain `crates/*/src` matches no file, so a check with it could not fail. The second block shows on a disposable copy that the check fails, for a changed and for an added source.
 
 ```bash
 unchanged() {

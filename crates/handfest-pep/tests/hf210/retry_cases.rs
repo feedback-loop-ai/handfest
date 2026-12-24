@@ -408,6 +408,27 @@ fn an_attempt_that_loses_the_claim_is_told_unknown() {
 }
 
 /// The provider answered and the host cannot keep it. It says so, and never sends again.
+/// The outcome is in place and its directory was not synced. The caller is told so, and a later
+/// attempt reads the true answer.
+#[test]
+fn an_outcome_that_is_not_durable_is_reported() {
+    let (world, mut provider) = (World::new(), FakeProvider::accepting());
+    let operation = world.admitted(&Message::sample());
+    let intent = world.intent_dir(&operation);
+    let ended = world.dispatch(&operation, &mut provider, |step| {
+        assert!(step != Step::Recorded);
+        if step == Step::HandedOff {
+            set_mode(&intent, 0o300);
+        }
+    });
+    set_mode(&intent, 0o700);
+    assert!(matches!(ended, Err(HostFailure::NotRecorded)), "{ended:?}");
+    let again = world.dispatch(&operation, &mut provider, |step| panic!("{step:?}"));
+    assert_eq!(again.unwrap(), Outcome::Accepted);
+    assert_eq!(provider.calls.len(), 1);
+    assert_eq!(world.recorded(), (1, 1, vec![1]));
+}
+
 #[test]
 fn an_unwritable_outcome_is_not_sent_again() {
     let (world, mut provider) = (World::new(), FakeProvider::accepting());
