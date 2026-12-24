@@ -248,10 +248,13 @@ Four independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68f
 | Both adapters took an object with the word as its one member, as in `{"code":null}`, for a part, a field or a tool name. It gave the operation that the word gives | A word must be a JSON text. `adapters.rs` asks for each |
 | No folder name began with the name of another one, so a server that finds the messages of a folder by a name prefix passed | The folder `inbox-old` and `list.other-folder` |
 | Every published text was ASCII, so a server that cuts a preview by bytes passed | `push.preview` holds other characters, and the format page says what a character is |
+| **No stored code held a letter outside ASCII**, so a server with a Unicode test for letters passed | `code.form`; the search for hidden values counts letters in the same way |
+| No wait, but only a subscription, was shown to stay after a withheld event | `wait.withheld` |
+| A list of references alone was asked without a term only, and the greatest lengths of an address were in no case | `list.code-only` and `id.lengths` |
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 114 cases with 622 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 116 cases with 634 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 
@@ -261,7 +264,7 @@ Guards that were removed on a copy of the repaired tree, each with exit 101:
 | Its exception for an empty list of fields, which the gate refuses | `every_case_runs_on_both_adapters_and_they_agree`, 2 more |
 | The release of an answered wait's place, `events.rs` | `every_case_runs_on_both_adapters_and_they_agree`, at `wait.place-freed` |
 | The refusal of two references, `server.rs` | The same test, at `list.code-only` |
-| 13 small changes that had gone unnoticed, one at a time | Eight now fail. The other five change nothing that can be seen: the server's own limit for the age of a fact, which the definition sets again at 30 seconds; one second for a clock that went back; the number of the first handle and the step between two; and `registration.ended` |
+| 13 small changes that had gone unnoticed, one at a time | Eight now fail. No caller can see the other five with the values of the suite, and the first and the last of them change only the evidence digest of a receipt, which no case states: the server's own limit for the age of a fact, which the definition sets again at 30 seconds; one second for a clock that went back; the number of the first handle and the step between two; and `registration.ended` |
 | One word of the format page | `the_format_page_defines_every_word_of_the_table` |
 | The withholding by a failed last judgment, in the library's `wait/table.rs` | `every_case_runs_on_both_adapters_and_they_agree`, at `push.expired-in-use` alone |
 

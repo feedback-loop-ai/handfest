@@ -36,7 +36,8 @@ impl Marked {
         ];
         values.extend(headers.map(|value| (Some(Part::Headers), &**value)));
         values.extend(self.code.as_deref().map(|code| {
-            let is_code = (4..=12).contains(&code.len()) && code.chars().all(char::is_alphanumeric);
+            let is_code = (4..=12).contains(&code.len())
+                && code.bytes().all(|byte| byte.is_ascii_alphanumeric());
             (is_code.then_some(Part::Code), code)
         }));
         values
@@ -208,7 +209,7 @@ fn no_case_shows_a_hidden_value() {
             files += 1;
         }
     }
-    assert!(files >= 228);
+    assert!(files >= 232);
     let file = both("read.code")[0].ledger_dir.path().join("ledger.sqlite");
     let action = BTreeSet::from(["mail.code.read".to_string()]);
     assert!(

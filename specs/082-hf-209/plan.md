@@ -68,8 +68,8 @@ All paths are under `crates/handfest-pep/`.
 | `examples/mail_conformance/fixtures.rs` | Reads the published files, refuses unknown versions and members, verifies what it loads | 250 |
 | `examples/mail_conformance/generate.rs` | The grant texts, the revocations, the trust policy and their signing | 350 |
 | `examples/mail_conformance/table.rs` | The typed form of `cases.json` | 250, built 524 |
-| `examples/mail_conformance/client.rs` | `Client`: for each adapter the request bytes of a step and the exact bytes of an expected reply, written apart from the adapter | 250 |
-| `examples/mail_conformance/runner.rs` | One run for each case and adapter, the controlled clock, the comparisons, `RunError` | 600 |
+| `examples/mail_conformance/client.rs` | `Client`: for each adapter the request bytes of a step and the exact bytes of an expected reply, written apart from the adapter | 250, built 310 |
+| `examples/mail_conformance/runner.rs` | One run for each case and adapter, the controlled clock, the comparisons, `RunError` | 600, built 771 |
 | `tests/mail_conformance/` | One test target: `main.rs` with `adapters.rs`, `disclosure.rs`, `identity.rs`, `facts.rs`, `waits.rs`, `runner.rs`, `published.rs` | 2,000 each at most |
 
 The `suite/` files are published fixtures that `generate` and hand edits make and that are checked in; they are not build output, so `repos.yaml` lists them. The test target takes the example's modules by `#[path]`, as the other example tests do; its `identity.rs` and `runner.rs` share a name with a module of the example and are declared there as `identity_proof` and `runner_proof`. Its `main.rs` also holds the run of the whole table, and its `runner.rs` requires every case ID that the two pages write out.
