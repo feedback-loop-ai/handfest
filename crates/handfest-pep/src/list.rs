@@ -82,6 +82,8 @@ pub struct ListGateCall<'a> {
 /// immutable or held still until the call returns. Let no row's facts, fields or order value depend on
 /// another row. There is no place here at which the server cuts, counts or pages: the gate does.
 pub trait ListView {
+    /// What the server needs to answer for one row. Every row is dropped after the decision was
+    /// recorded, and before the view.
     type Row;
 
     /// Every row of the collection with its ID, at most 1,000. More refuse the call. If they cannot
@@ -293,7 +295,8 @@ impl<L: ListLedger + ResourceLedger, C: Clock> ListGate<L, C> {
             let recorded = self.ledger.record_list_fault(list_call, fault)?;
             Ok(refused_early(recorded, Some(fault)))
         };
-        // The view is held until this call returns, so that the rows stay still through the commit.
+        // The view and every row are held until this call returns, so that what a server keeps still
+        // with either stays still through the commit.
         let Ok(mut view) = open(&call.request.collection_id) else {
             return refuse(ListSourceFault::Unavailable);
         };
@@ -304,14 +307,14 @@ impl<L: ListLedger + ResourceLedger, C: Clock> ListGate<L, C> {
             return refuse(ListSourceFault::TooManyCandidates);
         }
         let mut candidates = Vec::with_capacity(rows.len());
-        for (row_id, row) in rows {
+        for (row_id, row) in &rows {
             let question = &list_call.question;
             candidates.push(prepare(
                 &clear,
                 question,
                 &self.clock,
                 &mut view,
-                (row_id, &row),
+                (row_id.clone(), row),
             ));
         }
         let recorded = self.ledger.record_list_decision(list_call, &candidates)?;

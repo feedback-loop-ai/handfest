@@ -8,7 +8,7 @@
 #[path = "common/list_gate.rs"]
 mod list_gate;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
 
@@ -17,13 +17,13 @@ use handfest_core::gate::{
     Candidate, ListCause, ListPage, ListRuling, ListSourceFault, RefusalCause, RefusedList,
     RefusedResource, RowCause,
 };
-use handfest_core::profile::ProfileRefusalCode as Code;
+use handfest_core::profile::{ProfileFacts, ProfileRefusalCode as Code};
 use handfest_ledger::{
     AnchoredLedger, CheckpointWitness, LedgerCheckpoint, LedgerError, ListCall, ListLedger,
     ListScreening, Recorded, ResourceCall, ResourceLedger, Screening, UnverifiedCall, WitnessError,
     WitnessPolicy, WitnessProof,
 };
-use handfest_pep::{Clock, ListRequest};
+use handfest_pep::{Clock, FactQuery, FactsUnavailable, ListRequest, ListView, ViewUnavailable};
 use list_gate::{
     caller, dec, list, names, permitted, policy_text, refused, search, stranger, FileLedger, Mail,
     Mailbox, Said, Server, Ticks, ALL, CODE, DATE, NOW,
@@ -582,6 +582,89 @@ impl Clock for Probing<'_> {
         (self.probe)();
         self.clock.now_unix()
     }
+}
+
+/// A view whose rows count themselves for as long as they live.
+struct Counted<'a, V> {
+    view: V,
+    alive: &'a Cell<usize>,
+}
+
+struct Alive<'a>(&'a Cell<usize>);
+
+impl Drop for Alive<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - 1);
+    }
+}
+
+impl<'a, V: ListView> ListView for Counted<'a, V> {
+    type Row = (V::Row, Alive<'a>);
+
+    fn candidates(&mut self) -> Result<Vec<(String, Self::Row)>, ViewUnavailable> {
+        let rows = self.view.candidates()?.into_iter().map(|(id, row)| {
+            self.alive.set(self.alive.get() + 1);
+            (id, (row, Alive(self.alive)))
+        });
+        Ok(rows.collect())
+    }
+
+    fn facts(
+        &mut self,
+        row: &Self::Row,
+        query: &FactQuery<'_>,
+    ) -> Result<ProfileFacts, FactsUnavailable> {
+        self.view.facts(&row.0, query)
+    }
+
+    fn field(&mut self, row: &Self::Row, name: &str) -> Option<String> {
+        self.view.field(&row.0, name)
+    }
+
+    fn order_value(&mut self, value: &str) -> String {
+        self.view.order_value(value)
+    }
+
+    fn matches(&mut self, term: &str, values: &[(&str, &str)]) -> bool {
+        self.view.matches(term, values)
+    }
+}
+
+/// A server may keep a row still with the row itself, so none is dropped before the commit.
+#[test]
+fn every_row_is_held_through_the_commit_until_the_call_ends() {
+    let mut server = server(&format!("{RELEASED}\nLIMIT 1 call"), numbered(2));
+    server.mails.push(hidden("hidden", "0"));
+    let (alive, seen) = (Cell::new(0), RefCell::new(Vec::new()));
+    let probe = || seen.borrow_mut().push(alive.get());
+    let clock = Probing {
+        clock: server.clock.clone(),
+        probe: &probe,
+    };
+    let mut gate = server.gate_with(server.ledger(), clock);
+    let (chain, caller, request) = (server.chain(), caller(), list(&["code"]));
+    let mut run = |server: &Server| {
+        let outcome = gate.list(server.call(&chain, &caller, &request), |_| {
+            Ok(Counted {
+                view: server.view(),
+                alive: &alive,
+            })
+        });
+        probe();
+        (outcome.unwrap(), seen.take())
+    };
+    // The screen, one reading for each row, the commit, and after the call.
+    let held = [0, 3, 3, 3, 3, 0];
+    let (outcome, seen) = run(&server);
+    assert_eq!(names(&permitted(outcome).0), ["00", "01"]);
+    assert_eq!(seen, held);
+    let (outcome, seen) = run(&server);
+    assert_eq!(refused(outcome).0.reason, "profile_calls_exhausted");
+    assert_eq!(seen, held);
+    server.mails = vec![Mail::new("a", "1"); 1_001];
+    let (outcome, seen) = run(&server);
+    assert_eq!(refused(outcome).0.reason, "too_many_candidates");
+    assert_eq!(seen, [0, 1_001, 0]);
 }
 
 #[test]
