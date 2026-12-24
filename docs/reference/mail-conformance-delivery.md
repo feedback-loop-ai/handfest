@@ -286,6 +286,7 @@ Thirteen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32f
 | An empty body was only read, so a server that offers no event for it, and one that leaves it out of a list, passed | `push.body` and `list.body-only` |
 | A revocation known before it counts was tried with an event alone | `deny.revoked-later` and `idle.revoked-later` |
 | **An address that nobody has was only asked with names in the right form**, so a server that looks an address up before it checks the other names passed. It answers `bad_request` for an address of the tenant and `refused` for one that does not exist, which tells a caller without a grant which addresses there are | `id.unknown-names`: six malformed requests for an unknown address, and the same six for one that no grant covers |
+| A sender fact that cannot be used, and a false condition, were tried in a list without a term only. A server that skips either for a search, or for the next page of one, passed | `fact.*.list`: a search for the hidden code, and the next page of a search after the fact went bad |
 | A search over two fields had its hit in the first, so a server that searches that one alone passed | `search.other-parts` |
 | 103 small changes of the server were made by a script, one at a time, and run against the table. Of those that compile, three showed that no accepted address had a local part of one letter, a digit in it or a label of one letter. Run again on the present table, 87 of the 103 compile and 82 fail in it. Three more fail in the Rust tests: two loosen what counts as a call in `mcp.rs`, and one lets a message arrive in a folder that does not exist. The last two change nothing that a caller sees: the store lets a fact count for 31 seconds, where the definition still ends it at 30, and the address is split at the last at sign, where a second one is refused in either part | `id.near` |
 | No case had a grant that does not verify while the ledger fails, so a server that answers `refused` and reports nothing passed | Two more steps in `deny.ledger-fault` and two in `wait.ledger-fault` |
@@ -299,7 +300,7 @@ Thirteen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32f
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 151 cases with 1,064 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 151 cases with 1,127 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 
