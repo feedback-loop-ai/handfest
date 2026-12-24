@@ -283,10 +283,10 @@ pub fn validate_profiled_grant(
         validate_predicate(definition, predicate)?;
     }
     for quota in ast.limits() {
-        if let Quota::Sum { unit, field, .. } = quota {
+        if let Some((unit, field)) = quota.sum_key() {
             let fact = declared_fact(definition, field)?;
-            if fact.kind != ScalarKind::Decimal || fact.unit.as_ref() != Some(unit) {
-                return Err(ProfileGrantError::SumTypeOrUnit(field.clone()));
+            if fact.kind != ScalarKind::Decimal || fact.unit.as_deref() != Some(unit) {
+                return Err(ProfileGrantError::SumTypeOrUnit(field.into()));
             }
         }
     }
@@ -423,12 +423,9 @@ fn required_fields(chain: &[VerifiedMandate]) -> BTreeMap<&str, usize> {
             .where_clauses()
             .iter()
             .map(Predicate::field_path);
-        let sums = mandate.ast.limits().iter().filter_map(|quota| match quota {
-            Quota::Calls(_) => None,
-            Quota::Sum { field, .. } => Some(field.as_str()),
-        });
+        let sums = mandate.ast.limits().iter().filter_map(Quota::sum_key);
         for field in predicates
-            .chain(sums)
+            .chain(sums.map(|(_, field)| field))
             .filter(|field| *field != CONTEXT_TIME)
         {
             required.entry(field).or_insert(hop);

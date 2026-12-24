@@ -9,7 +9,7 @@ use core::fmt;
 use crate::ast::{
     is_valid_field_path, is_valid_ident, parse_rfc3339_utc, ActionPat, ActorDecl, AstError,
     Decimal, HandfestAst, HandfestAstBuilder, KeyId, MandateId, Predicate, PredicateOp, Quota,
-    ResourceSel, Scalar,
+    ResourceSel, Scalar, WindowLength,
 };
 use crate::profile::{ProfileDigest, ProfileRef};
 use crate::MANDATE_VERSION;
@@ -442,7 +442,11 @@ fn parse_quota_line(line: &str, line_no: usize, keyword: &str) -> Result<Quota, 
         cur.expect_str("sum(")?;
         let field = cur.take_field_path()?.to_string();
         cur.expect_char(')')?;
-        Quota::sum(max, unit, field).map_err(|error| cur.ast(error))?
+        match parse_optional_window(&mut cur)? {
+            None => Quota::sum(max, unit, field),
+            Some(window) => Quota::window_sum(window, max, unit, field),
+        }
+        .map_err(|error| cur.ast(error))?
     } else {
         if num_tok.starts_with('-') {
             return Err(cur.syntax("call quota bound must be non-negative".into()));
@@ -454,11 +458,34 @@ fn parse_quota_line(line: &str, line_no: usize, keyword: &str) -> Result<Quota, 
         if unit != "call" && unit != "calls" {
             return Err(cur.syntax(format!("expected 'call' or 'calls', found '{unit}'")));
         }
-        Quota::Calls(count)
+        match parse_optional_window(&mut cur)? {
+            None => Quota::Calls(count),
+            Some(window) => Quota::window_calls(window, count).map_err(|error| cur.ast(error))?,
+        }
     };
 
     cur.expect_eol()?;
     Ok(quota)
+}
+
+/// Reads ` in any <count> <unit>`. Any other text is left for the end-of-line check to refuse.
+fn parse_optional_window(cur: &mut Cursor<'_>) -> Result<Option<WindowLength>, ParseError> {
+    if cur.peek() != Some(b' ') {
+        return Ok(None);
+    }
+    cur.skip_spaces();
+    if !cur.consume_keyword("in") {
+        return Ok(None);
+    }
+    cur.expect_spaces()?;
+    cur.expect_str("any")?;
+    cur.expect_spaces()?;
+    let count = cur.take_while(|b| b.is_ascii_digit() || b == b'.' || b == b'-');
+    cur.expect_spaces()?;
+    let unit = cur.take_ident()?;
+    WindowLength::parse(count, unit)
+        .map(Some)
+        .map_err(|error| cur.ast(error))
 }
 
 fn parse_scalar(cur: &mut Cursor<'_>) -> Result<Scalar, ParseError> {

@@ -93,7 +93,7 @@ handfest <SUBCOMMAND>
 **A ledger that does not open.** A ledger of an earlier layout is refused in one line, with the path quoted. Other failures to open a ledger print the path as given, so a path with a line break splits that message. This applies to `check`, `init`, `revoke`, `audit`, `verify`, `transition-ledger` and `repair-checkpoint`, and to `handfest-mcp`, `handfest-exec` and `handfest-http`. Where the message is a JSON string, the line break is escaped.
 
 ### `handfest fmt <FILE>`
-Parses a `HANDFEST v1` mandate file and prints its unique canonical text to `stdout`.
+Parses a `HANDFEST v1` mandate file and prints its unique canonical text to `stdout`. A draft may state a [limit over a period](windowed-limits.md) in any unit, and the canonical text uses the largest that fits.
 * A mandate with a `PROFILE` clause is refused with structured JSON if its text is unsafe to review.
 * **Exit codes:** `0` on valid mandate; `1` on read/parse/render error (`error: ...` on `stderr`).
 
@@ -272,7 +272,7 @@ handfest check --ledger ledger.sqlite --actor-key "$ACTOR" --now 2026-11-24T18:0
 
 **What the request decides.** A request cannot name the grant that it wants spent. Its content does decide which chains can serve it. Whoever controls an amount or a resource can make an earlier chain ineligible, and a later one is then charged. They cannot pass over a chain that is eligible.
 
-**Skipped chains.** A chain is skipped, and charged nothing, when the gate or the trust policy denies the request on that chain alone: it is expired, not yet valid or revoked, it ends at another actor, its action, resource or conditions do not fit, a quota is used up, or the policy does not admit its root or evidence. A revocation stops only the chains that it applies to, so another chain can still permit the request. To stop an actor, revoke every chain, or revoke the actor's key with a signer that has this right on every chain.
+**Skipped chains.** A chain is skipped, and charged nothing, when the gate or the trust policy denies the request on that chain alone: it is expired, not yet valid or revoked, it ends at another actor, its action, resource or conditions do not fit, a limit is used up, the usage of a [limit over a period](windowed-limits.md) is unknown, or the policy does not admit its root or evidence. A revocation stops only the chains that it applies to, so another chain can still permit the request. To stop an actor, revoke every chain, or revoke the actor's key with a signer that has this right on every chain.
 
 **Refused requests.** Every other fault refuses the whole request, whichever chain it is on. Nothing is then decided, recorded or charged, and no other chain is tried:
 
@@ -281,7 +281,7 @@ handfest check --ledger ledger.sqlite --actor-key "$ACTOR" --now 2026-11-24T18:0
 * a file cannot be read, or an envelope is malformed or does not verify;
 * a chain is unsound: its first mandate has a parent, or a later one widens or does not link. `--chain` records a denial for such a chain, and `--candidate` does not. Two roots in one `--candidate` are refused for the same reason;
 * a mandate has a `PROFILE` clause;
-* a revocation, trust policy, witness or ledger is unusable, a stored revocation does not authenticate, or a counter of any candidate cannot be read;
+* a revocation, trust policy, witness or ledger is unusable, a stored revocation does not authenticate, a counter of any candidate cannot be read, or the history of a grant with a [limit over a period](windowed-limits.md#errors-that-decide-nothing) contradicts its counters or cannot be decoded;
 * the chosen chain cannot be recorded or charged.
 
 The message names a faulty candidate by its position, from 0, and its first file:
@@ -306,7 +306,7 @@ error: candidate 0: attenuation_failed hop=1 (first file 'team-root.json')
 **Only `check` has this option.** `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest request`, `handfest verify` and the approver take one chain. An earlier `handfest` refuses `--candidate` as an unknown option. A server can use `authorize_candidates` of `handfest-pep`, which makes and records the same choice.
 
 ### `handfest audit --ledger <PATH> [OPTIONS]`
-Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chain/revocation/quota verification, and prints `{"status":"ok","verified_receipts":N, ...}` to `stdout`.
+Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chain/revocation/quota verification, and prints `{"status":"ok","verified_receipts":N, ...}` to `stdout`. It compares the counters with the receipts and judges no limit, neither over a lifetime nor [over a period](windowed-limits.md).
 * `--ledger <PATH>` — SQLite ledger path.
 * `--actor-key <KEY_ID>` — also compute and include a `track_record` projection.
 * `--verify-witness` — verify all persisted witness proofs in `<canonical_ledger_path>.checkpoints.jsonl` and check consistency between the SQLite ledger and its sidecar against one atomic snapshot (catching ledger-only rollback or truncation; emits structured JSON `{"error":"witness_verification_failed","code":...}` on `stderr` if verification fails).

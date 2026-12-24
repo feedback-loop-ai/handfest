@@ -24,6 +24,8 @@ An envelope is the eight members of `SignedMandate` or `SignedRevocation`: `cano
 
 A usage row is `{mandate, calls, sums}`. It exists where the quota snapshot held a row for the mandate. `sums` holds `{unit, field, amount}` ordered by unit and field; an entry exists where a total existed, an explicit `"0.0"` included.
 
+HF-206 added the optional member `window_usage`, present only if it has a row. A row is `{mandate, calls, sums}` with `calls` of `{seconds, calls}` ordered by seconds and `sums` of `{unit, field, seconds, amount}` ordered by unit, field and seconds. It states what still counted for each limit over a period. It has at most 64 rows, and each list has the bound of `sums`.
+
 A typed value is `{type, value}` with `type` one of `str`, `timestamp`, `decimal`, `int`, `bool`. Its forms are under [Value forms](#value-forms).
 
 `grant` inputs:

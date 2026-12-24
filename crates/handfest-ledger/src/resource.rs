@@ -64,6 +64,8 @@ pub enum Screening<'a> {
 ///   does not verify, also where the refusal would not depend on a revocation.
 /// - Except for that method too, it reads [`ResourceCall::clock`] after it has authenticated the
 ///   stored revocations, inside that transaction. A wait gate measures their age from this reading.
+/// - It derives the usage of each limit over a period from its recorded charges, at the time that it
+///   decides on, or supplies none, and the gate then refuses that limit.
 /// - It applies exactly the charges of the receipt. A refusal charges nothing.
 /// - `Ok` with a permit means that the commit is known to have succeeded. A commit that failed, or
 ///   whose outcome is unknown, is an error, and no error says that nothing was recorded.

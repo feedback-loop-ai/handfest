@@ -59,7 +59,7 @@ REQUIRED = [
     Statement(GUIDE, "result: withheld", "| `Withheld` | The permit | As the receipt says. There is no refund | Did not run |"),
     Statement(GUIDE, "result: used", "| `Used` | The permit | As the receipt says | Ran once, with its own success or error |"),
     Statement(GUIDE, "no proof of delivery", "**No receipt shows that anything was delivered or sent.**"),
-    Statement(GUIDE, "standing refusals", "the tenant, the grants or their proofs, a revocation, the trust policy, or an exhausted limit on the number of calls."),
+    Statement(GUIDE, "standing refusals", "the tenant, the grants or their proofs, a revocation, the trust policy, or an exhausted limit on the number of calls. A [limit over a period](../reference/windowed-limits.md) counts too, although it admits calls again later: the caller then registers again."),
     Statement(GUIDE, "event refusals", "the event's resource, its facts, a condition, a limit on a sum, or a resource that could not be opened."),
     Statement(GUIDE, "endings reported", "**Every ending is reported once.** `register`, `deliver`, `handoff` and `check` each return every registration that has ended and was not yet reported, with the cause."),
     # The promises on latency and their limits.

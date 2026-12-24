@@ -7,12 +7,13 @@ use std::collections::BTreeMap;
 
 use handfest_anchors::{SignedMandate, SignedRevocation};
 use handfest_core::ast::{
-    decode_lower_hex_32, encode_lower_hex, Decimal, KeyId, MandateId, Scalar,
+    decode_lower_hex_32, encode_lower_hex, Decimal, KeyId, MandateId, Scalar, WindowLength,
 };
 use handfest_core::exact_json::{parse_exact_json, ExactJson, JsonError, JsonNumber};
 use handfest_core::gate::{ActionRequest, MandateUsage, QuotaSnapshot};
 use handfest_core::json_num::{is_canonical_json_int_syntax, parse_json_decimal};
 use handfest_core::profile::ProfileDigest;
+use handfest_core::window::WindowUsage;
 
 use super::{
     DecisionRecord, GrantInputs, ProfiledRecordInputs, RecordError, RecordedInputs, RecordedItem,
@@ -85,7 +86,7 @@ fn depth(json: &ExactJson) -> usize {
 
 // Writing.
 
-fn object<const N: usize>(members: [(&str, ExactJson); N]) -> ExactJson {
+fn object<'n>(members: impl IntoIterator<Item = (&'n str, ExactJson)>) -> ExactJson {
     let members = members
         .into_iter()
         .map(|(name, value)| (name.to_string(), value));
@@ -132,7 +133,7 @@ fn record_json(record: &DecisionRecord) -> Read<ExactJson> {
         RecordedInputs::Grant(grant) => grant_json(grant)?,
         RecordedInputs::Profiled(profiled) => profiled_json(profiled)?,
     };
-    Ok(object([
+    let mut members = BTreeMap::from([
         ("schema", text(SCHEMA_V1)),
         ("receipt_hash", text(&record.receipt_hash)),
         ("decided_at", number(record.decided_at)),
@@ -145,7 +146,40 @@ fn record_json(record: &DecisionRecord) -> Read<ExactJson> {
         ("revocations", revocations),
         ("usage", usage_json(&record.usage)?),
         ("inputs", inputs),
-    ]))
+    ]);
+    // Only a grant with a limit over a period has this member.
+    if !record.usage.windows.is_empty() {
+        members.insert("window_usage", window_usage_json(&record.usage)?);
+    }
+    Ok(object(members))
+}
+
+fn window_usage_json(usage: &QuotaSnapshot) -> Read<ExactJson> {
+    let rows: Vec<_> = usage.windows.iter().collect();
+    for (_, row) in &rows {
+        within(row.calls.len().max(row.sums.len()), MAX_RECORD_SUMS)?;
+    }
+    list(&rows, MAX_RECORD_USAGE, |(mandate, row)| {
+        let calls = row.calls.iter().map(|(window, calls)| {
+            object([
+                ("seconds", number(window.seconds())),
+                ("calls", number(*calls)),
+            ])
+        });
+        let sums = row.sums.iter().map(|((unit, field, window), amount)| {
+            object([
+                ("unit", text(unit)),
+                ("field", text(field)),
+                ("seconds", number(window.seconds())),
+                ("amount", text(amount)),
+            ])
+        });
+        object([
+            ("mandate", text(mandate)),
+            ("calls", ExactJson::Array(calls.collect())),
+            ("sums", ExactJson::Array(sums.collect())),
+        ])
+    })
 }
 
 fn usage_json(usage: &QuotaSnapshot) -> Read<ExactJson> {
@@ -339,6 +373,10 @@ impl<'a> Members<'a> {
         json.as_object().map(Self).ok_or(RecordError::Unreadable)
     }
 
+    fn has(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
     fn get(&self, name: &str) -> Read<&'a ExactJson> {
         self.0.get(name).ok_or(RecordError::Unreadable)
     }
@@ -468,7 +506,37 @@ fn read_usage(members: &Members<'_>) -> Read<QuotaSnapshot> {
     })?;
     Ok(QuotaSnapshot {
         per_mandate: rows.into_iter().collect(),
+        windows: read_window_usage(members)?,
     })
+}
+
+fn read_window_usage(members: &Members<'_>) -> Read<BTreeMap<MandateId, WindowUsage>> {
+    if !members.has("window_usage") {
+        return Ok(BTreeMap::new());
+    }
+    let rows = members.list("window_usage", MAX_RECORD_USAGE, |json| {
+        let row = Members::of(json)?;
+        let calls = row.list("calls", MAX_RECORD_SUMS, |json| {
+            let calls = Members::of(json)?;
+            Ok((read_window(&calls)?, calls.integer("calls")?))
+        })?;
+        let sums = row.list("sums", MAX_RECORD_SUMS, |json| {
+            let sum = Members::of(json)?;
+            let (unit, field) = (sum.text("unit")?, sum.text("field")?);
+            let key = (unit.to_string(), field.to_string(), read_window(&sum)?);
+            Ok((key, sum.parsed("amount", Decimal::parse)?))
+        })?;
+        let usage = WindowUsage {
+            calls: calls.into_iter().collect(),
+            sums: sums.into_iter().collect(),
+        };
+        Ok((row.parsed("mandate", MandateId::parse)?, usage))
+    })?;
+    Ok(rows.into_iter().collect())
+}
+
+fn read_window(members: &Members<'_>) -> Read<WindowLength> {
+    WindowLength::from_seconds(members.integer("seconds")?).map_err(|_| RecordError::Unreadable)
 }
 
 fn read_grant(inputs: &Members<'_>) -> Read<GrantInputs> {

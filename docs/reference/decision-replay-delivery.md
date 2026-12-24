@@ -74,7 +74,8 @@ The rows as they were written:
 | HF-907 | No code overlaps. Keep both sets of statements in the security model, status page, `cli.md` and `ARCHITECTURE.md` |
 | HF-911 | No code overlaps. Keep its statements in the same four documents |
 | HF-103 | It owns the load-sensitive `hf903_http_tests`. The new HTTP tests wait only for answers and for the end of the process |
-| HF-206, HF-207 | Each changes what a decision reads, so each needs a new record version and a recheck of the running totals |
+| HF-206 | Done on the tree that holds both. See the [delivery record of HF-206](windowed-limits-delivery.md#rechecks-for-other-stories) |
+| HF-207 | It changes what a decision reads, so it needs a new record version and a recheck of the running totals |
 
 ## Known differences and limits
 

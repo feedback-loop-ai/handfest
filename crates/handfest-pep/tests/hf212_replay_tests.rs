@@ -11,7 +11,7 @@ use handfest_anchors::{
     sign_revocation_with, AnchorError, AnchorRegistry, AnchorVerifier, Ed25519Keypair,
     SignedMandate, SignedRevocation,
 };
-use handfest_core::ast::{ActorDecl, Decimal, MandateId, Scalar};
+use handfest_core::ast::{ActorDecl, Decimal, MandateId, Scalar, WindowLength};
 use handfest_core::gate::{
     authorize_profiled_v2, authorize_v2_with_reason, ActionRequest, ProfiledDecisionV2,
     ProfiledInputs, QuotaSnapshot, RevocationSnapshot, VerifiedFacts, VerifiedMandate,
@@ -47,11 +47,16 @@ fn key(seed: u8) -> Ed25519Keypair {
 
 /// A root grant and its child, by the disposable keys 1 and 2 to the actor with key 3.
 fn grants(profile: &str) -> Vec<SignedMandate> {
+    grants_under(profile, LIMITS)
+}
+
+/// [`grants`] with these limits in both.
+fn grants_under(profile: &str, limits: &str) -> Vec<SignedMandate> {
     let mut link = String::new();
     let mut signed = Vec::new();
     for seed in [1, 2] {
         let text = format!(
-            "HANDFEST v1\n{profile}{link}FROM org \"A\" (key: {})\nTO org \"B\" (key: {})\nDELEGATION max {} hops\nALLOW pay.transfer\nON account \"ops-*\"\n{LIMITS}\n",
+            "HANDFEST v1\n{profile}{link}FROM org \"A\" (key: {})\nTO org \"B\" (key: {})\nDELEGATION max {} hops\nALLOW pay.transfer\nON account \"ops-*\"\n{limits}\n",
             key(seed).key_id(),
             key(seed + 1).key_id(),
             5 - seed,
@@ -770,14 +775,25 @@ fn decide_directly(
     revocations: &[SignedRevocation],
     held: &[SignedRevocation],
 ) -> (ReceiptV2, Result<Vec<u8>, CaptureFault>) {
-    let signed = grants(&format!("PROFILE {}\n", pinned()));
+    decide_under(LIMITS, &QuotaSnapshot::new(), facts, revocations, held)
+}
+
+/// [`decide_directly`] under these limits and this usage.
+fn decide_under(
+    limits: &str,
+    usage: &QuotaSnapshot,
+    facts: &ProfileFacts,
+    revocations: &[SignedRevocation],
+    held: &[SignedRevocation],
+) -> (ReceiptV2, Result<Vec<u8>, CaptureFault>) {
+    let signed = grants_under(&format!("PROFILE {}\n", pinned()), limits);
     let chain = verify_profiled_mandate_chain(&signed).unwrap();
     let registry = ProfileRegistry::build(&[(pinned(), DEFINITION.as_bytes())]).unwrap();
     let resolved = resolve_profiled_chain(&chain, &registry).unwrap();
     let inputs = ProfiledInputs {
         request: &permit().request,
         facts,
-        usage: &QuotaSnapshot::new(),
+        usage,
         revocations: &verify_revocations(revocations).unwrap(),
         prev_receipt_hash: None,
         blinding: EvidenceBlinding::new(BLINDING),
@@ -821,6 +837,32 @@ fn hf212_items_without_an_observation_are_recorded_as_they_were_supplied() {
         let field = field.to_string();
         assert_eq!(inputs.items, [RecordedItem { field, state }]);
         assert!(replay(&record, &receipt, &unpinned()).is_ok());
+    }
+}
+
+/// Usage of the periods of other grants is left out, as their counters are.
+#[test]
+fn hf206_a_profiled_record_holds_the_usage_of_its_periods() {
+    let limits = "LIMIT 2 calls in any 1 hour";
+    let signed = grants_under(&format!("PROFILE {}\n", pinned()), limits);
+    let hour = WindowLength::from_seconds(3_600).unwrap();
+    for (calls, expected) in [(1, None), (2, Some(RefusalCode::CallQuotaExhausted))] {
+        let mut used = QuotaSnapshot::new();
+        for grant in &signed {
+            used.set_window_calls(id_of(grant), hour, calls);
+        }
+        let mut supplied = used.clone();
+        supplied.set_window_calls(MandateId::sha256(b"another grant"), hour, 1);
+        let (receipt, bytes) = decide_under(limits, &supplied, &ProfileFacts::new(), &[], &[]);
+        assert_eq!(code(&receipt), expected);
+        let mut record = DecisionRecord::decode(&bytes.unwrap()).unwrap();
+        assert_eq!(record.usage, used);
+        assert!(replay(&record, &receipt, &unpinned()).is_ok());
+        record.usage.windows.clear();
+        assert_eq!(
+            replay(&record, &receipt, &unpinned()).unwrap_err(),
+            EntryCause::ReceiptDiffers
+        );
     }
 }
 

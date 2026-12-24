@@ -8,8 +8,9 @@ use handfest_core::profile::{ProfileFacts, Supplied};
 use handfest_core::receipt::{EvidenceBlinding, RefusalCode, VerdictV2};
 use handfest_ledger::SqliteLedger;
 use handfest_pep::{
-    verify_mandate_envelopes, Caller, Event, FactProvider, FactQuery, GateRecord, NotAttempted,
-    NotRegistered, Operation, Outcome, Registering, ServerRevocations, ViewUnavailable,
+    verify_mandate_envelopes, Caller, EndCause, Event, FactProvider, FactQuery, GateRecord,
+    NotAttempted, NotRegistered, Operation, Outcome, Registering, ServerRevocations,
+    ViewUnavailable,
 };
 
 #[expect(
@@ -21,8 +22,8 @@ mod support;
 
 use support::base::{call, caller, grants, key, seen, sound, tenant, Answer, END, NOW};
 use support::{
-    chain_until, limits, watching, At, Feed, Offer, Server, Used, Waits, FACTLESS, FIRST, FOLDER,
-    WATCH,
+    chain_until, limits, only, watching, At, Feed, Offer, Server, Used, Waits, FACTLESS, FIRST,
+    FOLDER, WATCH,
 };
 
 const PERMIT: VerdictV2 = VerdictV2::Permit;
@@ -459,4 +460,33 @@ fn an_attempt_can_be_shown_whatever_its_use_returns() {
     };
     let shown = "Attempt { outcome: NotAttempted(NotOpen), ended: [] }";
     assert_eq!(format!("{attempt:?}"), shown);
+}
+
+/// Each event counts in the period. A full period ends the registration, and a new one is served
+/// once the period has passed.
+#[test]
+fn a_limit_over_a_period_holds_on_a_stream() {
+    let child = format!("{}\n  AND 2 calls in any 1 minute", WATCH[1]);
+    let server = Server::with(chain_until(&[WATCH[0], &child], END));
+    let mut waits = server.waits(limits(), ServerRevocations::StoredOnly);
+    let id = server.register(&mut waits);
+    for _ in 0..2 {
+        let attempt = server.deliver(&mut waits, id);
+        assert!(matches!(attempt.outcome, Outcome::Used { .. }));
+        assert_eq!(attempt.ended, []);
+    }
+    let attempt = server.deliver(&mut waits, id);
+    let Outcome::Refused(refused) = attempt.outcome else {
+        panic!("{:?}", attempt.outcome);
+    };
+    assert_eq!(attempt.ended.len(), 1);
+    let ending = EndCause::Refused(refused.refusal);
+    assert_eq!(only(&attempt.ended, id), &ending);
+    assert_eq!(server.charged()[1].0, 2);
+
+    server.time.pass(61);
+    let again = server.register(&mut waits);
+    let attempt = server.deliver(&mut waits, again);
+    assert!(matches!(attempt.outcome, Outcome::Used { .. }));
+    assert_eq!(server.charged()[1].0, 3);
 }

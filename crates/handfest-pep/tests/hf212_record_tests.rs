@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::Barrier;
 
 use handfest_anchors::{AnchorRegistry, Ed25519Keypair, SignedMandate, SignedRevocation};
-use handfest_core::ast::{Decimal, KeyId, MandateId, Scalar};
+use handfest_core::ast::{Decimal, KeyId, MandateId, Scalar, WindowLength};
 use handfest_core::gate::{
     authorize_v2_with_revocations, ActionRequest, QuotaSnapshot, RevocationSnapshot, VerifiedFacts,
 };
@@ -178,6 +178,82 @@ fn hf212_frozen_records_fix_the_encoding() {
         assert_eq!(String::from_utf8(typed.encode().unwrap()).unwrap(), frozen);
         assert_eq!(DecisionRecord::decode(frozen.as_bytes()), Ok(typed));
     }
+}
+
+/// A record without a limit over a period keeps its bytes. Its frozen form above has no such member.
+#[test]
+fn hf206_usage_over_periods_has_one_encoding() {
+    let mut record = grant_record();
+    let window = |seconds| WindowLength::from_seconds(seconds).unwrap();
+    let (first, second) = (
+        hash("root").min(hash("leaf")),
+        hash("root").max(hash("leaf")),
+    );
+    record.usage.set_window_calls(first, window(3_600), 2);
+    let amount = decimal("1.5");
+    record
+        .usage
+        .set_window_sum(first, "USD", "amount", window(60), amount);
+    record.usage.set_window_calls(second, window(1), 0);
+    let text = String::from_utf8(record.encode().unwrap()).unwrap();
+    let member = format!(
+        r#","window_usage":[{{"calls":[{{"calls":2,"seconds":3600}}],"mandate":"{first}","sums":[{{"amount":"1.5","field":"amount","seconds":60,"unit":"USD"}}]}},{{"calls":[{{"calls":0,"seconds":1}}],"mandate":"{second}","sums":[]}}]}}"#
+    );
+    assert_eq!(
+        text,
+        format!("{}{member}", GRANT.strip_suffix('}').unwrap())
+    );
+    assert_eq!(DecisionRecord::decode(text.as_bytes()), Ok(record));
+
+    let pointer = "/window_usage/0/calls/0/seconds";
+    for seconds in [json!(0), json!(31_622_401), json!(-1), json!("60")] {
+        assert_eq!(
+            refusal(&with(&text, pointer, seconds)),
+            RecordError::Unreadable
+        );
+    }
+    for value in [
+        json!([]),
+        json!([{"calls": [], "mandate": first.to_string(), "sums": []}, {"calls": [], "mandate": first.to_string(), "sums": []}]),
+    ] {
+        assert_eq!(
+            refusal(&with(&text, "/window_usage", value)),
+            RecordError::NotCanonical
+        );
+    }
+    assert_eq!(
+        refusal(&with(&text, "/window_usage", Value::Null)),
+        RecordError::Unreadable
+    );
+}
+
+#[test]
+fn hf206_usage_over_periods_is_bounded() {
+    let filled = |calls: u32, sums: u32, mandates: u32| {
+        let mut record = grant_record();
+        for mandate in 0..mandates {
+            let mandate = hash(&format!("mandate {mandate}"));
+            for seconds in 1..=calls {
+                let window = WindowLength::from_seconds(seconds).unwrap();
+                record.usage.set_window_calls(mandate, window, 1);
+            }
+            for seconds in 1..=sums {
+                let window = WindowLength::from_seconds(seconds).unwrap();
+                let one = decimal("1.0");
+                record
+                    .usage
+                    .set_window_sum(mandate, "USD", "amount", window, one);
+            }
+        }
+        record
+    };
+    let (sums, rows) = (MAX_RECORD_SUMS as u32, MAX_RECORD_USAGE as u32);
+    accepted_and_refused(&filled(sums, 1, 1), &filled(sums + 1, 1, 1));
+    accepted_and_refused(&filled(1, sums, 1), &filled(1, sums + 1, 1));
+    accepted_and_refused(&filled(1, 1, rows), &filled(1, 1, rows + 1));
+    refused_when_read(&filled(sums, 1, 1), "/window_usage/0/calls");
+    refused_when_read(&filled(1, sums, 1), "/window_usage/0/sums");
+    refused_when_read(&filled(1, 1, rows), "/window_usage");
 }
 
 #[test]

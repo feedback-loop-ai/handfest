@@ -3,6 +3,7 @@
 mod decimal;
 mod mandate;
 mod time;
+mod window_length;
 
 pub use decimal::{Decimal, MAX_DECIMAL_SCALE};
 pub use mandate::{
@@ -12,6 +13,7 @@ pub use time::{
     format_rfc3339_utc, is_valid_timestamp, parse_rfc3339_utc, try_format_rfc3339_utc,
     MAX_RFC3339_TIMESTAMP, MIN_RFC3339_TIMESTAMP,
 };
+pub use window_length::WindowLength;
 
 use alloc::collections::BTreeMap;
 use alloc::format;

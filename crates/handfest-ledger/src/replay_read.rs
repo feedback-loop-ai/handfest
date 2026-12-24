@@ -16,14 +16,15 @@ use crate::reconcile::{reconcile, HistoryState, LedgerCoverage};
 use crate::revocations::authenticate_records;
 use crate::LedgerError;
 
-/// One ledger entry with the usage that its write transaction read.
+/// One ledger entry with the counters that its write transaction read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplayEntry {
     /// 1-based position in the ledger.
     pub position: u64,
     pub decision: RecordedDecision,
-    /// Prior usage of the receipt's mandates. It is empty for a version 1 receipt, whose charges
-    /// are not recorded.
+    /// Prior lifetime usage of the receipt's mandates. It is empty for a version 1 receipt, whose
+    /// charges are not recorded. It holds no usage of limits over a period: the receipts do not state
+    /// those limits, so a reader that has the grants derives it with `handfest_core::window`.
     pub usage: QuotaSnapshot,
 }
 
@@ -151,6 +152,7 @@ fn usage_of(totals: &QuotaSnapshot, mandates: &[MandateId]) -> QuotaSnapshot {
     });
     QuotaSnapshot {
         per_mandate: rows.collect(),
+        windows: BTreeMap::new(),
     }
 }
 

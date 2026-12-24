@@ -12,7 +12,7 @@ use super::{key, verified, LEAF, MIDDLE, ROOT};
 
 const MAIL: &str = include_str!("../../../../docs/examples/domain-profiles/mail-v1.json");
 const TERMS: &str =
-    "ALLOW mail.send\nON mailbox \"mailbox/dispatch\"\nWHERE message.size <= 64\nLIMIT 10 calls";
+    "ALLOW mail.send\nON mailbox \"mailbox/dispatch\"\nWHERE message.size <= 64\nLIMIT";
 
 pub(crate) struct MailCall {
     pub(crate) chain: Vec<VerifiedMandate>,
@@ -24,13 +24,18 @@ pub(crate) struct MailCall {
 
 impl MailCall {
     pub(crate) fn permitted() -> Self {
+        Self::limited("10 calls")
+    }
+
+    /// The permitted call under another limit in both grants.
+    pub(crate) fn limited(limit: &str) -> Self {
         let digest = ProfileDigest::sha256(MAIL.as_bytes());
         let pin = ProfileRef::new("mail.delivery.v1", digest).unwrap();
         let root = verified(&format!(
-            "HANDFEST v1\nPROFILE {pin}\nFROM org \"acme\" (key: {ROOT})\nTO agent \"mail\" (key: {MIDDLE})\nDELEGATION max 1 hop\n{TERMS}\n"
+            "HANDFEST v1\nPROFILE {pin}\nFROM org \"acme\" (key: {ROOT})\nTO agent \"mail\" (key: {MIDDLE})\nDELEGATION max 1 hop\n{TERMS} {limit}\n"
         ));
         let child = verified(&format!(
-            "HANDFEST v1\nPROFILE {pin}\nPARENT {}\nFROM agent \"mail\" (key: {MIDDLE})\nTO agent \"worker\" (key: {LEAF})\nDELEGATION max 0 hops\n{TERMS}\n",
+            "HANDFEST v1\nPROFILE {pin}\nPARENT {}\nFROM agent \"mail\" (key: {MIDDLE})\nTO agent \"worker\" (key: {LEAF})\nDELEGATION max 0 hops\n{TERMS} {limit}\n",
             root.ast.mandate_id()
         ));
         let policy = format!(

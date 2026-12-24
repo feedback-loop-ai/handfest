@@ -247,13 +247,14 @@ The [guide](../guides/embedding-facts.md#how-soon-a-revocation-counts) lists wha
 
 ## Added after the review
 
-These cases were added when the story was joined with HF-212. Each guard was removed on a disposable copy, and the named test failed.
+These cases were added when the story was joined with HF-206 and HF-212. Each guard was removed on a disposable copy, and the named test failed.
 
 | Guard removed | Test |
 | --- | --- |
 | The age of a source's answer counts from the question | `the_age_of_an_answer_counts_from_the_question` |
 | A check judges on the clock after its readings | `a_check_judges_on_the_clock_after_its_readings` |
 | A check first ends what has lapsed | `a_registration_that_lapsed_before_a_check_keeps_that_cause_when_a_clock_goes_back` |
+| The last judgment gets the usage that the commit read | `a_limit_over_a_period_holds_on_a_stream` |
 
 `Attempt` can be shown whatever the use returns (`an_attempt_can_be_shown_whatever_its_use_returns`).
 
@@ -263,7 +264,7 @@ Repeat each row on the tree that holds both changes, whichever merges first. No 
 
 | Story | Places | Recheck |
 | --- | --- | --- |
-| HF-206 | At `551613f`: core `gate.rs`, `gate/evaluation/quota.rs`, `window.rs`; ledger `window.rs`, `lib.rs`, `write_resource.rs` (`Read`, `record_resource_decision_atomic`); pep `src/wait/confirm.rs`, `resource.rs` (`Committed`); `ARCHITECTURE.md`, `specs/architecture.md`, `docs/guides/embedding-facts.md`, `docs/reference/decision-receipts.md`, `docs/security-model.md`, `docs/status.md` | The commit must load window usage into the usage that `Recorded` returns, and step 6 must get that same snapshot; without it both refuse the limit as unknown. Decide whether an exhausted window still ends a registration: this design keeps it standing, because the code is shared. Test a window limit on a stream. |
+| HF-206 | At `551613f`: core `gate.rs`, `gate/evaluation/quota.rs`, `window.rs`; ledger `window.rs`, `lib.rs`, `write_resource.rs` (`Read`, `record_resource_decision_atomic`); pep `src/wait/confirm.rs`, `resource.rs` (`Committed`); `ARCHITECTURE.md`, `specs/architecture.md`, `docs/guides/embedding-facts.md`, `docs/reference/decision-receipts.md`, `docs/security-model.md`, `docs/status.md` | The commit must load window usage into the usage that `Recorded` returns, and step 6 must get that same snapshot; without it both refuse the limit as unknown. Decide whether an exhausted window still ends a registration: this design keeps it standing, because the code is shared. Test a window limit on a stream. **Checked on the merged tree:** the commit loads and returns that usage, step 6 gets it, and an exhausted window ends the registration, as the guide says (`a_limit_over_a_period_holds_on_a_stream`). |
 | HF-207 | At `1a16e17`: pep `src/wait/attempt.rs`, `resource.rs` (`run_order`), `lib.rs`; ledger `upgrade.rs`, `lib.rs`; core `operation.rs`; `ARCHITECTURE.md`, `specs/architecture.md`, `docs/reference/decision-receipts.md`, `docs/security-model.md`, `docs/status.md` | An identified handoff is a new entry point beside `handoff` that keeps step 6 and the single attempt. A replayed record gives no authority. A ledger after `upgrade-ledger` accepts unidentified deliveries. |
 | HF-212 | At `1250612`: pep `resource.rs`, `src/wait/attempt.rs`, `src/wait/check.rs`, `lib.rs`; ledger `write_resource.rs`, `anchored.rs`, `anchored_resource.rs`, `lib.rs`; `ARCHITECTURE.md`, `specs/architecture.md`, `docs/status.md`, `docs/security-model.md`, `docs/reference/decision-receipts.md` | Capture covers denials of registration and check and permits of deliveries and handoffs in the recording transaction. `GateRecord.revocations` holds the remembered source set. Replay reports a withheld permit as permitted and not as delivered. Its ref already rewrites the status lead, the two `ARCHITECTURE.md` crate rows and the line of invariant 6 (a link range), which this story also edits: keep both. **Checked on the merged tree:** both sets of statements stay. HF-212 captures no decision of a resource gate, so none of a wait gate either, and replay reports them without a record. The first part of this row stays open until a version of the record can hold them. |
 | HF-204 | No ref yet: pep `resource.rs` (`run_order`), `src/wait/attempt.rs`. Compare every shared file below | A delivery of a set filters its rows under its own decision. No filter is kept in an entry. |

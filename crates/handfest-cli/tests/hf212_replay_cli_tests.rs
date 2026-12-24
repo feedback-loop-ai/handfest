@@ -13,8 +13,8 @@ use handfest_anchors::{
 };
 use handfest_core::ast::{ActorDecl, Decimal, MandateId, Scalar};
 use handfest_core::gate::{
-    authorize, authorize_profiled_v2, ActionRequest, ProfiledInputs, QuotaSnapshot,
-    RevocationSnapshot, VerifiedFacts,
+    authorize, authorize_profiled_v2, authorize_v2_with_reason, ActionRequest, ProfiledInputs,
+    QuotaSnapshot, RevocationSnapshot, VerifiedFacts,
 };
 use handfest_core::profile::{
     resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileRef, ProfileRegistry,
@@ -22,6 +22,7 @@ use handfest_core::profile::{
 use handfest_core::receipt::EvidenceBlinding;
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::trust::TrustPolicy;
+use handfest_core::window::{WindowTally, WindowUsage};
 use handfest_core::{ActorKind, Verdict};
 use handfest_ledger::SqliteLedger;
 use handfest_pep::{
@@ -37,11 +38,16 @@ fn key(seed: u8) -> Ed25519Keypair {
 
 /// A root grant and its child, by the disposable keys 1 and 2 to the actor with key 3.
 fn grants(profile: &str) -> Vec<SignedMandate> {
+    grants_under(profile, "9 calls\n  AND 100.0 USD sum(resource.amount)")
+}
+
+/// [`grants`] with these limits in both.
+fn grants_under(profile: &str, limits: &str) -> Vec<SignedMandate> {
     let mut link = String::new();
     let mut signed = Vec::new();
     for seed in [1, 2] {
         let text = format!(
-            "HANDFEST v1\n{profile}{link}FROM org \"A\" (key: {})\nTO org \"B\" (key: {})\nDELEGATION max {} hops\nALLOW pay.transfer\nON account \"ops-*\"\nLIMIT 9 calls\n  AND 100.0 USD sum(resource.amount)\n",
+            "HANDFEST v1\n{profile}{link}FROM org \"A\" (key: {})\nTO org \"B\" (key: {})\nDELEGATION max {} hops\nALLOW pay.transfer\nON account \"ops-*\"\nLIMIT {limits}\n",
             key(seed).key_id(),
             key(seed + 1).key_id(),
             5 - seed,
@@ -106,7 +112,11 @@ impl Site {
     }
 
     fn write_grants(&self, profile: &str) {
-        for (hop, grant) in grants(profile).iter().enumerate() {
+        self.write_chain(&grants(profile));
+    }
+
+    fn write_chain(&self, grants: &[SignedMandate]) {
+        for (hop, grant) in grants.iter().enumerate() {
             let text = serde_json::to_string(grant).unwrap();
             self.write(&format!("grant-{hop}.json"), text);
         }
@@ -136,8 +146,10 @@ impl Site {
             "--resource-kind=account".into(),
             format!("--resource-id={resource}"),
             format!(r#"--facts={{"resource.amount":{amount}}}"#),
-            "--now=1970-01-01T01:23:20Z".into(),
         ];
+        if !options.iter().any(|option| option.starts_with("--now=")) {
+            args.push("--now=1970-01-01T01:23:20Z".into());
+        }
         args.extend(options.iter().map(ToString::to_string));
         let output = run_handfest(&args);
         assert_eq!(String::from_utf8_lossy(&output.stderr), "");
@@ -916,13 +928,18 @@ fn hf212_a_removed_input_is_insufficient_whatever_else_was_changed() {
 /// the ledger to the present format. Its sums are carried and no receipt states them. Without
 /// `has_sums` their rows were lost before.
 fn site_with_v1_permit(has_sums: bool) -> Site {
+    site_with_v1_permit_under(&grants(""), has_sums)
+}
+
+fn site_with_v1_permit_under(grants: &[SignedMandate], has_sums: bool) -> Site {
     let site = frozen("v1_empty.sqlite");
-    let chain = verify_chain(&grants("")).unwrap();
+    let chain = verify_chain(grants).unwrap();
+    let mut usage = QuotaSnapshot::new();
+    WindowTally::new(4_500, chain.iter().map(|one| &one.ast)).supply(&mut usage);
     let request = request("pay.transfer");
     let amount = Scalar::Decimal(Decimal::parse("2.5").unwrap());
     let facts = VerifiedFacts::new().with("resource.amount", amount);
-    let (verdict, receipt) =
-        authorize(&chain, &request, &facts, &QuotaSnapshot::new(), 4_500, None);
+    let (verdict, receipt) = authorize(&chain, &request, &facts, &usage, 4_500, None);
     assert_eq!(verdict, Verdict::Permit);
     let ids: Vec<_> = receipt.chain_ids.iter().map(ToString::to_string).collect();
     let (hash, ids, actor) = (receipt.receipt_hash, json!(ids), key(3).key_id());
@@ -989,6 +1006,165 @@ fn hf212_a_carried_sum_that_was_read_is_not_proven() {
     // What was changed outranks what cannot be proven.
     site.change(&denial, |record| record.decided_at += 1);
     assert_eq!(site.causes(&["--accept-unpinned"])[2], "receipt_differs");
+}
+
+const PERIODS: &str = "2 calls in any 1 hour\n  AND 5.0 USD sum(resource.amount) in any 1 minute";
+
+/// Replay counts what a limit over a period had left from the receipts, at the time of each
+/// decision, and holds the record to it.
+#[test]
+fn hf206_decisions_under_limits_over_a_period_are_reproduced() {
+    let site = Site::new();
+    let chain = grants_under("", PERIODS);
+    site.write_chain(&chain);
+    let at = |amount: &str, time: &str| {
+        let now = format!("--now=1970-01-01T{time}Z");
+        site.check(amount, &["--unpinned", &now])
+    };
+    let hashes = [
+        at("1.0", "01:23:20"),
+        at("4.5", "01:23:50"), // the sum of the minute
+        at("4.5", "01:24:21"),
+        at("1.0", "02:23:20"), // both calls count on the edge of the hour
+        at("1.0", "02:23:21"),
+    ];
+    let audited = SqliteLedger::open_read_only(&site.ledger).unwrap();
+    let reasons: Vec<_> = audited.list_receipts().unwrap();
+    let reasons = reasons
+        .iter()
+        .map(|decision| decision.reason().unwrap_or(""));
+    let ends = ["", "in any 1 minute)", "", "(2/2 in any 1 hour)", ""];
+    for (reason, end) in reasons.zip(ends) {
+        assert_eq!(reason.is_empty(), end.is_empty(), "{reason}");
+        assert!(reason.ends_with(end), "{reason}");
+    }
+    let all = ["reproduced"; 5];
+    assert_eq!(site.causes(&["--accept-unpinned"]), all);
+
+    let kept: Vec<_> = hashes
+        .each_ref()
+        .map(|hash| fs::read(site.record_path(hash)).unwrap())
+        .into();
+    let root = MandateId::sha256(chain[0].canonical_words.as_bytes());
+    type Change = fn(&mut WindowUsage);
+    let changes: [Change; 4] = [
+        |row| row.calls.values_mut().for_each(|calls| *calls += 1),
+        |row| row.calls.clear(),
+        |row| {
+            for sum in row.sums.values_mut() {
+                *sum = sum.checked_add(&Decimal::new(1, 1).unwrap()).unwrap();
+            }
+        },
+        |row| row.sums.clear(),
+    ];
+    for (at, hash) in hashes.iter().enumerate() {
+        for change in changes {
+            site.change(hash, |record| {
+                change(record.usage.windows.get_mut(&root).unwrap());
+            });
+            let mut expected = all;
+            expected[at] = "prior_usage_differs";
+            assert_eq!(site.causes(&["--accept-unpinned"]), expected);
+            fs::write(site.record_path(hash), &kept[at]).unwrap();
+        }
+        site.change(hash, |record| record.usage.windows.clear());
+        assert_eq!(
+            site.causes(&["--accept-unpinned"])[at],
+            "prior_usage_differs"
+        );
+        fs::write(site.record_path(hash), &kept[at]).unwrap();
+    }
+}
+
+/// An editor took the charge out of an earlier permit and sealed the ledger again. A refusal for
+/// unknown usage is then not what this history gives.
+#[test]
+fn hf206_a_history_that_contradicts_its_grant_is_not_reproduced() {
+    let site = Site::new();
+    let signed = grants_under("", PERIODS);
+    site.write_chain(&signed);
+    let first = site.check("1.0", &["--unpinned"]);
+    let second = site.check("1.0", &["--unpinned"]);
+    let recorded = fs::read(site.record_path(&second)).unwrap();
+    let mut record = DecisionRecord::decode(&recorded).unwrap();
+
+    let text = |text: &str| [&(text.len() as u64).to_be_bytes()[..], text.as_bytes()].concat();
+    let charge = [text("USD"), text("resource.amount"), text("1.0")].concat();
+    let charge = hex::encode([&1_u64.to_be_bytes()[..], &charge].concat());
+    let chain = verify_chain(&signed).unwrap();
+    reseal(&site, |rows| {
+        let body = hex::encode(&rows[0].1[..rows[0].1.len() - 32]);
+        assert_eq!(
+            body.matches(&charge).count(),
+            2,
+            "one charge for each grant"
+        );
+        let bare = hex::decode(body.replace(&charge, &hex::encode([0; 8]))).unwrap();
+        let hash = MandateId::sha256(&bare);
+        rows[0].0 = hash;
+        rows[0].1 = [&bare[..], hash.as_bytes()].concat();
+
+        record.usage = QuotaSnapshot::new();
+        for grant in &chain {
+            record.usage.set_calls(grant.ast.mandate_id(), 1);
+        }
+        let amount = Scalar::Decimal(Decimal::parse("1.0").unwrap());
+        let (verdict, receipt) = authorize_v2_with_reason(
+            &chain,
+            &request("pay.transfer"),
+            &VerifiedFacts::new().with("resource.amount", amount),
+            &record.usage,
+            &RevocationSnapshot::new(),
+            record.decided_at,
+            Some(hash),
+        );
+        let Verdict::Deny { reason } = verdict else {
+            panic!("the usage of the period is not supplied");
+        };
+        assert!(reason.ends_with("call quota usage in any 1 hour unknown"));
+        rows[1] = (receipt.receipt_hash(), receipt.encode(), Some(reason));
+        record.previous_receipt_hash = Some(hash);
+        record.receipt_hash = receipt.receipt_hash();
+    });
+    site.edit(
+        r#"c.execute("DELETE FROM quota_sums"); c.execute("UPDATE quota_calls SET calls = 1")"#,
+    );
+    for hash in [first, second] {
+        fs::remove_file(site.record_path(&hash)).unwrap();
+    }
+    let path = site.record_path(&record.receipt_hash.to_string());
+    site.write("forged.json", record.encode().unwrap());
+    fs::copy(site.dir.path().join("forged.json"), &path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let expected = ["no_record", "prior_usage_differs"];
+    assert_eq!(site.causes(&["--accept-unpinned"]), expected);
+}
+
+/// Such a decision was refused because no receipt states the earlier amounts. Its record says so,
+/// and a record that states an amount differs.
+#[test]
+fn hf206_a_refusal_for_unknown_usage_is_reproduced() {
+    let chain = grants_under("", PERIODS);
+    let site = site_with_v1_permit_under(&chain, false);
+    site.write_chain(&chain);
+    let denied = site.check("1.0", &["--unpinned"]);
+    let record = fs::read(site.record_path(&denied)).unwrap();
+    assert!(DecisionRecord::decode(&record)
+        .unwrap()
+        .usage
+        .windows
+        .is_empty());
+    let expected = ["version_1_receipt", "reproduced"];
+    assert_eq!(site.causes(&["--accept-unpinned"]), expected);
+    site.change(&denied, |record| {
+        let chain = verify_chain(&chain).unwrap();
+        let tally = WindowTally::new(record.decided_at, chain.iter().map(|one| &one.ast));
+        tally.supply(&mut record.usage);
+    });
+    assert_eq!(
+        site.causes(&["--accept-unpinned"])[1],
+        "prior_usage_differs"
+    );
 }
 
 /// A total that such a decision found absent is as unproven as one that it found.

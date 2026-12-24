@@ -5,7 +5,9 @@ use std::path::Path;
 
 use handfest_anchors::{AnchorRegistry, AnchorRevocationAuthenticator};
 use handfest_core::ast::{Decimal, MandateId, Quota};
+use handfest_core::gate::{QuotaSnapshot, VerifiedMandate};
 use handfest_core::receipt::{ReceiptV2, RefusalCode, VerdictV2};
+use handfest_core::window::WindowTally;
 use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, ReplayEntry, ReplayReadError, ReplaySnapshot, SqliteLedger};
 
@@ -44,6 +46,7 @@ pub fn replay_ledger(
         accepted,
         verifier: AnchorRegistry::default_registry(),
         v1_permitted: &snapshot.v1_permitted,
+        history: &snapshot.entries,
     };
     let mut known = BTreeSet::new();
     let mut entries = Vec::new();
@@ -139,6 +142,7 @@ struct Replay<'a> {
     accepted: &'a AcceptedTrust,
     verifier: AnchorRegistry,
     v1_permitted: &'a BTreeSet<MandateId>,
+    history: &'a [ReplayEntry],
 }
 
 impl Replay<'_> {
@@ -191,7 +195,7 @@ impl Replay<'_> {
         let record = open_record(&bytes, hash)?;
         let verified = VerifiedRecord::verify(&record, &self.verifier, self.accepted)?;
         verified.compare_predecessor(receipt)?;
-        if record.usage != entry.usage {
+        if record.usage != self.prior_usage(entry, receipt, verified.chain())? {
             return Err(EntryCause::PriorUsageDiffers);
         }
         let rebuilt = verified.compare_receipt(receipt)?;
@@ -206,6 +210,34 @@ impl Replay<'_> {
             return Err(EntryCause::CarriedSumUnproven);
         }
         Ok(verified.stated_trust())
+    }
+
+    /// The counters before `entry`, with what the receipts before it leave counting for each limit
+    /// over a period of `chain`. As in the ledger, a mandate with version 1 permits has no such entry.
+    fn prior_usage(
+        &self,
+        entry: &ReplayEntry,
+        receipt: &ReceiptV2,
+        chain: &[VerifiedMandate],
+    ) -> Result<QuotaSnapshot, EntryCause> {
+        let mut usage = entry.usage.clone();
+        let known = chain.iter().map(|one| &one.ast);
+        let known = known.filter(|ast| !self.v1_permitted.contains(&ast.mandate_id()));
+        let mut tally = WindowTally::new(receipt.timestamp(), known);
+        if tally.mandates().next().is_none() {
+            return Ok(usage);
+        }
+        let earlier = self
+            .history
+            .iter()
+            .take_while(|one| one.position < entry.position);
+        for receipt in earlier.filter_map(|one| one.decision.receipt().as_v2()) {
+            tally
+                .observe(receipt)
+                .map_err(|_| EntryCause::PriorUsageDiffers)?;
+        }
+        tally.supply(&mut usage);
+        Ok(usage)
     }
 
     /// Whether the decision read a total that continues from an amount no receipt records. A total
@@ -230,7 +262,8 @@ impl Replay<'_> {
             self.v1_permitted.contains(&id)
                 && mandate.ast.limits().iter().any(|limit| match limit {
                     Quota::Sum { unit, field, .. } => was_read(id, unit, field),
-                    Quota::Calls(_) => false,
+                    // The gate refuses a limit over a period whose history is carried over.
+                    Quota::Calls(_) | Quota::WindowCalls { .. } | Quota::WindowSum { .. } => false,
                 })
         })
     }

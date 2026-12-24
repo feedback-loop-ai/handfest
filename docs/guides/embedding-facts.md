@@ -87,7 +87,7 @@ These hold for `decide_profiled`. With the resource gate, those about the source
 * **Ask every source you rely on,** not only the one whose answer you prefer.
 * **Treat identifiers in the request as untrusted** when you look them up.
 * **Let a lookup change nothing and reveal nothing to the caller.** `decide_profiled` judges the signed `ALLOW` and `ON` terms after the observations, so your source can be asked about a request that the grant does not allow. The resource gate judges them first.
-* **Pass current, authenticated revocations and true prior usage.** The call uses the ones you passed in before the lookup. A revocation that arrives during the lookup is not seen.
+* **Pass current, authenticated revocations and true prior usage.** The call uses the ones you passed in before the lookup. A revocation that arrives during the lookup is not seen. A grant with a [limit over a period](../reference/windowed-limits.md#library-use) also needs the usage of that period, or the call refuses it. Build it for a time no later than the decision, such as your clock's reading before the call.
 * **Accept only chains whose root signers you trust.** The loader and the decision do not check who may own the resource.
 * **Do not treat a permit as enforced.** Two decisions on the same prior usage can both permit.
 * **Check what a value depends on.** An observation names only the resource. If its value depends on the actor or the action, read it for the actor and the action of this request.
@@ -196,7 +196,7 @@ The gate cannot check any of these.
 * **Do exactly what was decided.** Perform the action of the permit on the resource of the permit, and return only what that action covers.
 * **Take the actor's key and the tenant from your own authentication,** through a mapping that you control, and never from the request.
 * **Draw a fresh blinding value for each call.**
-* **Keep one ledger for all writers of a grant.** Limits count only what that ledger holds.
+* **Keep one ledger for all writers of a grant.** Limits count only what that ledger holds. Under a [limit over a period](../reference/windowed-limits.md#what-a-decision-costs) each call reads the receipts of the whole ledger, while you hold the view and the ledger is locked.
 * **Control every other path to the resource.** The gate cannot see a read that does not go through it.
 * **Register only a definition whose meanings your code implements.** One gate enforces one definition. A new revision needs a second gate.
 
@@ -317,7 +317,7 @@ A handoff follows the same order. It ends its registration as soon as the resour
 
 A refusal is of one of two kinds.
 
-* **A standing refusal ends the registration for good:** the tenant, the grants or their proofs, a revocation, the trust policy, or an exhausted limit on the number of calls.
+* **A standing refusal ends the registration for good:** the tenant, the grants or their proofs, a revocation, the trust policy, or an exhausted limit on the number of calls. A [limit over a period](../reference/windowed-limits.md) counts too, although it admits calls again later: the caller then registers again.
 * **An event refusal leaves a wait open:** the event's resource, its facts, a condition, a limit on a sum, or a resource that could not be opened.
 
 **Every ending is reported once.** `register`, `deliver`, `handoff` and `check` each return every registration that has ended and was not yet reported, with the cause. `EndCause::Refused` has its denial in the ledger, and `EndCause::Unrecorded` has none that is known. A cancellation answers for itself and is not listed.
