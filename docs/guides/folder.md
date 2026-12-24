@@ -74,8 +74,9 @@ tmux client. On macOS it opens a desktop prompt even over SSH. Use `--prompt tty
 review requests directly in this terminal.
 
 The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone
-terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not
-paste or type ahead.
+terminal prompt (`--prompt tty`) approves only on one exact `yes` line that it reads for the
+request on screen, and it refuses extra input. Wait for its complete question; what you type is
+not shown ([terminal prompt](../reference/cli.md#terminal-prompt)).
 
 ```bash
 # Start in the repository root.
@@ -105,8 +106,9 @@ and asks for no evidence about the signature. That is enough for this test folde
 work, write a policy that names your key and pass it with `--trust-policy`.
 
 The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone
-terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not
-paste or type ahead.
+terminal prompt (`--prompt tty`) approves only on one exact `yes` line that it reads for the
+request on screen, and it refuses extra input. Wait for its complete question; what you type is
+not shown ([terminal prompt](../reference/cli.md#terminal-prompt)).
 
 ```bash
 # Request an out-of-band signature over the Unix socket using the live validity window

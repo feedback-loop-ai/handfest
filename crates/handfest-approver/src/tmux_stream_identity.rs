@@ -68,7 +68,8 @@ fn stat_of(fd: &OwnedFd) -> Result<Stat, PromptError> {
 }
 
 impl Endpoint {
-    fn of(stat: &Stat, class: StreamClass) -> Self {
+    /// Endpoint of a class that the caller establishes by other evidence.
+    pub(crate) fn of(stat: &Stat, class: StreamClass) -> Self {
         Self {
             class,
             id: FileId::of(stat),

@@ -465,12 +465,63 @@ handfest-approver --socket <PATH> <SIGNER_FLAG> [OPTIONS]
 | --- | --- | --- |
 | `--socket <PATH>` | *(required)* | Restricted Unix domain socket path |
 | `<SIGNER_FLAG>` | *(required)* | Exactly one of `--key`, `--ssh-key`, `--fido2-cred` (+ `--fido2-device`), `--gpg-key`, `--piv-pubkey` (+ `--piv-module`, `--piv-id`), `--webauthn-p256` (alias `--biometric-key`) |
-| `--prompt <auto\|tty\|desktop\|tmux>` | `auto` | Human confirmation backend (on Linux, `auto` selects `desktop` (`zenity`) when `DISPLAY`/`WAYLAND_DISPLAY` is set or falls back to a `tmux` popup on the most recently active eligible attached `tmux` client, failing closed if neither exists; on **macOS**, `auto` always selects `desktop` (`osascript`) even over SSH and fails closed without a reachable GUI session — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS). The `tmux` popup approves only on one clear answer and denies ambiguous input. A popup that is closed from outside, or that cannot be confirmed closed, keeps its place: after two of them the process refuses further `tmux` prompts, and the error says to restart it. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead. |
+| `--prompt <auto\|tty\|desktop\|tmux>` | `auto` | Human confirmation backend (on Linux, `auto` selects `desktop` (`zenity`) when `DISPLAY`/`WAYLAND_DISPLAY` is set or falls back to a `tmux` popup on the most recently active eligible attached `tmux` client, failing closed if neither exists; on **macOS**, `auto` always selects `desktop` (`osascript`) even over SSH and fails closed without a reachable GUI session — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS). The `tmux` popup approves only on one clear answer and denies ambiguous input. A popup that is closed from outside, or that cannot be confirmed closed, keeps its place: after two of them the process refuses further `tmux` prompts, and the error says to restart it. The standalone terminal prompt (`--prompt tty`) approves only on one exact `yes` line that it reads for the request on screen, and it refuses extra input. Wait for its complete question; what you type is not shown ([terminal prompt](#terminal-prompt)). |
 | `--timeout-secs <N>` | `60` | Per-request socket and approval timeout in seconds |
 | `--anchor-id <ID>` | *(signer default)* | Override default `anchor_id` |
 | `--socket-mode <0600\|0660>` | `0600` | Unix socket permission mode (`0600` owner-only or `0660` group-controlled) |
 
 * **Diagnostics & exit codes:** Clap usage/argument errors print plain-text diagnostics to `stderr` and exit `2`; runtime/startup/config/socket errors print plain-text `error: ...` to `stderr` and exit `1` (including on non-Unix platforms); `0` on clean shutdown.
+
+### Terminal prompt
+
+`--prompt tty` asks on the approver's own controlling terminal. For each request it takes the terminal, discards what was typed earlier and shows the mandate with this notice:
+
+```text
+Typing is not shown. Only one answer is read, and only yes approves.
+```
+
+One second later it asks:
+
+```text
+Approve and sign this mandate? [yes/N]: 
+```
+
+The space at the end appears only when the prompt is listening. Type `yes` and press Enter to approve. The approver then signs only if nothing else arrives for 25 ms, the terminal has its earlier settings back and the accepted line was written in time. It ends with one line:
+
+```text
+Accepted. The mandate above is approved for signing.
+Not approved: <reason>. Nothing was signed.
+```
+
+If the accepted line cannot be completed in time, a not-approved line can follow it. The last line holds. "Accepted" reports your answer; signing can still fail, and the response to the caller says so.
+
+| What happens | Result |
+| --- | --- |
+| Any input within 25 ms after a `yes` line, or input that still arrives just before the question | Refused as ambiguous |
+| `n`, `no`, an empty line or any other line | Refused |
+| More than 1024 bytes | Refused |
+| Interrupt key or end-of-input key at the question | Refused |
+| No answer by the request timeout, or a `yes` whose ending is late | Refused as timed out |
+| The approver is in the background, its terminal is in use by another prompt of the process, or its output is stopped (Linux) | Prompt failure. The terminal is left as it was |
+| The terminal hangs up, fails, or its settings are changed by someone else | Prompt failure |
+| The terminal's settings cannot be restored and confirmed | Prompt failure. The process refuses further terminal prompts until it is restarted |
+
+If you used this prompt before, these things are different:
+
+- Typing is not shown and cannot be corrected.
+- Each question appears one second after its mandate, so a request timeout of 1 second can only refuse.
+- The interrupt key refuses the request and no longer ends the approver. Before the question it is discarded or refused like other input.
+- A missing answer is refused at the request timeout. A late `yes` is a denial and no longer the request-timeout error.
+- A hangup is a prompt failure and no longer an end-of-input denial.
+- An approver in the background refuses and is no longer stopped. Bring it to the foreground and request again.
+- On Linux, a terminal whose output is stopped refuses the request. Resume the output and request again.
+- One outcome line follows each exchange that took the terminal.
+
+A script that typed or piped its answer ahead of the question must now wait for the complete question.
+
+Input that had reached the terminal by a request's last clear, after its written question text, never answers that request. The prompt cannot tell who typed an answer, and it does not recognize input that arrives later than that clear as early. The [security model](../security-model.md) lists these limits. If the approver is killed during a request, the terminal can stay without echo, line editing and signal keys; `stty sane` or `reset` recovers it.
+
+Library callers get the same behavior from `TtyPrompt::open_dev_tty`. Its `prompt` has a limit of 60 seconds and `prompt_with_timeout` uses the given one. `TtyPrompt::new` reads the streams that its caller gives it and has no terminal guarantee: no clearing, no window and no deadline.
 
 ---
 

@@ -209,7 +209,7 @@ Finish with `handfest_load_audited`. It reads the new profile and audits the new
 * **`tty`:** Prompts directly on `/dev/tty`.
 
 > [!WARNING]
-> The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
+> The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone terminal prompt (`--prompt tty`) approves only on one exact `yes` line that it reads for the request on screen, and it refuses extra input. Wait for its complete question; what you type is not shown ([terminal prompt](../reference/cli.md#terminal-prompt)).
 
 ### Effective Physical Socket & Signer Selection (Shared Procedure)
 In a terminal on the daemon host load your two assignments, the reader, the [checked operator procedure](#checked-operator-procedure) and the [adoption checks](#adoption-checks). Set `handfest_approver_bin` to its trusted absolute path. Then derive the socket and the signer from the selected installation, never from a default home:
@@ -737,7 +737,7 @@ Supported hardware anchors on macOS:
 
 Follow the [shared socket and signer procedure](#effective-physical-socket--signer-selection-shared-procedure) and [run in the foreground](#run-in-the-foreground) with `--prompt auto`, or with `--prompt tmux` or `--prompt tty` over SSH.
 
-The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
+The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone terminal prompt (`--prompt tty`) approves only on one exact `yes` line that it reads for the request on screen, and it refuses extra input. Wait for its complete question; what you type is not shown ([terminal prompt](../reference/cli.md#terminal-prompt)).
 
 ### 6.2 Physical YubiKey on Linux Desktop
 
