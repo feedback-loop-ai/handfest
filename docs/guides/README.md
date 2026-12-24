@@ -18,6 +18,7 @@ Task-oriented guides for setting up Handfest, signing mandates with hardware key
 | Fix the meaning of a grant's terms with a signed domain profile, or move an existing chain to one | [Domain Profiles](domain-profiles.md) |
 | Decide requests on profiled grants inside your own server, with facts it read itself | [Decide in Your Own Server](embedding-facts.md) |
 | Enforce a profiled grant on a resource that your server owns | [Enforce on your own resource](embedding-facts.md#9-enforce-on-your-own-resource) |
+| List or search the resources of your server and show only what a profiled grant lets the caller read | [List and search your own resources](embedding-facts.md#11-list-and-search-your-own-resources) |
 | Recheck a grant for callers who wait, for streams and for queued effects | [Recheck waits, streams and queued effects](embedding-facts.md#10-recheck-waits-streams-and-queued-effects) |
 | Give a worker host less than your own authority at a run broker (synthetic example, no such server exists) | [Let a Worker Host Do Less Than You](run-broker.md) |
 | Enable external OpenTimestamps checkpoint witnessing (`--features witness-ots`) | [Quickstart § 4.5](quickstart.md#45-audit-and-optional-external-witnessing) |

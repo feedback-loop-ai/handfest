@@ -98,7 +98,7 @@ REQUIRED = [
     Statement(TRUST, "tenant", "A caller whose authenticated tenant differs is refused with `tenant_mismatch` before the grants are looked at."),
     Statement(TRUST, "only refuses", "A policy still never permits what the grants refuse."),
     # Receipts.
-    Statement(RECEIPTS, "writers", "Only the ledger methods of the [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) record one of a profile-aware decision."),
+    Statement(RECEIPTS, "writers", "Only the ledger methods of the [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) and of the [list gate](../guides/embedding-facts.md#11-list-and-search-your-own-resources) record one of a profile-aware decision."),
     Statement(RECEIPTS, "producers", "the resource functions (`gate::screen_resource`, `gate::authorize_resource`, `gate::refuse_unavailable_resource`, `gate::refuse_unverified_resource`)"),
     Statement(RECEIPTS, "named grants", "Every refusal of a verified chain names each grant that was given, in that order. An unverified envelope names none."),
     Statement(RECEIPTS, "codes before the facts", "The resource gate also gives 14 and 15 before any observation."),

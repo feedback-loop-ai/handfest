@@ -1,4 +1,5 @@
-//! The ledger seam of a server that enforces a profiled grant on its own resource (HF-203).
+//! The ledger seam of the resource gate: one operation on one resource under a profiled grant
+//! (HF-203). A list or a search has a seam of its own, [`ListLedger`](crate::ListLedger).
 
 use handfest_core::gate::{
     ActionRequest, QuotaSnapshot, RefusedResource, ResourceQuestion, ResourceRuling,
@@ -33,9 +34,10 @@ pub struct UnverifiedCall<'a> {
 /// the decision time. It has no `Debug` form, because usage tells how much of a quota is spent.
 pub struct Recorded<T> {
     pub outcome: T,
-    /// The usage read before the judgment: that of every grant in
-    /// [`ResourceLedger::record_resource_decision`], whatever it decides, and none in the other
-    /// methods.
+    /// The usage read before the judgment. The two methods that decide return that of every grant,
+    /// whatever they decide: [`ResourceLedger::record_resource_decision`] and
+    /// [`ListLedger::record_list_decision`](crate::ListLedger::record_list_decision). Every other
+    /// method returns none.
     pub usage: QuotaSnapshot,
     /// The authenticated stored revocations and the extra ones.
     pub revocations: RevocationSnapshot,
@@ -52,7 +54,9 @@ pub enum Screening<'a> {
     Refused(Recorded<RefusedResource>),
 }
 
-/// Judges and records the calls of a resource gate. This is the only way the gate appends.
+/// Judges and records the calls of a resource gate. This is the only way the gate appends. A list
+/// gate records its calls through [`ListLedger`](crate::ListLedger), but for those whose envelopes did
+/// not verify: it records them here too, with [`Self::record_resource_unverified`].
 ///
 /// Every implementation must uphold the same fail-closed contract:
 /// - Each method is one exclusive transaction. All that it reads, judges and writes belongs to that

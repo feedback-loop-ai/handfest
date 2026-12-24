@@ -1,6 +1,7 @@
 //! Deterministic chain evaluator and hash-chained `DecisionReceipt` / `ReceiptV2`.
 
 mod evaluation;
+mod list;
 mod profiled;
 mod resource;
 
@@ -31,6 +32,13 @@ use crate::{ActorKind, AssuranceLevel, Verdict};
 
 pub(crate) use evaluation::first_profiled_hop;
 use evaluation::{evaluate_decision, EvalContext, LegacySink, V2Sink};
+pub use list::{
+    admit_row, authorize_list, judge_row, refuse_list_source, screen_list, Candidate, CursorKey,
+    LeftOut, ListCause, ListClear, ListDescription, ListDescriptionError, ListField, ListPage,
+    ListQuestion, ListRefusal, ListRequestError, ListRow, ListRuling, ListScope, ListScreen,
+    ListSourceFault, ListTerms, Preparation, RefusedList, RowCause, RowValues, MAX_LIST_CANDIDATES,
+    MAX_LIST_ORDER_BYTES, MAX_LIST_ROW_BYTES,
+};
 pub use profiled::{
     authorize_profiled, authorize_profiled_v2, refuse_before_observations, ProfiledDecision,
     ProfiledDecisionV2, ProfiledInputs,

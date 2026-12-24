@@ -16,7 +16,8 @@ use crate::ActorKind;
 
 use super::codec::{write_decimal, write_i64, write_key, write_str, write_u64};
 
-/// SHA-256 commitment over the complete canonical evaluated evidence set.
+/// SHA-256 commitment over the canonical set of evidence that the evaluator recorded. For a list call
+/// the facts of rows are in that set only through the derived blinding value.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EvidenceDigest(pub [u8; 32]);
 
@@ -45,7 +46,9 @@ impl fmt::Debug for EvidenceDigest {
 pub enum EvidenceState {
     /// Pre-gate refusal where no gate evaluation occurred.
     NotEvaluated,
-    /// Single aggregate SHA-256 digest over every observation reached during evaluation.
+    /// Single aggregate SHA-256 digest over what the evaluation recorded: every observation that the
+    /// decision on one request reached. For a list call the facts of rows enter it only through the
+    /// derived blinding value.
     Evaluated(EvidenceDigest),
 }
 
@@ -56,24 +59,33 @@ pub enum EvidenceKnowledge {
     Unavailable,
     /// Authenticated v2 pre-gate refusal with no evaluation.
     NotEvaluated,
-    /// Authenticated v2 single SHA-256 digest over all evaluated observations.
+    /// Authenticated v2 single SHA-256 digest over the recorded evidence. For a list call the facts of
+    /// rows enter it only through the derived blinding value.
     Evaluated(EvidenceDigest),
 }
 
-/// Secret 32-byte value the host adds to the evidence of one profile-aware decision.
+/// Secret 32-byte value in the evidence of one profile-aware decision. For one request the host adds
+/// its own. For a list call the host's secret never enters the evidence: the list judgment derives
+/// two values from it and adds those.
 ///
 /// The evidence digest is unkeyed, so without this value anyone could confirm a guess at a fact
 /// that takes few values. Handfest cannot check that it is random: the host must draw a fresh
 /// unpredictable value for each decision, and keep and protect it with the recorded inputs.
-/// There is no default and no accessor, and `Debug` does not print it.
+/// There is no default and no public accessor, and `Debug` does not print it. Inside this crate the
+/// list judgment reads it to derive its two values.
 #[derive(Clone, Copy)]
 pub struct EvidenceBlinding([u8; 32]);
 
 impl EvidenceBlinding {
-    /// Wraps a value the host drew for this one decision.
+    /// Wraps a value the host drew for this one decision, or one of the two values that the list
+    /// judgment derives.
     #[must_use]
     pub const fn new(bytes: [u8; 32]) -> Self {
         Self(bytes)
+    }
+
+    pub(crate) const fn expose(&self) -> &[u8; 32] {
+        &self.0
     }
 }
 
@@ -529,7 +541,7 @@ pub(crate) fn encode_scalar(scalar: &Scalar) -> Vec<u8> {
     }
 }
 
-fn encode_supplied(item: &Supplied, definition_limit: Option<u64>) -> Vec<u8> {
+pub(crate) fn encode_supplied(item: &Supplied, definition_limit: Option<u64>) -> Vec<u8> {
     match item {
         Supplied::Unverified => alloc::vec![TAG_UNVERIFIED],
         Supplied::Unknown => alloc::vec![TAG_UNKNOWN],

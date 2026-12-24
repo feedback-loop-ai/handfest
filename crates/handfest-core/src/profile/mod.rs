@@ -319,7 +319,8 @@ impl ProfileRegistry {
     }
 }
 
-/// Closed set of reasons a profile-aware decision refuses a request.
+/// Closed set of reasons why a profile-aware decision on one request, or a list call, is refused. In
+/// a list such a code also says why a row is left out while the call can be permitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileRefusalCode {
     UndeclaredAction,
@@ -352,7 +353,8 @@ pub enum ProfileRefusalCode {
 }
 
 impl ProfileRefusalCode {
-    /// Returns the stable wire code, which is also the complete receipt reason.
+    /// Returns the stable wire code. It is also the complete receipt reason where a receipt records the
+    /// refusal. No receipt holds a code that only leaves a listed row out.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -387,7 +389,9 @@ impl ProfileRefusalCode {
     }
 }
 
-/// Typed refusal detail returned beside a profiled denial receipt.
+/// Typed refusal detail, returned beside a profiled denial receipt. A list keeps one in a
+/// [`RowCause`](crate::gate::RowCause) of its call record, also beside the receipt of a permitted
+/// call.
 ///
 /// Carries only the code and trusted positions: never a value, total or producer.
 #[derive(Debug, Clone, PartialEq, Eq)]

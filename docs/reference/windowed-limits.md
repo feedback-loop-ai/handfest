@@ -59,7 +59,7 @@ Handfest has no trusted clock. It counts by the decision time that the enforceme
 | Programs with different clocks on one ledger | The limit holds in decision times. In true time, s is the spread between the clocks |
 | Someone chooses the time who should not | The limit gives no protection in true time. Lifetime limits are not affected |
 
-**Whoever controls the time controls the window.** `handfest check --now` takes the time from its caller, so only the host may set it. The three proxies read the clock of their host. These programs read the time before the ledger is locked, so the wait for the lock is part of the error. The [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) and [identified calls](operations.md#the-time-of-a-judgment) read it while they hold the lock.
+**Whoever controls the time controls the window.** `handfest check --now` takes the time from its caller, so only the host may set it. The three proxies read the clock of their host. These programs read the time before the ledger is locked, so the wait for the lock is part of the error. The [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource), the [list gate](../guides/embedding-facts.md#11-list-and-search-your-own-resources) and [identified calls](operations.md#the-time-of-a-judgment) read it while they hold the lock.
 
 ## Delegation
 

@@ -94,7 +94,7 @@ The host has these duties for the clock and for the values that it reads before 
 * **The clock runs while the ledger is locked.** It must return promptly and must not use the ledger.
 * **Extra revocations, the policy and the facts are those that the host read before the call.** A call can wait for the lock after that. Record a revocation in the ledger so that a call that already waits sees it.
 
-The [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) also reads its clock under the lock. Every other call reads it before it waits for the lock.
+The [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) and the [list gate](../guides/embedding-facts.md#11-list-and-search-your-own-resources) also read their clock under the lock. Every other call reads it before it waits for the lock.
 
 ## What the host does around the calls
 
