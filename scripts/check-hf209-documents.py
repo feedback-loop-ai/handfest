@@ -64,6 +64,8 @@ REQUIRED = [
     Statement(PAGE, "duty: references alone", "Refuse a list that asks for references alone."),
     Statement(PAGE, "window in the use", "| Window of the grant or proof passed between the commit and the use | The permit | As the receipt says | Nothing | Ends |"),
     Statement(PAGE, "format page", "**[The format page](mail-conformance-format.md) defines every member and word of these files:**"),
+    Statement(PAGE, "one cursor key", "one cursor key and the same sequence of blinding values in every case and on every adapter"),
+    Statement(FORMAT, "aliases", "**A server must not follow them.**"),
     Statement(FORMAT, "references alone", "or a list asks for `ref` and nothing else"),
     Statement(FORMAT, "order", "An event is offered to the registrations in the order in which they opened"),
     Statement(FORMAT, "opened", "A list opens each row of which it asks a field, also one that then proves to have no code."),

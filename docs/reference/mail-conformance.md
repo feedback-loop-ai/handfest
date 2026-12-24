@@ -142,6 +142,7 @@ A server under test must supply:
 * a way to record a revocation, to tick, to let a message arrive and to fail the ledger for one step;
 * a hook when its fact source is asked, one inside the committing transaction and one inside the use;
 * control of what its fact source answers for one message;
+* one cursor key and the same sequence of blinding values in every case and on every adapter, so that a case can repeat the bytes of another one. This is for the test alone;
 * the ledger, and its operator's notes of rows left out, messages opened and registrations ended.
 
 A Rust server can use the runner here. It implements `Adapter` and `Client` for its transport in place of the two that are there. `Client` states the wire form a second time and by hand, so that an adapter cannot confirm its own mistakes.
@@ -160,7 +161,7 @@ Nothing checks these, and the suite does not show that a server keeps them.
 * Set the bound on all open registrations well above what your callers use together, or give tenants wait gates of their own.
 * Refuse a list that asks for references alone.
 * Bound the notices that wait for their time.
-* Draw the blinding values and the cursor key unpredictably. The runner uses fixed ones.
+* Outside a test, draw the blinding values and the cursor key unpredictably.
 * Keep the [duties to the gates](../guides/embedding-facts.md).
 
 ## Limits

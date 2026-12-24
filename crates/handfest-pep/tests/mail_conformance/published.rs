@@ -304,6 +304,14 @@ fn the_format_page_defines_every_word_of_the_table() {
         format_words(session, &mut words);
     }
     format_words(&table["cases"], &mut words);
+    format_words(&table["profile"], &mut words);
+    let mailboxes = json("mailboxes.json");
+    words.extend(names(&mailboxes).into_iter().map(str::to_string));
+    format_words(&mailboxes["mailboxes"], &mut words);
+    format_words(&mailboxes["aliases"], &mut words);
+    for messages in mailboxes["worlds"]["first"].as_object().unwrap().values() {
+        format_words(messages, &mut words);
+    }
     let is_word = |c: char| c.is_ascii_alphanumeric() || "_-.".contains(c);
     let pages = [FORMAT, PAGE].map(|page| {
         let quoted = page.split('`').skip(1).step_by(2);

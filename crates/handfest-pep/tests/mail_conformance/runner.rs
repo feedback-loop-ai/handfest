@@ -22,7 +22,7 @@ const MAPPING: &str = include_str!("../../../../docs/reference/mail-conformance-
 /// Stands for `handfest.mail-conformance/v1`. A change of any published file takes a new version
 /// and a new digest.
 const VERSION_DIGEST: &str =
-    "sha256:c56e857f16a8e4359a738923d225ad0aee0479283d135397eda44bbcd0ace660";
+    "sha256:7d470c9f17ea25d06ed1081f4ec49e240965d42cf16271681121e0ec94963d75";
 
 /// The client of a transport that has no subscriptions.
 struct WithoutSubscriptions;

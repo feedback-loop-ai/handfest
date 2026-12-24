@@ -85,6 +85,7 @@ A grant of `mail.code.read` alone serves a direct read, a wait and pushes. A lis
 | Direct read of the code | The message ID and the code |
 | Direct read of headers, body or preview | The fixed refusal. The message is not opened, and the reply is the same whether it exists |
 | List row | The message ID and the code, only for messages that carry a code and that the grant's conditions admit. No total and no hit count |
+| List that asks for the opaque reference and nothing else | The refusal of a badly formed request, whoever asks. Such rows would show the messages that carry no code |
 | Search | The same rows. The term is matched against the code alone |
 | List or search that also asks for another field | The whole call is refused and no code is returned |
 | Cursor | A further position. A caller can decode from it the reference and the resource ID of the last returned row, and nothing else of any row |
@@ -229,7 +230,7 @@ Checks that only a Swarmail build can answer, listed apart on the page: authenti
 | Case | Recorded | Charged | Caller's reply |
 | --- | --- | --- | --- |
 | A request that is not one of the operations, has an unknown or repeated member, or states a caller, tenant or fact | One denial with fixed words and none of the request's text | Nothing | Badly formed |
-| An address, folder or message ID of a form that is not accepted | The same | Nothing | Badly formed |
+| An address, folder or message ID of a form that is not accepted, or a list that asks for references alone | The same | Nothing | Badly formed |
 | An address the directory does not resolve, aliases included | The same, with the reason of an unavailable resource | Nothing | Refused |
 | A grant, root, actor, mailbox, action, policy or revocation refusal | The gate's denial | Nothing | Refused |
 | A message that does not exist or has no such part | The gate's `resource_unavailable` denial | Nothing | Refused |

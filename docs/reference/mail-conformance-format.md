@@ -4,6 +4,20 @@ This page says what every member and word of the [mail conformance suite](mail-c
 
 All JSON objects refuse unknown and repeated members. Every value is synthetic.
 
+## The mailboxes and the definition
+
+`profile` in `cases.json` names the definition by its `id` and by the `sha256` of the file's bytes. Every grant and the server use that one.
+
+`mailboxes.json` holds what the server is given.
+
+| Member | Content |
+| --- | --- |
+| `mailboxes` | The directory: the `id`, `tenant` and `address` of each mailbox |
+| `aliases` | An `address` and its `target`, a mailbox ID. **A server must not follow them.** They are here so that following one fails a case |
+| `folders` | The folders that every mailbox has. A list of another folder reaches the gate, cannot be opened, and is refused with the gate's `resource_unavailable` |
+| `worlds` | By name, the messages that each mailbox ID holds at the start of a case |
+| `refused_directories` | By name, directories that must be refused when they are loaded |
+
 ## What is served of a message
 
 A message states `id`, `folder` (in a world; one that arrives gets it from its step), `sender_name`, `sender`, `recipient_name`, `subject`, `date`, `body`, `dmarc` and optionally `code`. Its recipient address is that of its mailbox.
@@ -87,11 +101,11 @@ In the object, REST leaves out what its path already states, and MCP has every m
 | `commit` | Inside the committing transaction, right after the monotonic clock was read there. The ledger is locked, so only `advance` is possible |
 | `use` | Inside the use of the permit, right after the push was written |
 
-With `ledger_fault` the ledger can be neither read nor written during this one step, and is whole again afterwards.
+With `ledger_fault` the ledger can be neither read nor written during this one step, and is whole again afterwards. The server must note exactly one failure of its ledger for its operator in such a step, and none in any other.
 
 ## Expectations
 
-An expectation that is absent means that there is none. **Every list is compared in its order.**
+An expectation that is absent means that there is none. **Every list is compared in its order,** but for `charged`.
 
 | Member | Content |
 | --- | --- |
@@ -142,7 +156,7 @@ These are checked in this order, and before the grants. Every other reason and c
 | Cause of an ending | Meaning |
 | --- | --- |
 | `Refused CODE` | A refusal with that code, whose denial is in the ledger |
-| `Unrecorded CODE` | The same without a denial. It came after the permit was committed, so the permit is the last record |
+| `Unrecorded CODE` | The same without a denial in the ledger. In this table it always comes between the commit and the use, so the permit is the last record. The gate also reports it where a denial could not be written, which no case reaches |
 | `Lapsed` | The lifetime has passed |
 | `ClockWentBack` | A clock read less than before |
 

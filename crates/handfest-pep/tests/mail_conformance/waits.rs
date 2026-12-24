@@ -137,6 +137,20 @@ fn each_row_of_waits_and_pushes() {
         assert_eq!(run.steps[1].withheld, cause);
         is_row(run, 2, &[PERMIT], 1, &[]);
     }
+    // The window passes in the second between the commit and the use, at a reading that is not too old.
+    for run in both("push.expired-in-use") {
+        let during = &run.steps[2];
+        assert_eq!((during.receipts.len(), during.sent.len()), (1, 0));
+        let [(to, cause)] = &during.withheld[..] else {
+            panic!("one event is withheld");
+        };
+        assert_eq!(to, "push");
+        assert!(
+            cause.starts_with("Judgment(") && cause.contains("InvalidProof"),
+            "{cause}"
+        );
+        assert!(run.steps[3].receipts.is_empty() && run.steps[3].sent.is_empty());
+    }
     // A revocation during the use of the first of two: that event, and no later one for either.
     for run in both("revoke.use") {
         let during = &run.steps[2];

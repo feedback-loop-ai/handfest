@@ -139,7 +139,7 @@ New entries, none replacing another: a row in the status matrix and in the guide
 | HF-103 | The same three documents. `tests/mail_conformance/` uses controlled clocks and no thread; recheck it under its changes. `hf903_http_tests` stays its own. |
 | HF-204, HF-207 | Both in review. Recheck quoted wording, `ListGate`, `ListView` and `RowCause` texts on the landed tree; the table states `RowCause` texts exactly. |
 
-This story edits nothing in `ARCHITECTURE.md`, the embedding guide or the domain profile guide, where HF-210 or HF-103 may also write. On a tree that holds both, repeat the search of the table above over those three. The quickstart's diff command compares with this story's planning base, so on a merged tree it is read against that tree's base instead.
+After the review this story also adds one duty to the list gate's duties in the embedding guide, beside the others. It edits nothing else there and nothing in `ARCHITECTURE.md` or the domain profile guide, where HF-210 or HF-103 may also write. On a tree that holds both, repeat the search of the table above over those three. The quickstart's diff command compares with this story's planning base, so on a merged tree it is read against that tree's base instead.
 
 ## House rules
 

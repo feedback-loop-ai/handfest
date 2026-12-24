@@ -194,6 +194,7 @@ Two decisions are outside this repository: whether the Swarmail project accepts 
 
 | Place | Treatment |
 | --- | --- |
+| [Embedding guide](../guides/embedding-facts.md#your-duties-to-the-list-gate), duties to the list gate | One duty added after the review. Nothing replaced |
 | [Status](../status.md), opening paragraph | Names the suite. A new row stands beside the others |
 | [Guide index](../guides/README.md) and [security model](../security-model.md), section 4 | One new entry each. Nothing replaced |
 | [Product brief](../product-brief.md), v0.2 milestone row for HF-209: both adapters "return the expected denial reason" | Stale, not edited. Here the reason is in the operator's record alone |
@@ -236,10 +237,10 @@ An independent review of the joined tree at `426e28ce` found a disclosure in the
 | **A caller with a grant for codes could list references alone and so learned which messages have no code.** The table stated that page as the right answer, and the search for hidden values left those messages out | The server refuses such a list before a gate, whoever asks. `list.code-only` and `paired.lists.a` and `.b` ask for it. The search now hides every message that has no part which the session may see, whatever the case states. The [embedding guide](../guides/embedding-facts.md#your-duties-to-the-list-gate) names the trap for every user of the list gate |
 | A runner could not be written from the pages alone | [The format page](mail-conformance-format.md). A test requires that the pages define every member and every word of a closed set that the table uses |
 | The bound on open registrations is shared by all callers and shows when a wait of someone else ended | Named in the suite page and in the security model, with a duty |
-| No case let the window of a grant pass between the decision and the use | `push.expired-in-use` |
+| No case let the window of a grant pass between the decision and the use | `push.expired-in-use`. Its first form also made the reading of the revocations too old, which alone withheld the push. A second review noticed that. The window now passes one second after the commit, at a reading of exactly the highest age, and a test requires that the last judgment withheld the push |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 106 cases with 586 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 106 cases with 587 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 
@@ -248,6 +249,7 @@ Guards that were removed on a copy of the repaired tree, each with exit 101:
 | The refusal of references alone, `server.rs` | `every_case_runs_on_both_adapters_and_they_agree`, `paired_worlds_give_equal_bytes_and_no_marker`, 4 more |
 | Its exception for an empty list of fields, which the gate refuses | `every_case_runs_on_both_adapters_and_they_agree`, 2 more |
 | One word of the format page | `the_format_page_defines_every_word_of_the_table` |
+| The withholding by a failed last judgment, in the library's `wait/table.rs` | `every_case_runs_on_both_adapters_and_they_agree`, at `push.expired-in-use` alone |
 
 Coverage was not measured again.
 
