@@ -38,6 +38,7 @@
         "crates/handfest-ledger/src/read_gate_tests.rs",
         "crates/handfest-ledger/src/read_gate_v2_tests.rs",
         "crates/handfest-ledger/src/read_rounds_tests.rs",
+        "crates/handfest-ledger/src/reconcile.rs",
         "crates/handfest-ledger/src/sqlite.rs",
         "crates/handfest-ledger/tests/support/contention.rs",
         "crates/handfest-ledger/tests/hardening_and_denial_tests.rs",

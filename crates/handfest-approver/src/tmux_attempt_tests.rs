@@ -854,6 +854,19 @@ fn tmux_expired_attempt_keeps_its_timeout() {
     assert_eq!(trial.attempt.conclude(), timed_out());
 }
 
+/// Holds the owner of `attempt` until the returned end drops. A caller that waits without a limit
+/// gets its answer after 20 s, and then fails its case instead of hanging.
+fn held(attempt: &Attempt) -> mpsc::Sender<()> {
+    let (release, released) = mpsc::channel();
+    let (holds, held) = mpsc::channel();
+    attempt.hold_owner(held);
+    std::thread::spawn(move || {
+        let _ = released.recv_timeout(Duration::from_secs(20));
+        drop(holds);
+    });
+    release
+}
+
 #[test]
 fn tmux_caller_returns_by_cutoff_with_held_owner() {
     const BUDGET: Duration = Duration::from_millis(120);
@@ -866,8 +879,7 @@ fn tmux_caller_returns_by_cutoff_with_held_owner() {
     let base = private_tempdir();
     let paced = still();
     let attempt = Attempt::begin(&paced.clock, start.plus(BUDGET).unwrap()).unwrap();
-    let (release, held) = mpsc::channel();
-    attempt.hold_owner(held);
+    let release = held(&attempt);
     paced.starter()();
     let paths = attempt.prepare(
         base.path().to_path_buf(),
@@ -888,8 +900,7 @@ fn tmux_caller_returns_by_cutoff_with_held_owner() {
         let paced = still();
         let trial = trial_on(paced.clock.clone(), BUDGET, ServerState::Admitted);
         Job::of(&trial.display).finish(b"approved\n");
-        let (release, held) = mpsc::channel();
-        trial.attempt.hold_owner(held);
+        let release = held(&trial.attempt);
         paced.starter()();
         let is_unanswered = match step {
             "evaluate" => trial.attempt.evaluate().is_none(),

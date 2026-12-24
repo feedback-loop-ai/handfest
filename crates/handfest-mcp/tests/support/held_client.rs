@@ -193,13 +193,17 @@ impl HeldChild {
         }));
     }
 
-    /// Waits until the child wrote `expected` whole frames or closed its output, and returns the
-    /// last of them.
+    /// Waits until the child wrote `expected` whole frames, and returns the last of them, or until
+    /// it closed its output before that. A child that does neither fails the test.
     pub(crate) fn frame(&self, expected: usize) -> Option<String> {
         self.exchange
             .wait(|seen| seen.closed || seen.frames() >= expected);
-        let mut text = Vec::new();
-        self.exchange.change(|seen| text.clone_from(&seen.output));
+        let (mut text, mut done) = (Vec::new(), false);
+        self.exchange.change(|seen| {
+            done = seen.closed || seen.frames() >= expected;
+            text.clone_from(&seen.output);
+        });
+        assert!(done, "neither {expected} frames nor the end after {HANG:?}");
         let text = String::from_utf8(text).unwrap();
         text.lines().nth(expected - 1).map(String::from)
     }

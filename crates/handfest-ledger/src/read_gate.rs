@@ -443,6 +443,9 @@ pub(crate) mod watched {
         /// A call enters the gate. This thread holds no lock of the ledger here.
         fn entered(&self, _caller: ReadCaller) {}
 
+        /// An audit is about to read. It holds a lock only if it has passed the gate.
+        fn reading(&self) {}
+
         fn now(&self) -> Instant {
             Instant::now()
         }

@@ -18,7 +18,7 @@ One rule for every item: the fixture states its premise as something it observes
 
 No production behavior, deadline, message, order or public interface changes. The edits to production files outside test modules are:
 
-- `handfest-ledger/src/read_gate.rs`: one `cfg(test)` override and one `cfg(test)` module declaration.
+- `handfest-ledger/src/read_gate.rs`: one `cfg(test)` override and one `cfg(test)` module declaration. `handfest-ledger/src/reconcile.rs`: one `cfg(test)` call of that override where an audit begins to read (added after the landing review).
 - `handfest-ledger/src/sqlite.rs`: the body of `wait_for_lock` moves to a private `keeps_waiting(earlier_attempts, now, pause)`, which gets the system's time and sleep, or under `cfg(test)` those of the same override (S-28).
 - `handfest-approver/src/tmux.rs`: the body of `AutoPrompt::run_with_timeout` moves to a private `run_on(clock, view, timeout)`, which `run_with_timeout` calls with `Clock::default()`.
 - `handfest-approver/src/main.rs`: one `cfg(test)` module declaration for `tmux_expiry_tests.rs`.
@@ -164,7 +164,7 @@ The same file has three starts without a confirmed admission (state `W` or a clo
   2. The writer thread starts its first write. Its transaction is `BEGIN EXCLUSIVE` (`write.rs`), so it waits there, before it has read or evaluated anything. The fixture observes that a zero-wait probe is refused (probe: `probe-pending.txt`).
   3. The reader thread, with the override installed, makes its read call. The gate is refused and pauses.
   4. The fixture releases the hold only after that pause. A reader that returns without having paused fails the round. So in every round a pending write has refused a read, whatever the scheduler does.
-  5. The second write. In I-22 and I-23, at the round's second gate entry of an audit (`ReadCaller::Reader`), the override has the writer make it and waits for it, on the reader's thread, which holds no lock there. With the product unchanged that entry is the next audit, so every snapshot agrees with itself. With `audit_snapshot` split into two transactions it lies between them, so count and record differ in the first round. In I-25 the writer instead makes its second write straight after the first, and the reader audits until both are done.
+  5. The second write. In I-22 and I-23, at the round's second gate entry of an audit (`ReadCaller::Reader`), the override has the writer make it and waits for it, on the reader's thread, which holds no lock there. With the product unchanged that entry is the next audit, so every snapshot agrees with itself. With `audit_snapshot` split into two transactions it lies between them, so count and record differ in the first round. If the second of them does not pass the gate, the write comes where it begins to read (added after the landing review). In I-25 the writer instead makes its second write straight after the first, and the reader audits until both are done.
   6. Both sides meet. A hang bound ends the other side when one fails.
 - **Kept.** I-22 runs 20 rounds (41 receipts) with two audits or more in each (at least 25 snapshots); I-23 runs 15 rounds (31 receipts). Monotonic counts and agreement of summary and count stay. A split of the transaction inside `run_audit` stays owned by the unchanged `sqlite_tests` hook case.
 - **Real time left.** The product's 5 s waits. The first write's wait spans one reader thread waking, one open and one pass.

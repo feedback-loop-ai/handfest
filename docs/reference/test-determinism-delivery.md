@@ -186,6 +186,7 @@ At the join there are 2,776 test functions on `main` and 2,797 here, and [the la
 | Test | Was in | Is in |
 | --- | --- | --- |
 | `tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_remaining` | `tmux_and_auto_prompt_tests.rs` | Same file, as `tmux_internal_popup_binary_with_a_waiting_yes_and_15ms_times_out_without_a_result`. Its check that the reply was read is now in `popup_direct_waiting_yes_with_under_25ms_left_times_out` |
+| The outcome "tmux approval prompt timed out" in `tmux_internal_popup_binary_enforces_timeout` (S-24) | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_uses_typed_cleanup_and_transport_evidence` in `tmux_outcome_tests.rs`. The case with the real program keeps its exit status, its silence and the missing result |
 | `tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent` | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_tests.rs` |
 | `tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup` | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_tests.rs` |
 | `tmux_prompt_passes_millisecond_timeout_never_exceeding_remaining_budget` | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_tests.rs` |
@@ -196,7 +197,7 @@ At the join there are 2,776 test functions on `main` and 2,797 here, and [the la
 
 - A snapshot limit of 10 s became a hang bound of 60 s for each round. Limits on elapsed time in the read gate became "makes no pause", and attempts are counted in 200 ms of a controlled clock. A limit on elapsed time elsewhere became the same bound on a controlled clock, or the state that it stood for. [Each old limit](#old-limits-on-elapsed-time) is listed below. In five places the new state did not stand for the limit, which [the landing review](#landing-review) found.
 - No longer exercised: a reader that must find a gap in 30 or 40 unbroken writes, a second write that contends with a read in I-22 and I-23, eight ledger writers at once, and more than three writes in a row without a meeting point.
-- Production code: the prompt is split so that a test can give it a clock, and the ledger's read gate, the lock wait of its writable handles and the clock of a single command have an override that exists only in test builds. The wait of the client for its connect worker has a function of its own, which notes the span in test builds.
+- Production code: the prompt is split so that a test can give it a clock, and the ledger's read gate, the start of its audits, the lock wait of its writable handles and the clock of a single command have an override that exists only in test builds. The wait of the client for its connect worker has a function of its own, which notes the span in test builds.
 
 ### A check that moved against the text of HF-907
 
@@ -303,7 +304,15 @@ A second review found one more pair of tests that scheduling decides, which this
 | The stopped worker in `tmux_managed_cleanup_requires_reap_and_restoration` | The order was open | The same order, and the exact cancellation |
 | `tmux_managed_cleanup_is_withheld_while_recovery_is_stopped` | The foreground had 250 ms to notice | The test waits until it has noticed |
 
-The witness is the only socket of the foreground, read from `/proc`. On a host without it the order stays open. With 200 ms of sleep between the two observations of the foreground the program fails before this change and passes now, and 600 runs of it, 40 at a time, had 0 failures. The tests of `client.rs` are in `client_tests.rs` now, unchanged but for the case above.
+The same review found two repaired tests that had lost a fault which `main` finds, and one that hung on a fault.
+
+| Item | Fault | Before | Check now |
+| --- | --- | --- | --- |
+| I-22, I-23 | `audit_snapshot` reads its count through the gate and its summary in a second transaction that does not pass the gate | Unnoticed. Only I-25 found it, and on one CPU in 4 of 40 runs | The ledger tells a test build when an audit begins to read. The second write runs at the second gate entry or at the second reading, whichever comes first. Both tests fail in 10 of 10 runs on eight, on two and on one CPU, for this form and for the gated one |
+| `hf212_mcp_ends_when_the_record_of_a_permit_cannot_be_written`, S-15 | The proxy ends only after more than 60 s | A wait that timed out counted as the end | The helper gives no reply only if the output is closed, and fails otherwise |
+| `tmux_caller_returns_by_cutoff_with_held_owner` | The caller waits for a held owner without a limit | The test hung | The hold ends after 20 s, and the case fails |
+
+The witness of the order is the only socket of the foreground, read from `/proc`. On a host without it the order stays open. With 200 ms of sleep between the two observations of the foreground the program fails before this change and passes now, and 600 runs of it, 40 at a time, had 0 failures. The tests of `client.rs` are in `client_tests.rs` now, unchanged but for the case above.
 
 The numbers of tests in [the workspace runs](#repetition-series) count the lines in which a program announces its tests. Two ledger tests start their own program again for one test each, so 2,902 and 2,928 stand for 2,900 and 2,926 different tests.
 

@@ -2,9 +2,10 @@
 //!
 //! One round: a held read keeps the first write waiting at its exclusive begin, where the write
 //! refuses every new read. The hold ends once the reader has paused at the gate. The second write runs
-//! when the reader enters the gate for its second audit, so it lies between two audits, or inside one
-//! that reads its count and its summary in two transactions. In a round back to back it follows the
-//! first write at once, and the reader audits until both are done.
+//! when the reader enters the gate for its second audit, or reads the ledger a second time without
+//! that. So it lies between two audits, or inside one that reads its count and its summary in two
+//! transactions, whether the second of these passes the gate or not. In a round back to back it
+//! follows the first write at once, and the reader audits until both are done.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -39,21 +40,35 @@ const AUDITS: usize = 2;
 struct InRound {
     first_pause: Cell<Option<mpsc::Sender<()>>>,
     audits_entered: Cell<usize>,
-    second_write: mpsc::Sender<()>,
+    audits_reading: Cell<usize>,
+    second_write: Cell<Option<mpsc::Sender<()>>>,
     second_written: mpsc::Receiver<()>,
+}
+
+impl InRound {
+    /// Counts one step, and has the second write made at the first step that comes twice.
+    fn count(&self, steps: &Cell<usize>) {
+        steps.set(steps.get() + 1);
+        if steps.get() < 2 {
+            return;
+        }
+        if let Some(second_write) = self.second_write.take() {
+            second_write.send(()).expect("the writer waits");
+            let written = self.second_written.recv_timeout(HANG);
+            written.expect("the second write is done");
+        }
+    }
 }
 
 impl Watch for InRound {
     fn entered(&self, caller: ReadCaller) {
-        if caller != ReadCaller::Reader {
-            return;
+        if caller == ReadCaller::Reader {
+            self.count(&self.audits_entered);
         }
-        self.audits_entered.set(self.audits_entered.get() + 1);
-        if self.audits_entered.get() == 2 {
-            self.second_write.send(()).expect("the writer waits");
-            let written = self.second_written.recv_timeout(HANG);
-            written.expect("the second write is done");
-        }
+    }
+
+    fn reading(&self) {
+        self.count(&self.audits_reading);
     }
 
     fn pause(&self, span: Duration) {
@@ -118,7 +133,8 @@ fn run_round(ledger: &Path, write: &mut (impl FnMut() + Send), read: &mut (impl 
         let _installed = install(Rc::new(InRound {
             first_pause: Cell::new(Some(first_pause)),
             audits_entered: Cell::new(0),
-            second_write,
+            audits_reading: Cell::new(0),
+            second_write: Cell::new(Some(second_write)),
             second_written,
         }));
         read();
