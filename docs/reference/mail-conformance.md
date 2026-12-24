@@ -102,7 +102,7 @@ Version `handfest.mail-conformance/v1`. A test pins one digest over the names an
 
 **[The format page](mail-conformance-format.md) defines every member and word of these files:** the served values, the operations, the changed wire forms, the faults, the points inside a step, the order of what is compared, and the causes. A reader refuses an unknown or repeated member and another version. A session states a key, a tenant, its grants, optionally `damaged` grants, and what it `sees`. A case states its world, its steps, the message IDs that stay `unseen`, and in `same_replies_as` the case whose bytes it must repeat.
 
-**What each session sees is stated in the table and not worked out by the server.** Everything is hidden from a session except the parts in `sees` of the messages of that mailbox that `unseen` does not name. Each value of each message carries a marker of its own, so one search over all bytes finds a leak.
+**What each session sees is stated in the table and not worked out by the server.** Everything is hidden from a session except the parts in `sees` of the messages of that mailbox that `unseen` does not name. A message that has none of those parts is hidden as a whole, its ID included, also where `unseen` does not name it. Each value of each message carries a marker of its own, so one search over all bytes finds a leak.
 
 A step has one `action`: `request`, `arrive`, `tick`, `advance`, `revoke`, `fault`, `clear_fault` or `load`. It can have a `during`, which does one thing at a point inside the action: `observation` on a request or an arrival, `commit` and `use` on an arrival alone. It can have a `ledger_fault`. An expectation that is absent means none.
 
@@ -142,7 +142,7 @@ A server under test must supply:
 * a way to record a revocation, to tick, to let a message arrive and to fail the ledger for one step;
 * a hook when its fact source is asked, one inside the committing transaction and one inside the use;
 * control of what its fact source answers for one message;
-* one cursor key and the same sequence of blinding values in every case and on every adapter, so that a case can repeat the bytes of another one. This is for the test alone;
+* one cursor key and the same sequence of blinding values in every case and on every adapter. With one key a case can repeat the cursor bytes of another one. With the same blinding values both adapters make equal receipts; no reply holds one. This is for the test alone;
 * the ledger, and its operator's notes of rows left out, messages opened and registrations ended.
 
 A Rust server can use the runner here. It implements `Adapter` and `Client` for its transport in place of the two that are there. `Client` states the wire form a second time and by hand, so that an adapter cannot confirm its own mistakes.

@@ -357,7 +357,7 @@ fn fixtures_that_do_not_hold_together_are_not_used() {
 #[test]
 fn a_table_that_names_nothing_stops_the_run() {
     type Change = fn(&mut Value);
-    let changes: [(&str, Change); 10] = [
+    let changes: [(&str, Change); 12] = [
         ("read.code", |table| {
             table["cases"][0]["world"] = "none".into()
         }),
@@ -375,6 +375,12 @@ fn a_table_that_names_nothing_stops_the_run() {
         }),
         ("push.two", |table| {
             arrival(table)["action"]["arrive"]["mailbox"] = "none".into()
+        }),
+        ("push.two", |table| {
+            arrival(table)["action"]["arrive"]["folder"] = "none".into()
+        }),
+        ("push.two", |table| {
+            arrival(table)["action"]["arrive"]["message"]["id"] = "up/per".into()
         }),
         ("push.two", |table| {
             let first = arrival(table)["action"].clone();
@@ -532,7 +538,18 @@ fn each_failure_says_what_and_where() {
     ] {
         assert_eq!(error.to_string(), text);
     }
-    let texts = [StoreError::NoMailbox, StoreError::RepeatedMessage].map(|error| error.to_string());
-    let expected = ["there is no such mailbox", "a message ID is used twice"];
+    let texts = [
+        StoreError::NoMailbox,
+        StoreError::NoFolder,
+        StoreError::MessageForm,
+        StoreError::RepeatedMessage,
+    ]
+    .map(|error| error.to_string());
+    let expected = [
+        "there is no such mailbox",
+        "there is no such folder",
+        "a message ID is not of the accepted form",
+        "a message ID is used twice",
+    ];
     assert_eq!(texts, expected);
 }

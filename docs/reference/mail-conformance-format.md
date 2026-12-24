@@ -71,7 +71,7 @@ In the object, REST leaves out what its path already states, and MCP has every m
 
 | Action | Meaning |
 | --- | --- |
-| `arrive` | `message` is stored in `folder` of the mailbox ID `mailbox`, and is then offered as one event to each open registration of that folder whose part it carries |
+| `arrive` | `message` is stored in `folder` of the mailbox ID `mailbox`, which must exist, and is then offered as one event to each open registration of that folder whose part it carries |
 | `tick` | The server checks its registrations, and then sends each notice that is due |
 | `advance` | The clocks move by `wall_seconds` and `monotonic_nanos`. Either can be negative |
 | `revoke` | The revocation of that name is recorded in the ledger |

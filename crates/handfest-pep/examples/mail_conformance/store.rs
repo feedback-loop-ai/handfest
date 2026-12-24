@@ -12,7 +12,7 @@ use handfest_pep::{Clock, FactProvider, FactQuery, FactsUnavailable, ListView, V
 use serde::Deserialize;
 
 use crate::closed::Part;
-use crate::identity::Mailbox;
+use crate::identity::{is_id, Mailbox};
 
 const FROM_DOMAIN: &str = "message.from.domain";
 const DMARC: &str = "message.auth.dmarc";
@@ -88,6 +88,10 @@ pub(crate) enum Fault {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StoreError {
     NoMailbox,
+    /// A folder that is not one of the server's fixed set.
+    NoFolder,
+    /// A message ID outside its form, for example with a `/`.
+    MessageForm,
     /// An ID is never used again.
     RepeatedMessage,
 }
@@ -96,6 +100,8 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NoMailbox => "there is no such mailbox",
+            Self::NoFolder => "there is no such folder",
+            Self::MessageForm => "a message ID is not of the accepted form",
             Self::RepeatedMessage => "a message ID is used twice",
         })
     }
@@ -146,6 +152,12 @@ impl Store {
         folder: &str,
         message: Message,
     ) -> Result<String, StoreError> {
+        if !self.folders.iter().any(|known| known == folder) {
+            return Err(StoreError::NoFolder);
+        }
+        if !is_id(&message.id) {
+            return Err(StoreError::MessageForm);
+        }
         let id = format!("{}/{}", folder_id(&mailbox.id, folder), message.id);
         if self.messages.contains_key(&id) {
             return Err(StoreError::RepeatedMessage);

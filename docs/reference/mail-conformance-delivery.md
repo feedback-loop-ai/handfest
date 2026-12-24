@@ -241,6 +241,8 @@ Three independent reviews of the joined tree, at `426e28ce`, at `bd9d1da2` and a
 | Nothing required that an answered wait gives its place back to the wait gate | `wait.place-freed`, with three waits in a row at two places for each caller |
 | The refusal of references alone was tested with one reference | `list.code-only` also asks for two |
 | **No case pushed anything but a code**, so a server that pushed the code to a subscriber for headers passed | `push.headers`, `push.body` and `push.preview` |
+| The server stored an arriving message with any ID and in any folder. No request reaches this | Both are refused, in `store.rs`, with two changes of the table in `runner.rs` |
+| The suite page did not say that a message without any visible part is hidden as a whole, and gave a wrong reason for equal blinding values | `mail-conformance.md` |
 | No case showed that a search compares exact bytes | `search.code` also asks in lower case |
 | The operator then changed the server and the adapters in 152 small ways, one at a time. 140 of these built, and 13 went unnoticed. Eight of the 13 showed five gaps: searches of headers, text and references; a search over two fields; a code of an accepted length with a hyphen or a blank; an ending that a new registration finds; and three characters of the address form | `search.other-parts`, `code.form`, `wait.end-found-late` and one more accepted address in `identity.rs` |
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |

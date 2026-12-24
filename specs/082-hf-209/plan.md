@@ -61,13 +61,13 @@ All paths are under `crates/handfest-pep/`.
 | `examples/mail_conformance/main.rs` | Modules; with no argument, replays the table on both adapters and prints one line for each case; `generate <dir>` | 80 |
 | `examples/mail_conformance/closed.rs` | `Operation`, `Part`, `Field`, `Reply`, `Row`, `Channel`, `Adapter`: all that an adapter may name | 120 |
 | `examples/mail_conformance/identity.rs` | Address form, `Directory`, `DirectoryError`, forms of mailbox, folder and message IDs | 180 |
-| `examples/mail_conformance/store.rs` | Messages, the code form, [the served values](data-model.md#messages-markers-and-hidden-values), the fact view and its faults, the observation hook | 250 |
-| `examples/mail_conformance/server.rs` | `Server::request`: identity, then the resource or list gate, and the refusals recorded before a gate | 350 |
+| `examples/mail_conformance/store.rs` | Messages, the code form, [the served values](data-model.md#messages-markers-and-hidden-values), the fact view and its faults, the observation hook | 250, built 356 |
+| `examples/mail_conformance/server.rs` | `Server::request`: identity, then the resource or list gate, and the refusals recorded before a gate | 350, built 432 |
 | `examples/mail_conformance/events.rs` | Registration, `arrive`, `tick`, `Outlet`, notices, the operator's notes | 300 |
 | `examples/mail_conformance/rest.rs`, `mcp.rs` | The two `Adapter` values | 180 each |
 | `examples/mail_conformance/fixtures.rs` | Reads the published files, refuses unknown versions and members, verifies what it loads | 250 |
 | `examples/mail_conformance/generate.rs` | The grant texts, the revocations, the trust policy and their signing | 350 |
-| `examples/mail_conformance/table.rs` | The typed form of `cases.json` | 250 |
+| `examples/mail_conformance/table.rs` | The typed form of `cases.json` | 250, built 524 |
 | `examples/mail_conformance/client.rs` | `Client`: for each adapter the request bytes of a step and the exact bytes of an expected reply, written apart from the adapter | 250 |
 | `examples/mail_conformance/runner.rs` | One run for each case and adapter, the controlled clock, the comparisons, `RunError` | 600 |
 | `tests/mail_conformance/` | One test target: `main.rs` with `adapters.rs`, `disclosure.rs`, `identity.rs`, `facts.rs`, `waits.rs`, `runner.rs`, `published.rs` | 2,000 each at most |

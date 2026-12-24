@@ -73,7 +73,7 @@ The search takes every window of six bytes of a marker, or the whole marker wher
 
 | State | Members | Rules |
 | --- | --- | --- |
-| Messages | by resource ID: sender, recipient, subject, date, body, stored code, DMARC result | Immutable once arrived, so a view is one version. An ID is never used again |
+| Messages | by resource ID: sender, recipient, subject, date, body, stored code, DMARC result | Immutable once arrived, so a view is one version. An ID is never used again. A message with an ID outside the form, or for a folder that the server does not have, is not stored |
 | Code | derived | Served only if 4 to 12 ASCII letters and digits, else no code |
 | Fact faults | resource ID, field, one of `missing`, `unknown`, `unverified`, `producer`, `other-message`, or a read time `{"read_seconds_ago":N}` | Set and cleared by steps, also before the message arrives. A read 30 seconds ago is the sixth fault, `stale`; one 29 seconds ago is the accepted control |
 | Registrations | handle, wait gate ID, caller, mailbox, folder, part, `wait` or `subscribe`, both clocks as read when it opened, ended | Removed when a wait is used or its notice is sent. The order of handles is the order of offering and of notices |
