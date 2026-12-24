@@ -12,8 +12,9 @@ use handfest_core::receipt::ReceiptV2;
 /// It is for the operator and **never** for the caller: it names every row that the caller may not
 /// see. With the server's own inputs, the call secret and the cursor key among them, it reproduces
 /// the receipt and its reason: with `authorize_list` of `handfest_core::gate` where a decision was
-/// recorded, with `refuse_list_source` where `source_fault` holds one, and with `screen_list` for
-/// every other refusal. The previous receipt hash and the decision time are members of the receipt.
+/// recorded, with `refuse_list_source` where `source_fault` holds one, with
+/// `refuse_unverified_resource` where the envelopes did not verify, and with `screen_list` for every
+/// other refusal. The previous receipt hash and the decision time are members of the receipt.
 ///
 /// The debug form shows the receipt alone.
 #[derive(Clone)]

@@ -27,6 +27,7 @@ TRUST = "docs/reference/trust-policy.md"
 SECURITY = "docs/security-model.md"
 STATUS = "docs/status.md"
 RECORD = "docs/reference/list-gate-delivery.md"
+REPLAY = "docs/reference/decision-replay.md"
 CORE = "crates/handfest-core/src"
 LEDGER = "crates/handfest-ledger/src"
 PEP = "crates/handfest-pep/src"
@@ -39,6 +40,7 @@ class Statement(NamedTuple):
 
 
 REQUIRED = [
+    Statement(REPLAY, "replay of a list denial", "For a denial, replay goes by the refusal code in the receipt: code 1 is `pre_gate_denial`, codes 2 to 30 are `no_record` and codes from 31 are `no_profiled_record`. Code 1 is given, for example, for a cursor that does not match, for a collection that could not be read and for grants that do not resolve."),
     Statement(GUIDE, "introduction", "Lists and searches over many resources have [a gate of their own](#11-list-and-search-your-own-resources)."),
     Statement(GUIDE, "lists go to the list gate", "It filters no rows: **lists and searches go through the list gate**, `ListGate`, in [section 11](#11-list-and-search-your-own-resources)."),
     Statement(GUIDE, "failed source", "every field the grants need is then unknown. A decision on one request is refused. A list leaves out the row that it asked about, and the call can still be permitted."),
