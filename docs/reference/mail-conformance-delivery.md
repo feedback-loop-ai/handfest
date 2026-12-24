@@ -213,4 +213,17 @@ The search was repeated over the README, the architecture pages, the guides, the
 
 On a tree that holds HF-210 or HF-103 too, repeat the search over [ARCHITECTURE.md](../../ARCHITECTURE.md), the [embedding guide](../guides/embedding-facts.md) and the [domain profile guide](../guides/domain-profiles.md). There, read the diff command against that tree's own base.
 
+## On the joined tree
+
+The story was then joined with `main` at `5aae241c`, which holds HF-204 in its final form and HF-210. This part was written by the operator.
+
+| Recheck | Result |
+| --- | --- |
+| HF-210 | Both stories have their entries in the status page and the guide index, and HF-210 has none in section 4 of the security model. The mapping row for exact drafts names its example. `mail-access-v1.json` is unchanged |
+| HF-204 | Its function that failed lint was split before it was merged. Clippy no longer reports it |
+| HF-207 | Merged, with nothing further to change |
+| HF-103 | Open. It is not merged |
+
+The diff command of the quickstart, read against `5aae241c`, still prints nothing: no library source, manifest, lock file, existing test or other example differs. The guard trials and the coverage above were not repeated here.
+
 No gate behaved otherwise than the plan states, and no security gap was found. No finding of medium or higher severity is known to be open in this story's files.
