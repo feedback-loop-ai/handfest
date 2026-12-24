@@ -18,8 +18,11 @@ use crate::clock::Clock;
 /// What a source is asked: the facts of exactly one resource, under one definition.
 #[derive(Debug, Clone, Copy)]
 pub struct FactQuery<'a> {
-    /// The request to decide. Its identifiers come from the caller, so treat them as untrusted
-    /// when looking them up.
+    /// The actor, the one action and the resource that the facts are for. In a decision on one
+    /// request it is that request, and its identifiers come from the caller, so treat them as
+    /// untrusted when looking them up. A [`ListGate`](crate::ListGate) asks about a row that its view
+    /// handed over: the caller never made this request and never gave this ID, and the action can be
+    /// the list action.
     pub request: &'a ActionRequest,
     /// The definition the grants pin. Each observation states its digest.
     pub profile: &'a ProfileRef,
@@ -30,8 +33,10 @@ pub struct FactQuery<'a> {
 /// The source as a whole could not answer. It carries no detail, so that nothing the source holds
 /// can reach a receipt or a message: log the cause on your own side.
 ///
-/// Every field the grants need is then unknown, and the request is refused. Grants that need no field
-/// are decided as if the source had answered, so this alone does not stop their permit.
+/// Every field the grants need is then unknown. A decision on one request refuses it. A
+/// [`ListGate`](crate::ListGate) leaves the row out that it asked about, and can still permit the
+/// list. Grants that need no field are decided as if the source had answered, so this alone does not
+/// stop their permit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FactsUnavailable;
 
@@ -49,7 +54,8 @@ impl std::error::Error for FactsUnavailable {}
 /// authenticated, and bind the value to the resource you read it for. A lookup must change nothing
 /// and reveal nothing to the caller: [`decide_profiled`] judges the signed grant terms only after
 /// it, and a [`ResourceGate`](crate::ResourceGate) judges `ALLOW` and `ON` before it and conditions
-/// and limits after it.
+/// and limits after it. A [`ListGate`](crate::ListGate) judges `ALLOW`, `ON` and the trust policy
+/// before it, for the action of every field that a call reads on the row, and conditions after it.
 ///
 /// ```
 /// use handfest_core::ast::Scalar;
@@ -74,7 +80,8 @@ impl std::error::Error for FactsUnavailable {}
 ///                 max_age_seconds: 30,
 ///                 profile: query.profile.digest(),
 ///             };
-///             // A second item for one source is an error here and refuses the request.
+///             // A second item for one source is an error here. A decision that needs the field
+///             // refuses, and a list leaves the row out.
 ///             facts
 ///                 .insert_verified("object.size", observation)
 ///                 .map_err(|_| FactsUnavailable)?;

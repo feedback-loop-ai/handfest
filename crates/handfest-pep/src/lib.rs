@@ -1,8 +1,9 @@
 //! Transport-agnostic Policy Enforcement Point (PEP) runtime for `HANDFEST v1`.
 //!
 //! Provides one audited enforcement kernel shared by the MCP (`handfest-mcp`), CLI
-//! (`handfest-exec`), and HTTP/REST (`handfest-http`) adapters, and beside it the gate of a server
-//! that enforces profiled grants on its own resource:
+//! (`handfest-exec`), and HTTP/REST (`handfest-http`) adapters, and beside it the two gates of a
+//! server that enforces profiled grants itself, one for an operation on one resource and one for a
+//! list or search of its rows:
 //! - [`Clock`], [`SystemClock`], and [`FixedClock`] for deterministic UTC timestamps
 //! - [`verify_mandate_chain`], [`verify_mandate_chain_with`], [`verify_revocations`], and
 //!   [`verify_revocations_with`]
@@ -15,6 +16,9 @@
 //! - [`ResourceGate`] for an embedding server that enforces such grants, with
 //!   [`verify_mandate_envelopes`]: it decides before it opens the resource, records and charges the
 //!   decision, and only then runs the server's use; no adapter uses it
+//! - [`ListGate`] for the lists and searches of such a server, over its own [`ListView`]: it returns
+//!   only rows whose fields the caller may read, one page and one recorded decision for each call; no
+//!   adapter uses it
 //! - [`CredentialSource`] and [`SecretString`] for fail-closed, redacted secret loading outside
 //!   agent-writable workspaces
 
@@ -23,6 +27,7 @@ mod clock;
 mod engine;
 mod error;
 mod facts;
+mod list;
 mod resource;
 mod secret;
 mod select;
@@ -42,6 +47,9 @@ pub use facts::{
 };
 pub use handfest_core::Verdict;
 pub use handfest_ledger::{ReceiptLedger, SelectError, SelectionLedger};
+pub use list::{
+    ListGate, ListGateCall, ListGateError, ListOutcome, ListRecord, ListRequest, ListView,
+};
 pub use resource::{
     Caller, GateCall, GateOutcome, GateRecord, Operation, Permit, RefusedCall, ResourceGate,
     ViewUnavailable,
