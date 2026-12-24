@@ -111,7 +111,7 @@ The receipts of a ledger and the signed texts are enough to compute every window
 
 ## What a decision costs
 
-A decision on a chain with no limit over a period reads no history. With one, the ledger reads its receipts once in the deciding transaction and decodes each one that names a grant with such a limit, denials included. **The work grows with the number of receipts in the ledger**, however old they are. An actor who may ask can lengthen later decisions about their own grant by collecting denials.
+A decision on a chain with no limit over a period reads no history, unless it is an [identified call](operations.md#cost-and-busy-writers), which verifies the whole ledger. The table below is for calls without an identity. With one, the ledger reads its receipts once in the deciding transaction and decodes each one that names a grant with such a limit, denials included. **The work grows with the number of receipts in the ledger**, however old they are. An actor who may ask can lengthen later decisions about their own grant by collecting denials.
 
 One decision, measured in a release build on a disk, with one receipt in ten naming the limited grant:
 

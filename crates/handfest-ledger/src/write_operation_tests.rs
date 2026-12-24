@@ -112,9 +112,13 @@ fn one() -> Vec<Chain> {
 }
 
 fn several() -> Vec<Chain> {
+    several_under("5 calls")
+}
+
+fn several_under(limit: &str) -> Vec<Chain> {
     let root = |name: &str| {
         vec![verified(&format!(
-            "HANDFEST v1\nFROM org \"{name}\" (key: {ROOT})\nTO agent \"worker\" (key: {LEAF})\nDELEGATION max 0 hops\nALLOW pay.transfer\nON account \"ops-main\"\nLIMIT 5 calls\n"
+            "HANDFEST v1\nFROM org \"{name}\" (key: {ROOT})\nTO agent \"worker\" (key: {LEAF})\nDELEGATION max 0 hops\nALLOW pay.transfer\nON account \"ops-main\"\nLIMIT {limit}\n"
         ))]
     };
     vec![root("one"), root("two")]
@@ -565,6 +569,23 @@ fn hf207_check_judges_the_recorded_chain() {
             "{refused:?}"
         );
     }
+}
+
+/// Each offered chain has its own period, and the call counts all of them.
+#[test]
+fn hf207_choice_counts_the_period_of_every_chain() {
+    let site = upgraded();
+    let chains = several_under("1 calls in any 1 hour");
+    let charged: Vec<_> = ["first", "second"]
+        .into_iter()
+        .map(|identity| {
+            let held = Ask::new(identity, &chains).permitted(&mut site.plain());
+            held.receipt().chain_ids().to_vec()
+        })
+        .collect();
+    assert_ne!(charged[0], charged[1]);
+    let third = Ask::new("third", &chains).send(&mut site.plain(), &|| EARLY);
+    assert!(matches!(&third, Ok(Authorization::Denied(_))), "{third:?}");
 }
 
 /// A writer of the file can make a record of a chain that its commitment does not offer. The check

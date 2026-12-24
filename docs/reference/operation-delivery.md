@@ -242,7 +242,7 @@ The story was joined with HF-203, HF-206, HF-208 and HF-212. Its results, gates 
 | HF-203 | One function, `append_and_charge_under`, appends and charges for every decision and takes the entry hash. One public `TrustBinding::tenant()`. The gate takes no identity, and it decides on an upgraded ledger as on any other (`hf206_the_gate_holds_a_limit_over_a_period`) |
 | HF-206 | An identified call and a fresh check count each period at their one reading of the clock. The recorded permit takes up no period in its own fresh check, but it stays in the totals that are compared with the counters. Later operations that filled the period refuse the check |
 | HF-208 | A check of waits reads the stored revocations of an upgraded ledger |
-| HF-212 | Replay reads an upgraded ledger. It reports an identified call as `no_record`, because nothing captures one |
+| HF-212 | Replay reads an upgraded ledger. It has no record of an identified call, because nothing captures one, and reports it as `no_record` or, where no chain was judged alone, as `pre_gate_denial` |
 
 A review found four gaps, which are closed here: no test held the check to the recorded chain where another one was offered, none replayed on a ledger with version 1 history, the CLI reference named an upgrade as the way out of write-ahead-log mode, and a difference without an exact value was reported as a counter below its charge.
 
@@ -256,6 +256,8 @@ Each of these removals was made on its own copy of the joined tree, and the name
 | Load no usage of periods for the check | the same |
 | Count the operation's own charge in its period | the same |
 | Leave the recorded permit out of the totals | the same |
+| Leave the recorded permit out of the counted time | `hf207_permit_judged_again_keeps_the_counted_time` |
+| Count the period of the first offered chain alone | `hf207_choice_counts_the_period_of_every_chain` |
 
 ## Rechecks with other stories
 
@@ -267,7 +269,7 @@ These rows were written before any of the stories was joined. Those of HF-203, H
 | HF-203: accessor and comments | It adds a `pub(crate)` `TrustBinding::tenant()` in `trust.rs`: keep one accessor, public, for the ledger. It already rewords `sqlite_trust.rs:1` and the comment at `write.rs:76`: keep its words and add the identified call to the latter's list of transactions |
 | HF-203: gate and gate transactions | Its changes to `gate.rs`, `gate/evaluation.rs` and `trust.rs` apply to `judge_chain` in the identified call and the fresh check. `write_resource.rs` takes no identity; a server that uses it gets no replay. A later identity there must leave observation times out of the commitment. A shared step must not move the reading of FR-021 earlier or the witnessed checks of these calls later. Its witnessed check follows its clock reading: its owner decides whether that stays |
 | HF-203: shared files | `anchored.rs`, `write.rs` and `sqlite_trust.rs`; ledger `lib.rs` length (767 lines before either change) and exports; pep `lib.rs`; its document script beside this one; `ARCHITECTURE.md`, `security-model.md`, `status.md`, `trust-policy.md`, `decision-receipts.md` |
-| HF-212: decision path | `evaluate_in_transaction` there returns `(TrustRuling, DecisionReads)`. The identified call captures nothing, so a replay through HF-212 reports `no_record`. If it is wired later, a replayed operation captures nothing |
+| HF-212: decision path | `evaluate_in_transaction` there returns `(TrustRuling, DecisionReads)`. The identified call captures nothing, so a replay through HF-212 has no record of it. If it is wired later, a replayed operation captures nothing |
 | HF-212: reads | `replay_read.rs`, a child of `sqlite.rs`, reads through `reconcile`, so it gets the identified entry hash; show that it replays an upgraded ledger. `choose` uses the loader that the decision path then has, `load_authenticated_records` |
 | HF-212: shared files | `write.rs`, `anchored.rs`, `sqlite_trust.rs`, ledger `lib.rs` (length), pep `engine.rs` (not edited here), CLI `witness.rs` and `main.rs`, `cli.md`, `status.md`, `security-model.md`, `plugins/README.md`, `packaging/README.md`, `specs/architecture.md` |
 | HF-206 | Share one new layout and one `upgrade-ledger` if it needs a layout change. Its window denial is final for its identity. A window is judged at the one reading of FR-021, and usage that depends on the time is loaded for that reading, so the load then follows it. `fresh_authority` must say which window counts the operation's own charge before it subtracts it. Its change of `load_quota_snapshot` applies there too |

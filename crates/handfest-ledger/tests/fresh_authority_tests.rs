@@ -216,6 +216,30 @@ fn hf207_period_counts_every_operation_but_its_own() {
     assert_fresh(&site, &ask, &held, NOW + 7_202);
 }
 
+/// The recorded permit still carries its time to the permits after it, as the clock of a later one
+/// had gone back.
+#[test]
+fn hf207_permit_judged_again_keeps_the_counted_time() {
+    let site = upgraded();
+    let ask =
+        Ask::new("order-1").with(|ask| ask.chain = chain(["LIMIT 2 calls in any 1 hour\n"; 2]));
+    let mut held = Vec::new();
+    for (identity, after) in [("order-1", 10_000), ("order-2", 5_000), ("order-3", 14_000)] {
+        let ask = ask.with(|ask| ask.identity = identity);
+        match ask.send(&mut site.strict(), NOW + after).unwrap() {
+            Authorization::Permitted(authority) => held.push(authority.record().clone()),
+            other => panic!("no permit was committed: {other:?}"),
+        }
+    }
+    // The second permit counts from the time of the first, and so do both later ones here.
+    assert_refused(
+        &site,
+        (&ask, &held[0]),
+        NOW + 8_700,
+        (RefusalCode::CallQuotaExhausted, None),
+    );
+}
+
 #[test]
 fn hf207_changed_conditions_refuse_with_their_cause() {
     let site = upgraded();
