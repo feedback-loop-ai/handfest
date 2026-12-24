@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, TransactionBehavior};
 
 use super::tests::linux::proven;
+use super::tests::Stepped;
 use super::watched::{install, Watch};
 use super::WRITER_WAIT;
 use crate::lock_probe_test_util::{assert_cross_process_lock, LockProbeMode};
@@ -106,17 +107,18 @@ fn reads(ledger: &Path, open: Option<SqliteLedger<UnverifiedStandIn>>) -> Vec<Bo
 /// [`reads`], each on a thread of its own.
 struct Readers {
     threads: Vec<JoinHandle<(Reading, Duration)>>,
-    /// Readers on the system clock have none.
+    /// Readers on a stepped clock have none.
     clock: Option<Arc<HeldClock>>,
 }
 
 impl Readers {
-    /// Readers that measure their wait on the system clock.
+    /// Readers whose own pauses move their clock, so that they wait out the bound at once.
     fn start(ledger: &Path, open: Option<SqliteLedger<UnverifiedStandIn>>) -> Self {
         let timed = |read: BoxedRead| {
             std::thread::spawn(move || {
-                let started = Instant::now();
-                (read(), started.elapsed())
+                let clock = Rc::new(Stepped::new());
+                let _installed = install(Rc::clone(&clock) as Rc<dyn Watch>);
+                (read(), clock.elapsed())
             })
         };
         Self {
@@ -191,7 +193,7 @@ impl Readers {
                 matches!(&reading, Err(LedgerError::Storage(text)) if text.starts_with("ledger busy:")),
                 "{reading:?}"
             );
-            assert_bound(waited);
+            assert_eq!(waited, WRITER_WAIT);
         }
     }
 }
@@ -206,11 +208,12 @@ impl Drop for Readers {
     }
 }
 
+/// SQLite itself makes this wait, and no fixture can give it a clock. It is one wait and not two.
 #[track_caller]
-fn assert_bound(waited: Duration) {
+fn assert_one_wait(waited: Duration) {
     assert!(
-        waited >= WRITER_WAIT && waited < WRITER_WAIT + Duration::from_secs(1),
-        "expected the 5 s bound, waited {waited:?}"
+        (WRITER_WAIT..2 * WRITER_WAIT).contains(&waited),
+        "expected one 5 s wait, waited {waited:?}"
     );
 }
 
@@ -529,11 +532,7 @@ fn run_beside_a_shared_lock((label, prepare): Prepared, outlasts: bool) {
     } else {
         Site::with_permit()
     };
-    let hold = if outlasts {
-        WRITER_WAIT + Duration::from_secs(2)
-    } else {
-        HOLD
-    };
+    let hold = if outlasts { 2 * WRITER_WAIT } else { HOLD };
     let operation = prepare(&site);
     let started = Instant::now();
     let holder = hold_shared_lock(&site.ledger, hold);
@@ -542,7 +541,7 @@ fn run_beside_a_shared_lock((label, prepare): Prepared, outlasts: bool) {
     holder.join().unwrap();
     if outlasts {
         assert_locked(result);
-        assert_bound(waited);
+        assert_one_wait(waited);
     } else {
         assert!(result.is_ok(), "{label}: {result:?}");
         assert!(waited >= HOLD, "{label}: {waited:?}");
@@ -706,7 +705,7 @@ fn upgrade_of_a_write_ahead_log_that_another_connection_uses_is_refused_unchange
     let started = Instant::now();
     let refused = upgrade(&site);
     assert_locked(refused);
-    assert!(started.elapsed() < WRITER_WAIT + Duration::from_secs(1));
+    assert!(started.elapsed() < 2 * WRITER_WAIT, "at most one wait");
     assert_eq!(count().unwrap(), 2);
     drop(other);
     upgrade(&site).unwrap();

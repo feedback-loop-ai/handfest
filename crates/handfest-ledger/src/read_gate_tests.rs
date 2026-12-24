@@ -1,8 +1,10 @@
 use std::cell::{Cell, RefCell};
 use std::fs;
+use std::rc::Rc;
 
 use tempfile::TempDir;
 
+use super::watched::{install, Watch};
 use super::*;
 
 /// A journal that SQLite itself wants rolled back. The database is unchanged by it.
@@ -65,6 +67,37 @@ impl Fixture {
         let gate = self.gate();
         let tx = gate.begin_with(&self.conn, caller, timing, lookup)?;
         Ok(tx.query_row("SELECT count(*) FROM t", [], |row| row.get(0))?)
+    }
+}
+
+/// A clock that only the pauses of a waiting call move, so that no load changes what it shows.
+pub(in crate::read_gate) struct Stepped {
+    start: Instant,
+    now: Cell<Instant>,
+}
+
+impl Stepped {
+    /// Divides the wait, so that a call which ends at its bound ends at exactly that time.
+    const STEP: Duration = Duration::from_millis(10);
+
+    pub(in crate::read_gate) fn new() -> Self {
+        let start = Instant::now();
+        let now = Cell::new(start);
+        Self { start, now }
+    }
+
+    pub(in crate::read_gate) fn elapsed(&self) -> Duration {
+        self.now.get() - self.start
+    }
+}
+
+impl Watch for Stepped {
+    fn now(&self) -> Instant {
+        self.now.get()
+    }
+
+    fn pause(&self, _span: Duration) {
+        self.now.set(self.now.get() + Self::STEP);
     }
 }
 
@@ -614,8 +647,12 @@ fn two_waits_that_follow_one_another_share_one_bound() {
         let (release, released) = std::sync::mpsc::channel::<()>();
         let mut held_back = Some((connect(WRITER_WAIT * 6), released));
         let third = connect(Duration::ZERO);
-        let entered = Instant::now();
-        let res = fx.rows(ReadCaller::Open, |_| {
+        let entered = Stepped::new();
+        let timing = Timing {
+            now: &|| entered.now(),
+            pause: &|span| entered.pause(span),
+        };
+        let res = fx.rows_on(&timing, ReadCaller::Open, |_| {
             if entered.elapsed() < Duration::from_secs(2) {
                 return Ok(WriterLock::Unprovable);
             }
@@ -643,10 +680,7 @@ fn two_waits_that_follow_one_another_share_one_bound() {
             matches!(&res, Err(LedgerError::Storage(m)) if m.starts_with("ledger busy: ")),
             "expected ledger busy, got: {res:?}"
         );
-        assert!(
-            (WRITER_WAIT..WRITER_WAIT + Duration::from_secs(1)).contains(&elapsed),
-            "expected one 5 s bound for both waits, waited {elapsed:?}"
-        );
+        assert_eq!(elapsed, WRITER_WAIT, "one bound for both waits");
     });
 }
 
@@ -1007,21 +1041,23 @@ pub(super) mod linux {
         source(dir, "no-table", "pid:[4026531836]", &missing)
     }
 
+    /// The calls of `read` see a stepped clock, also through the timing that it is given.
     fn assert_storage_at_bound<T: std::fmt::Debug>(
-        read: impl FnOnce() -> Result<T, LedgerError>,
+        read: impl FnOnce(&Timing<'_>) -> Result<T, LedgerError>,
         prefix: &str,
     ) {
-        let started = Instant::now();
-        let res = read();
-        let elapsed = started.elapsed();
+        let clock = Rc::new(Stepped::new());
+        let installed = install(Rc::clone(&clock) as Rc<dyn Watch>);
+        let res = read(&Timing {
+            now: &|| clock.now(),
+            pause: &|span| clock.pause(span),
+        });
+        drop(installed);
         assert!(
             matches!(&res, Err(LedgerError::Storage(m)) if m.starts_with(prefix)),
             "expected Storage starting '{prefix}', got: {res:?}"
         );
-        assert!(
-            elapsed >= WRITER_WAIT && elapsed < WRITER_WAIT + Duration::from_secs(1),
-            "expected the 5 s bound, waited {elapsed:?}"
-        );
+        assert_eq!(clock.elapsed(), WRITER_WAIT);
     }
 
     fn open(db: &Path, source: &LockSource) -> Result<SqliteLedger, LedgerError> {
@@ -1103,7 +1139,7 @@ pub(super) mod linux {
                         "writer not established: rollback journal '{}-journal' may need recovery",
                         db.display()
                     );
-                    assert_storage_at_bound(|| open(db, source), &expected);
+                    assert_storage_at_bound(|_| open(db, source), &expected);
                 });
             }
         });
@@ -1262,29 +1298,23 @@ pub(super) mod linux {
         // One proof, and then only misses.
         let read_with_one_proof = |(caller, supplied): (ReadCaller, SuppliedTable)| {
             let mut proof = Some(&own_lock[..]);
-            let read = || supplied.read(caller, || proof.take().unwrap_or(""));
+            let read = |timing: &Timing<'_>| {
+                supplied.read_timed(caller, timing, || proof.take().unwrap_or(""))
+            };
             assert_storage_at_bound(read, "writer not established: ");
         };
-        // Misses until much less than the grace remains, and then only proofs. The clock stops at the
-        // bound, so a last pass that the machine delays, however long, cannot find the journal
-        // abandoned for the whole grace.
+        // Misses until much less than the grace remains, and then only proofs.
         let late_proof = WRITER_WAIT - RECOVERY_GRACE / 5;
-        let started = Instant::now();
-        let bound = std::cell::OnceCell::new();
-        let until_bound = || {
-            let now = Instant::now();
-            now.min(*bound.get_or_init(|| now + WRITER_WAIT))
-        };
-        let timing = Timing {
-            now: &until_bound,
-            pause: &std::thread::sleep,
-        };
-        let table_now = || [&own_lock, ""][usize::from(started.elapsed() < late_proof)];
         std::thread::scope(|scope| {
             for call in once {
                 scope.spawn(move || read_with_one_proof(call));
             }
-            let read = || late.read_timed(ReadCaller::Open, &timing, table_now);
+            let read = |timing: &Timing<'_>| {
+                let started = (timing.now)();
+                let table_now =
+                    || [&own_lock, ""][usize::from((timing.now)() - started < late_proof)];
+                late.read_timed(ReadCaller::Open, timing, table_now)
+            };
             assert_storage_at_bound(read, "writer not established: ");
         });
         assert_eq!(stored_bytes(&db), before);
@@ -1387,7 +1417,7 @@ pub(super) mod linux {
         let mut writer = Peer::start(&db, UNSYNCED_WRITE);
         let before = stored_bytes(&db);
         assert_eq!(reader.verify_integrity().unwrap(), 0);
-        assert_storage_at_bound(|| open(&db, &source), "writer not established: ");
+        assert_storage_at_bound(|_| open(&db, &source), "writer not established: ");
         assert_eq!(stored_bytes(&db), before);
 
         // The writer ends while a new open waits for its journal.
@@ -1417,8 +1447,8 @@ pub(super) mod linux {
         let mut writer = Peer::start(&db, SPILLED_WRITE);
         let before = stored_bytes(&db);
         std::thread::scope(|scope| {
-            scope.spawn(|| assert_storage_at_bound(|| open(&db, &source), "ledger busy: "));
-            assert_storage_at_bound(|| reader.verify_integrity(), "ledger busy: ");
+            scope.spawn(|| assert_storage_at_bound(|_| open(&db, &source), "ledger busy: "));
+            assert_storage_at_bound(|_| reader.verify_integrity(), "ledger busy: ");
         });
         assert_eq!(stored_bytes(&db), before);
         writer.execute("ROLLBACK;");
