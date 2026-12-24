@@ -95,13 +95,15 @@ The broker decides through the [resource gate](embedding-facts.md#9-enforce-on-y
 
 | Failure | Recorded and charged | The broker's store |
 | --- | --- | --- |
-| Before the commit | Nothing is permitted or charged. A refusal is recorded | Unchanged |
+| Before the commit | Nothing is permitted or charged. A refusal is recorded. An interruption records nothing | Unchanged |
 | **The broker cannot read the label** | `resource_unavailable`, nothing charged | Unchanged |
 | The ledger returns an error | **Unknown.** An error does not say that nothing was recorded | Unchanged |
-| The broker's change fails, or is interrupted, after the commit | The permit and its charge stand. **There is no refund** | Unchanged, or unknown to the caller. Nothing reconciles the two |
+| After the commit, the broker's change fails, is interrupted or is never confirmed | The permit and its charge stand. **There is no refund** | Unchanged, or unknown to the caller. Nothing reconciles the two |
 
 * **A failed read refuses every grant, with or without a condition.** The label is read while the view is opened. The gate alone would permit a grant that needs no fact, so a broker that reported the failure later could act after it.
 * **A caller whose realm the broker does not serve is turned away with nothing recorded,** like one that it cannot authenticate. Every other refusal is recorded.
+* **The denial of an operation that is not in the table reads no stored revocation,** even when the caller presented grants, because the broker has not looked at them. So it is recorded even where a stored revocation fails its authentication and an operation of the table gets a ledger error. It permits nothing and charges nothing.
+* **In the example, a call that is interrupted while it holds a queue or a run leaves it closed for good,** before the commit as after it. No later call on it is permitted.
 * `resource_unavailable` also covers the broker's own preconditions: an unknown name, an empty queue, a cancelled run, a run of another host, a stale head or a queue or run that another call holds. The cause is in the broker's own log, and the caller learns only that it was refused.
 * A repeated request is a new decision with a new charge.
 * **A receipt shows that an operation was permitted.** It does not show that it took effect, which entry was claimed or what was appended.
