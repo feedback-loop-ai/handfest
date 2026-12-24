@@ -447,3 +447,16 @@ fn a_registration_is_bound_to_the_key_and_the_tenant_of_its_caller() {
     let (_, record) = used(server.deliver(&mut waits, id));
     assert_eq!(*record.receipt.actor_key(), caller().actor_key);
 }
+
+/// A value without a debug form, as a server's secret should be.
+struct Unprintable;
+
+#[test]
+fn an_attempt_can_be_shown_whatever_its_use_returns() {
+    let attempt: handfest_pep::Attempt<Unprintable, Unprintable> = handfest_pep::Attempt {
+        outcome: Outcome::NotAttempted(NotAttempted::NotOpen),
+        ended: Vec::new(),
+    };
+    let shown = "Attempt { outcome: NotAttempted(NotOpen), ended: [] }";
+    assert_eq!(format!("{attempt:?}"), shown);
+}

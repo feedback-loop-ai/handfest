@@ -114,7 +114,8 @@ impl<L: ResourceLedger, C: Clock, M: MonotonicClock> WaitGate<L, C, M> {
     /// message. It follows the order of [`Self::deliver`], and `use_view` performs the effect.
     ///
     /// The registration ends as soon as the gate has been asked, whatever the outcome, and also if
-    /// the server's code panics. If the gate was not asked, it stays open unless it had to end.
+    /// the server's code panics. If the gate was not asked, it stays open unless it had to end or the
+    /// revocation source panicked.
     ///
     /// Once the use has started, only the server can know whether its effect happened. A permit in
     /// the ledger does not tell.

@@ -410,7 +410,8 @@ pub trait ReceiptLedger {
     ) -> Result<RevocationId, LedgerError>;
 
     /// Loads, integrity-verifies and authenticates all persisted revocations as a
-    /// [`RevocationSnapshot`].
+    /// [`RevocationSnapshot`]. It takes no lock that excludes readers, because every ledger is also a
+    /// [`StoredRevocationReader`].
     fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError>;
 
     /// Loads and integrity-verifies all persisted [`StoredRevocation`] records in canonical order.

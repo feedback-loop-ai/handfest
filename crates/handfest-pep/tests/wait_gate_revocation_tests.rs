@@ -552,3 +552,25 @@ fn an_observation_that_ages_after_the_commit_withholds_and_keeps_the_registratio
     assert_eq!(server.uses.get(), 1);
     Late::observation().assert_single_call_is_used();
 }
+
+#[test]
+fn the_age_of_an_answer_counts_from_the_question() {
+    let server = Server::new();
+    let feed = Feed::current(&server.time, RevocationSnapshot::new());
+    let mut waits = server.waits(limits(), feed.source());
+    let id = server.register(&mut waits);
+    let part = Duration::from_millis(900);
+    let time = server.time.clone();
+    feed.answers(move || {
+        time.set_monotonic(time.monotonic() + part);
+        Ok(reading(&RevocationSnapshot::new(), time.wall()))
+    });
+    // Neither part is too long. Together they are.
+    let time = &server.time;
+    let offer = Offer {
+        during: &|| time.set_monotonic(time.monotonic() + part),
+        ..Offer::default()
+    };
+    let attempt = server.offer(&mut waits, id, offer);
+    assert_eq!(withheld(&attempt).0, &Withholding::StaleSourceReading);
+}

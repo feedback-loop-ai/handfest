@@ -316,3 +316,28 @@ fn unreadable_stored_revocations_judge_nothing_and_lapsed_registrations_still_en
     // Contact returns, and the revocation recorded during the outage ends the other one.
     assert_eq!(recorded(&check(&mut waits)), [(young, REVOKED)]);
 }
+
+#[test]
+fn a_check_judges_on_the_clock_after_its_readings() {
+    let server = Server::new();
+    let mut waits = server.waits(patient(), ServerRevocations::StoredOnly);
+    let chain = chain_until(&WATCH, NOW + 3);
+    let id = register_chain(&mut waits, &chain);
+    let time = server.time.clone();
+    server.script.on("read", At::After, move || time.pass(5));
+    assert_eq!(recorded(&check(&mut waits)), [(id, EXPIRED)]);
+}
+
+#[test]
+fn a_registration_that_lapsed_before_a_check_keeps_that_cause_when_a_clock_goes_back() {
+    let server = Server::new();
+    let mut waits = stored_only(&server);
+    let id = server.register(&mut waits);
+    server.time.pass(3_601);
+    let time = server.time.clone();
+    server
+        .script
+        .on("read", At::After, move || time.set_wall(NOW));
+    let report = check(&mut waits);
+    assert_eq!(only(&report.ended, id), &EndCause::Lapsed);
+}

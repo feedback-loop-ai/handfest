@@ -325,9 +325,9 @@ A refusal is of one of two kinds.
 ### How soon a revocation counts
 
 * **Before the commit.** A revocation that is in effect and was recorded before the committing transaction took the ledger's lock refuses the delivery, at any configured age.
-* **At the use.** No use starts on a reading of the revocations that is older than the maximum revocation age. The default is one second, and no smaller value is accepted.
+* **At the use.** No use starts on a reading of the revocations that is older than the maximum revocation age. The default is one second, and no smaller value is accepted. The limit on whole seconds below applies.
 * **A passed window.** No use starts when, at the last judgment, a grant has expired, a revocation that the transaction read has taken effect or an observation is no longer current.
-* **An idle wait** ends at the first check after the revocation is recorded and in effect. If you check at least once in each maximum revocation age, that is within this age and the duration of one check.
+* **An idle wait** ends at the first check after the revocation is recorded and in effect. If the check can read the ledger and you check at least once in each maximum revocation age, that is within this age and the duration of one check.
 
 These limits remain:
 
@@ -335,8 +335,8 @@ These limits remain:
 * A revocation that your revocation source learns of after it answered does not stop that delivery.
 * A revocation that nobody recorded or reported is not seen, and a wrong reading time from your source is believed.
 * A pause of the host between the last judgment and the first instruction of the use is not seen.
-* A wait gate serves one call at a time. While one observation or use runs, no other registration is checked.
-* The wall clock counts whole seconds, so across a suspend an age can be understated by less than one second.
+* A wait gate serves one call at a time. While one observation or use runs, or your revocation source answers, no other registration is checked.
+* The wall clock counts whole seconds, so the age of an answer from a cache, and any age across a suspend, can be understated by less than one second.
 * Two wrong clocks that agree are not detected.
 
 ### Clocks and contact
@@ -362,7 +362,7 @@ These limits remain:
 The [duties to the gate](#your-duties-to-the-gate) hold for every delivery. These come on top, and the wait gate cannot check them.
 
 * **Check at least once in each maximum revocation age,** and at once after a suspend. `next_due` gives the time on your monotonic clock.
-* **Bound every observation and every use,** so that checks can run.
+* **Bound every observation, every use and every answer of your revocation source,** so that checks can run. A source that cannot answer in time says so.
 * **Cancel a registration when its session ends** or its authentication does.
 * **Wake the callers whose registrations ended.** Every call returns them.
 * **Offer only events of the watched resource,** and one event in each delivery. Disclose that event and no other.

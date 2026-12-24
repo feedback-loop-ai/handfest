@@ -36,13 +36,21 @@ pub enum NotRegistered {
 
 /// Result of [`WaitGate::deliver`](super::WaitGate::deliver) and
 /// [`WaitGate::handoff`](super::WaitGate::handoff). Its debug form shows neither the value nor the
-/// error of the use.
-#[derive(Debug)]
+/// error of the use, so neither needs one.
 #[must_use]
 pub struct Attempt<T, E> {
     pub outcome: Outcome<T, E>,
     /// Every ending not yet reported, cancellations excepted. Wake these callers.
     pub ended: Vec<Ended>,
+}
+
+impl<T, E> fmt::Debug for Attempt<T, E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Attempt")
+            .field("outcome", &self.outcome)
+            .field("ended", &self.ended)
+            .finish()
+    }
 }
 
 /// What became of one event. A permit, also that of [`Outcome::Used`], shows that the use was

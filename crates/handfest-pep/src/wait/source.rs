@@ -31,6 +31,10 @@ impl std::error::Error for RevocationSourceUnavailable {}
 
 /// Revocations that the server learns from elsewhere than its ledger. A wait gate asks for them
 /// once in each registration, delivery, handoff and check, outside every ledger transaction.
+///
+/// An answer must come within a bounded time. Until it does, the wait gate serves no other call, and
+/// a check ends no idle wait. A source that cannot answer in time returns
+/// [`RevocationSourceUnavailable`].
 pub trait RevocationSource {
     fn read(&mut self) -> Result<SourceReading, RevocationSourceUnavailable>;
 }

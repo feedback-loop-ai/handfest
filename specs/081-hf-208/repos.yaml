@@ -43,6 +43,7 @@
         "docs/guides/README.md",
         "docs/guides/domain-profiles.md",
         "docs/reference/decision-receipts.md",
+        "docs/reference/decision-replay.md",
         "docs/security-model.md",
         "docs/status.md",
         "docs/reference/wait-gate-delivery.md"
