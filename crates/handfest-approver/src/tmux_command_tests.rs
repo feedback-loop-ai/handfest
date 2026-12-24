@@ -1378,16 +1378,18 @@ fn tmux_submission_checks_live_authority_at_each_operation() {
 #[test]
 fn tmux_terminal_send_failures_keep_their_own_cause() {
     let test = "tmux_terminal_send_failures_keep_their_own_cause";
+    // Every row has its own process, so the bound of a process covers the runs of one row only.
     let matrix = |label: &str, fault| {
-        on_both_routes(test, label, |route, fixture| {
-            for (prefix, limit) in [(0, 150), (0, 1_000), (8, 150), (8, 1_000)] {
+        for (prefix, limit) in [(0, 150), (0, 1_000), (8, 150), (8, 1_000)] {
+            let label = format!("{label}_{prefix}_{limit}");
+            on_both_routes(test, &label, |route, fixture| {
                 let mut failure = Failure::new(fault, limit, at_steps(ORDERS[0], STEPS));
                 failure.prefix = prefix;
                 require_command_detail(route, &fixture, &failure);
                 require_fallback(route, &fixture, &failure);
                 require_expiry(route, &fixture, &failure);
-            }
-        });
+            });
+        }
     };
     // Every cause has its own processes, so they can run side by side.
     std::thread::scope(|scope| {

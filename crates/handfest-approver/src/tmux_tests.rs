@@ -7,7 +7,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -297,13 +297,13 @@ fn timeout_ms_floor_clamps_strictly_within_remaining_and_max_timeout() {
 }
 
 /// Directory in which a script records its process ID in `pid`, waits for `release` in short steps
-/// and writes `end` after five seconds without one.
+/// and writes `end` after twenty seconds without one.
 struct Waiter(tempfile::TempDir);
 
 impl Waiter {
     const SCRIPT: &'static str = "printf '%s' \"$$\" > \"$0/pid\"; i=0; \
         while [ ! -e \"$0/release\" ]; do \
-        [ $i -lt 100 ] || { : > \"$0/end\"; exit 0; }; i=$((i+1)); sleep 0.05; done";
+        [ $i -lt 400 ] || { : > \"$0/end\"; exit 0; }; i=$((i+1)); sleep 0.05; done";
 
     fn new() -> Self {
         Self(private_tempdir())
@@ -313,20 +313,39 @@ impl Waiter {
         self.0.path().to_str().unwrap()
     }
 
-    /// Runs `args` on a clock that stands still until the script runs and then shows the deadline.
-    fn run_expired(&self, args: &[&str]) -> BoundedCommandOutcome {
+    /// Runs `args` on a clock that stands still until `is_due` holds at a sample of the caller while
+    /// the script runs, and then shows the deadline. The first argument of `is_due` tells whether
+    /// the caller has taken the child over and captures its output.
+    fn run_expired(
+        &self,
+        args: &[&str],
+        is_due: impl Fn(bool) -> bool + Send + Sync + 'static,
+    ) -> BoundedCommandOutcome {
         let source = Clock::controlled(1_000, false);
         let (moved, made) = (source.clone(), Instant::now());
-        let pid = self.0.path().join("pid");
+        let captured = Arc::new(AtomicBool::new(false));
+        let is_captured = Arc::clone(&captured);
+        let (caller, pid) = (std::thread::current().id(), self.0.path().join("pid"));
         let clock = source.watched(move |_| {
-            if fs::metadata(&pid).is_ok_and(|pid| pid.len() > 0) {
+            if std::thread::current().id() != caller {
+                return;
+            }
+            let has_script = fs::metadata(&pid).is_ok_and(|pid| pid.len() > 0);
+            if has_script && is_due(is_captured.load(Ordering::SeqCst)) {
                 moved.advance_to(1_100_000_000);
             } else if made.elapsed() > Duration::from_secs(10) {
                 moved.advance_to(9_000_000_000);
             }
         });
         let timeout = Duration::from_millis(100);
-        super::tmux_capture::system_command("/bin/sh", args, clock, timeout).run()
+        let mut command = super::tmux_capture::system_command("/bin/sh", args, clock, timeout);
+        let spawn = command.spawn;
+        command.spawn = Box::new(move || {
+            let mut spawned = spawn()?;
+            spawned.pipes.1 = Box::new(FirstRead(spawned.pipes.1, captured));
+            Ok(spawned)
+        });
+        command.run()
     }
 
     /// Whether the script waited to its own end.
@@ -342,10 +361,23 @@ impl Waiter {
     }
 }
 
+/// Error output of a command that notes its first read. Only the capture of a child that the caller
+/// has taken over reads it.
+struct FirstRead(Box<dyn io::Read + Send>, Arc<AtomicBool>);
+
+impl io::Read for FirstRead {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.1.store(true, Ordering::SeqCst);
+        self.0.read(buf)
+    }
+}
+
 #[test]
 fn system_bounded_runner_kills_and_reaps_timed_out_subprocess() {
     let waiter = Waiter::new();
-    let outcome = waiter.run_expired(&["-c", Waiter::SCRIPT, waiter.path()]);
+    // A child that was never taken over is reaped later by its private owner.
+    let args = ["-c", Waiter::SCRIPT, waiter.path()];
+    let outcome = waiter.run_expired(&args, |is_captured| is_captured);
     let (has_ended, is_running) = (waiter.has_ended(), waiter.is_running());
     assert!(
         matches!(outcome, BoundedCommandOutcome::TimedOut),
@@ -366,8 +398,16 @@ fn system_bounded_runner_kills_and_reaps_timed_out_subprocess() {
 #[test]
 fn system_bounded_runner_times_out_when_descendant_holds_pipes_open() {
     let waiter = Waiter::new();
-    let leave = "/bin/sh -c \"$1\" \"$0\" & exit 0";
-    let outcome = waiter.run_expired(&["-c", leave, waiter.path(), Waiter::SCRIPT]);
+    let leave = "printf '%s' \"$$\" > \"$0/leader\"; /bin/sh -c \"$1\" \"$0\" & exit 0";
+    let args = ["-c", leave, waiter.path(), Waiter::SCRIPT];
+    // The first sample behind the reap stamps the exit in time. From the second on, only the open
+    // pipes are waited for.
+    let (leader, samples) = (waiter.0.path().join("leader"), AtomicUsize::new(0));
+    let outcome = waiter.run_expired(&args, move |_| {
+        let process = fs::read_to_string(&leader).unwrap_or_default();
+        let is_reaped = !process.is_empty() && !Path::new("/proc").join(process).exists();
+        is_reaped && samples.fetch_add(1, Ordering::SeqCst) > 0
+    });
     let has_ended = waiter.has_ended();
     fs::write(waiter.0.path().join("release"), "").unwrap();
     assert!(
