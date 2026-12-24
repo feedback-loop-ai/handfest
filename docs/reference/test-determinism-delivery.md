@@ -52,7 +52,7 @@ Each schedule and each guard removal ran in a disposable copy, in most cases onc
 | I-26 | Passes at 100 ms, fails at 200 and 300 ms (2 of 2 each): `database is locked` | Passes at 100, 200 and 300 ms (2 of 2 each) and at 200 ms in memory (2 of 2) | Fails |
 | S-02 | Fails at 100 ms (7 of 7) | Passes at 100 ms, 7 of 7 on disk and 3 of 3 in memory. It failed at 200 and 300 ms, beyond the slow-disk limit, until its ledger left the disk | Fails |
 | S-12, S-16 | Fails | Passes | Fails |
-| S-19 | Fails at 1,200 ms (2 of 2): `database is locked`. Passes at 300 and 600 ms | Passes at 300, 600 and 1,200 ms (2 of 2 each) | Fails (6 of 6) when the layout is made in a deferred transaction |
+| S-19 | Fails at 1,200 ms (2 of 2): `database is locked`. Passes at 300 and 600 ms | Passes at 300, 600 and 1,200 ms (2 of 2 each) | Fails (6 of 6) when the layout is made in a deferred transaction. At `89f3662`, before HF-910, it also passes at 300 ms (6 of 6), so HF-910 did not repair it. In those runs I-22 failed 6 of 6 |
 | S-27 | Hangs when the look at the clock comes 20 ms late | Passes with and without that delay | Fails |
 | S-28 | Fails when a refusal returns 1,200 ms late: 9 tests | Passes: all 47 tests of the read gate | Fails for each bound one poll late, for a lock wait of 7 s, for no lock wait, and for a new bound at a second wait |
 
@@ -67,6 +67,8 @@ A writer or reader waits 5 s for the lock of a ledger. On this host one sync too
 - S-19, `concurrent_multi_thread_open_on_fresh_database_initializes_schema_cleanly`: `database is locked`. Seven openers wait for the first one to write. The test was unchanged until then, and its cause had not been established.
 - I-22 in its new form: `could not be read within the 5 s wait for writers`.
 
+HF-910 states that a wait can fail where syncs take 100 ms or more, so neither is a product defect. A test cannot bound a stall of the disk. The seven tests in which several connections meet on one ledger (I-22, I-23, I-24, I-25, I-26, S-02 and S-19) therefore keep that ledger in shared memory where the system has it, as the later tests of HF-204, HF-206 and HF-207 already did. No assertion, count or product wait changed. With 1,200 ms added to each sync of a disk, all seven pass, and the forms of I-24, S-02 and S-19 at the base fail.
+
 A later stall settled I-25, whose cause was open. Its unchanged test failed in 3 of 200 runs, all three started in the same stall and with the same error text as I-22. In each of them the median sync took 408 or 473 ms and the longest 5,382 ms. Under the rule of the plan that is a lock wait on a slow disk, so the test was repaired.
 
 Under the second load it failed in 7 of 200 runs, always with that error. In six of them the longest sync beside the run took 1,035 to 2,670 ms. In the seventh the median was 31 ms and the longest 120 ms, which does not show by itself that the disk was slow. The unchanged test therefore ran again in shared memory with one fixed delay at every sync, 12 runs of each kind on eight CPUs:
@@ -80,8 +82,6 @@ Under the second load it failed in 7 of 200 runs, always with that error. In six
 
 All eight failures are the same lock wait. Fast syncs did not cause it under either load, so no product defect is found. The figure of about 100 ms in the documentation of the ledger holds for the load of HF-910. On a machine with four times as many busy processes the limit came at 60 ms or less. The cause of the seventh failure is inferred from this table, not observed.
 
-HF-910 states that a wait can fail where syncs take 100 ms or more, so neither is a product defect. A test cannot bound a stall of the disk. The seven tests in which several connections meet on one ledger (I-22, I-23, I-24, I-25, I-26, S-02 and S-19) therefore keep that ledger in shared memory where the system has it, as the later tests of HF-204, HF-206 and HF-207 already did. No assertion, count or product wait changed. With 1,200 ms added to each sync of a disk, all six pass, and the forms of I-24, S-02 and S-19 at the base fail.
-
 No longer exercised by these seven on a host with `/dev/shm`: the same meeting on a real disk. The other programs of the ledger still use the disk.
 
 An earlier part of the series is void, because four sync writers shared the disk instead of one. In it the ledger library failed twice in at least 43 runs (I-22 and I-23 once together, and `repairs_at_once_serialize` once with `database is locked`) and S-19 once in 50. `repairs_at_once_serialize` has two repairs that wait for each other only, and did not fail under the declared load, so it is unchanged.
@@ -93,12 +93,25 @@ An earlier part of the series is void, because four sync writers shared the disk
 | S-10, killed and reaped child | Failed in 18 of 50 runs of the approver library. The clock moved as soon as the script had written its process ID, which could be before the caller had taken the child over. Such a child is reaped later by its private owner, as the product documents | The clock moves only after the first read of a captured stream. With a hand-over 300 ms late the earlier form fails and the new one passes |
 | S-10, descendant that holds the pipes | Never ended in 2 of 50 runs. The exit was seen exactly at the deadline, and the wait for the reap then needs the clock, which stood still | The deadline comes at the second sample behind the reap. With 300 ms before the first check the earlier form hangs in 7 of 10 runs and the new one in none |
 | `tmux_terminal_send_failures_keep_their_own_cause` (new finding) | Failed in 1 of 50 runs at a load average of 144. All five of its processes were killed at their bound of 60 s. Alone beside eight busy loops the test took 18 to 20 s | Each of its 20 rows has its own process, so the same bound covers a quarter of the work. No assertion or bound changed |
-
 | HTTP child server helper | In run 11 of 50 of `proxy_e2e_tests` a control failed with `the child listens twice`. A new process holds copies of its parent's sockets until its program starts, so a look in that moment sees listeners of other tests | The helper ignores a child that still has the name of the thread that started it. `a_listener_of_a_child_that_has_the_name_of_its_starter_is_not_its_own` holds that case |
 | S-27, `tmux_recovery_settles_an_activation_that_its_deadline_overtakes` (new finding, a test of HF-909) | Failed in 1 of 50 runs of the approver program. The test set the clock to the deadline, read the number of samples, and waited for one more, which had sometimes been the last | The next sample itself brings the deadline |
 | S-28, `blocking_writer_with_a_journal_is_busy_without_a_lock_table` (new finding) | Failed in 1 of 50 runs of the ledger library in memory, at a load average of 244: the wait of 5 s was seen to end after 6.02 s, and the limit was 6 s | The wait is measured on a clock that only its own pauses move, and must be exactly 5 s. The same limit stood in three more places of the two files and changed with it. The lock wait of writable handles takes the same clock in unit tests. `read_beside_writer_tests` measures the public calls, which have no such clock, so its limit is now 10 s and tells one wait from two |
 
 Both guards of S-10 (no wait for the reap, no deadline on the pipes) still fail. The two repaired S-10 cases passed 300 focused runs beside eight busy loops.
+
+## Many ledger programs at once
+
+The first series in memory after the repair of I-25 ran ten ledger programs at once, beside the workspace checks. `read_beside_writer` then failed in 4 of 50 runs, in two tests that had not failed in the 400 runs before: `killed_writer_journal_with_zeroed_magic_follows_what_the_reader_can_prove` twice, with `writer not established` where it expects `requires recovery`, and `blocked_handles_take_the_lock_soon_after_it_is_free` twice, with a fastest write 106 and 110 ms after the release where it allows 40 ms. The other programs of that series were stopped with it.
+
+The cause is outside the tests. A reader that waits beside a journal reads `/proc/locks` up to once in 1 ms, and each read holds up every file lock of the host for a moment. One lock and unlock of an unrelated file took 3 to 14 ms at the median during that series and 0.003 ms after it was stopped. A stand-in that only reads the table every 1 ms had this effect on its own:
+
+| Readers of the table | Median of one lock and unlock | Longest |
+| --- | --- | --- |
+| None | 0.002 to 0.004 ms | 0.2 ms |
+| One | 0.003 to 0.005 ms | 2.5 to 18 ms |
+| Four | 0.5 to 0.9 ms | 6 to 15 ms |
+
+Both tests stay as they are. The first got the refusal that HF-910 defines for a reader that cannot collect its evidence within 5 s, and no read was accepted. The second measures the real delay of a lock, which was really late. The effect on the host is a property of the ledger since HF-910 and is reported to the operator as follow-up work, not changed here. The series was repeated with three ledger programs at once, as the programs on disk already ran.
 
 ## Repetition series
 
@@ -164,7 +177,7 @@ At the join there are 2,776 test functions on `main` and 2,797 here. None is ign
 
 - A snapshot limit of 10 s became a hang bound of 60 s for each round. Limits on elapsed time in the read gate became "makes no pause", and attempts are counted in 200 ms of a controlled clock. A limit on elapsed time elsewhere became the same bound on a controlled clock, or the state that it stood for.
 - No longer exercised: a reader that must find a gap in 30 or 40 unbroken writes, eight ledger writers at once, and more than three writes in a row without a meeting point.
-- Production code: the prompt is split so that a test can give it a clock, and the ledger's read gate has an override that exists only in test builds.
+- Production code: the prompt is split so that a test can give it a clock, and the ledger's read gate and the lock wait of its writable handles have an override that exists only in test builds.
 
 ## Resources of the fixtures
 
@@ -230,6 +243,6 @@ HF-111 refreshes these. Dated records that name old places are not edited; the t
 ## Not measured
 
 - The source of the interrupted read (I-07).
-- Other hosts. Without `/proc`, the HTTP helper keeps a probed port, and without `/dev/shm` the six ledger tests above use the disk.
+- Other hosts. Without `/proc`, the HTTP helper keeps a probed port, and without `/dev/shm` the seven ledger tests above use the disk.
 
 The logs, the harness and the disposable copies lay in ignored state directories. They are not part of the change.
