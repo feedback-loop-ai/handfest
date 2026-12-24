@@ -102,21 +102,23 @@ The digest covers one versioned, domain-separated encoding in which every text a
 
 **Addresses.** One plain `local@domain` form in ASCII: the local part of letters, digits, `.`, `_`, `+` and `-`, the domain of letters, digits and hyphens in at least two labels. The domain is turned to lower case. The local part is kept. Display names, quoted forms, comments, `*`, spaces, non-ASCII characters and empty labels are refused.
 
+**What the host sets.** The host draws the operation identity and the blinding value before the review. The agent supplies neither.
+
 **Duplicates.** Two recipients that are equal without regard to letter case, in one role or in two, are refused.
 
 **Attachments.** A name is non-empty, has no path separator and no control character, and appears once. A media type is a lower-case `type/subtype` without parameters.
 
-**Refused.** An unsupported version, a missing, unknown or repeated member of the input, a malformed or duplicate recipient, an empty recipient set, a malformed name, type or identity, and any count or length above its stated bound. A refused draft has no digest.
+**Refused.** An unsupported version, a missing, unknown or repeated member of the input, a malformed or duplicate recipient, an empty recipient set, a malformed name, type or identity, and any count or length above the bound that the data model states. A refused draft has no digest.
 
 No other normalization is applied. Any change of canonical bytes is another draft.
 
 ## The approval
 
-**What a person signs.** One root mandate of exactly this content and nothing else: from the sender's key to the sending agent's key, `DELEGATION max 0 hops`, `ALLOW mail.send`, `ON` the one mailbox of the sender, one condition that a committed draft digest equals this digest, and `LIMIT 1 call`. No wildcard, profile, parent or further term. It is signed with an existing signing means for unprofiled grants. A trust policy names the sender's key as the owner of the mailbox.
+**What a person signs.** One root mandate of exactly this content and nothing else: from the sender's key to the sending agent's key, `DELEGATION max 0 hops`, `ALLOW mail.send`, `ON` the one mailbox of the sender, one condition that a committed draft digest equals this digest, and `LIMIT 1 call`. No wildcard, profile, parent or further term. The two actors, each with its kind, name and key, come from the host's configuration and carry no further attribute. The host builds this one text itself and compares the signed canonical text with it byte for byte. It is signed with an existing signing means for unprofiled grants, together with a validity window that the signer sets. A trust policy names the sender's key as the owner of the mailbox.
 
-**What the person sees.** The draft, shown from the same bytes that are digested, with every bound item, and the text to be signed. Every character that is not printable ASCII is shown as an escape, and no line of the body can pass for another field.
+**What the person sees.** The draft, shown from the same bytes that are digested, with every bound item, the text to be signed and the validity window that is signed with it. Every character that is not printable ASCII is shown as an escape, and no line of the body can pass for another field.
 
-**What the digest alone does not say.** The signed text shows who may send, from which mailbox, how often, when and which digest. It does not show the recipients, the content or the attachments. Handfest cannot show that the person read the draft, or that the screen showed the bytes that were digested. The person relies on the review tool, so it must run on the sender's side and not on the agent's.
+**What the digest alone does not say.** The signed text shows who may send, from which mailbox, how often and which digest. The validity window is signed beside the text and is not part of it. The signed data does not show the recipients, the content or the attachments. Handfest cannot show that the person read the draft, or that the screen showed the bytes that were digested. The person relies on the review tool, so it must run on the sender's side and not on the agent's.
 
 ## The order of a send
 
@@ -155,7 +157,7 @@ A stop at step 5 or 6 is recorded as not handed off. The claim stays.
 | One durable intent before the first call, and a secret commitment key | One effect for one idempotency key, and a refusal of that key with other content |
 | One exclusive, durable claim, then the fresh check, then the comparison of bytes | A truthful answer, and a way to ask what became of a key |
 | No second handoff of a claimed intent | Refusing every caller but the host |
-| Current revocations and policy, and one outbox and one ledger for a mailbox | What "accepted" means. It is not delivery to a recipient |
+| Current revocations and policy, one outbox and one ledger for a mailbox, and both calls through the witness of a witnessed ledger | What "accepted" means. It is not delivery to a recipient |
 
 The handoff carries an idempotency key that is stable for one intent, differs between intents and reveals no bound item. A host does not rely on it: it may not exist. **Neither Handfest nor this contract claims exactly-once delivery.**
 
@@ -163,14 +165,14 @@ The handoff carries an idempotency key that is stable for one intent, differs be
 
 - **FR-001** (US1) A draft must have exactly one canonical byte form and one digest, as [The canonical draft](#the-canonical-draft) states. Two drafts that differ in a bound item must not share an encoding, and frozen vectors must pin it.
 - **FR-002** (US1) Only a verified mandate with exactly the content of [the approval](#the-approval), signed by the owner of the mailbox that the trust policy names, may count as the approval of a draft. Anything else must be refused before Handfest is asked to decide.
-- **FR-003** (US1) The review must show every bound item from the bytes that are digested, and the text to be signed, so that no item is hidden and no content can pass for another field.
-- **FR-004** (US1) No recipient, subject, body, attachment content or blinding value may appear in a mandate text, receipt, ledger row, error, debug form, provider log or output of this story, except in the review that the sender reads. The sender address, which names the mailbox, may. A digest, held without the draft, must not confirm a guess at a bound item. The outbox and the handoff hold the draft, and the guide must call them confidential.
+- **FR-003** (US1) The review must show every bound item from the bytes that are digested, and the text to be signed with its validity window, so that no item is hidden and no content can pass for another field.
+- **FR-004** (US1) No recipient, subject, body, attachment content or blinding value may appear in a mandate text, receipt, ledger row, error, debug form, provider log or output of this story, except in the review that the sender reads. The sender address, which names the mailbox, may. The draft digest, held without the draft, must not confirm a guess at a bound item. The outbox and the handoff hold the draft, and the guide must call them confidential.
 - **FR-005** (US2) A draft input that [the canonical draft](#the-canonical-draft) refuses must be refused with a typed cause, without a digest, intent, record or handoff.
 - **FR-006** (US2) An approval must cover one digest and no other. A draft that differs from the approved one in any bound item must be refused before anything is kept or recorded, and Handfest's own judgment of the approval must also deny another digest. A grant that names no digest must not count, whatever its wildcards.
 - **FR-007** (US2) The bytes handed to the provider must be the bytes that were compared, immediately before the handoff, with the digest of the signed approval and with the payload of the permit. Nothing of the draft may be read again in between.
-- **FR-008** (US3) The operation identity must come from the approved draft alone. One intent exists for each identity, it is durable before the first identified call, and its inputs never change. A retry must use them unchanged and get the recorded decision, with one charge. A second charge under the same approval must be refused.
+- **FR-008** (US3) The operation identity must come from the approved draft alone, and the host, never the agent, must draw it and the blinding value. One intent exists for each identity, it is durable before the first identified call, and its inputs never change. The intent keeps the signed approval of its first attempt, and another signature of the same text must not replace it. A retry must use the inputs unchanged and get the recorded decision, with one charge. A second charge under the same approval must be refused.
 - **FR-009** (US3) A handoff must need a durable claim that one attempt holds, ever. A claimed intent must never be handed off again, also after a restart, a lost answer or a refusal, and also where the provider takes an idempotency key.
-- **FR-010** (US4) A send must follow [the order](#the-order-of-a-send). The fresh check must follow the claim in every run, also in the run that committed the permit. A revocation of the approval, of the sender's key or of the agent's key, an expiry and a trust policy that no longer admits the send, each in force at that check, must stop the handoff with its typed cause.
+- **FR-010** (US4) A send must follow [the order](#the-order-of-a-send). The fresh check must follow the claim in every run, also in the run that committed the permit. A revocation of the approval, of the sender's key or of the agent's key, an expiry and a trust policy that no longer admits the send, each in force at that check, must stop the handoff with its typed cause. The host must give its trust policy to the identified call and to the check.
 - **FR-011** (US4) One send must have one decision path: the identified call with its fresh check. It must not also be decided or charged by the resource gate or the wait gate.
 - **FR-012** (US5) The fake provider must live in memory, open no socket and show: acceptance, refusal, a lost answer, a failure before its effect and after it, each with and without an idempotency key.
 - **FR-013** (US5) The outcome of an intent must be told apart as types: refused before anything, denied, not handed off with its cause, accepted, refused by the provider, and unknown. An unknown outcome must never be reported as sent or as not sent, and a permit must never be reported as a send.
@@ -181,13 +183,13 @@ The handoff carries an idempotency key that is stable for one intent, differs be
 
 Every criterion is shown by a deterministic test or reproducible check that fails when its guard is removed on a disposable copy. Concurrent cases are ordered by barriers or observed state. Where two guards stop the same case, each has a test that only it satisfies.
 
-- **SC-001** (US1) Frozen vectors reproduce the canonical bytes and digest. A permitted send leaves one intent, one permit and one charge, and the provider receives the approved bytes once. An approval signed by the agent or by another key hands nothing off.
-- **SC-002** (US1) The review of a draft with every item, with text that imitates another field and with characters outside printable ASCII, shows each one unambiguously. Synthetic marker values in bcc, subject, body and attachment appear in none of the places of FR-004, and equal drafts with different blinding values have different digests.
+- **SC-001** (US1) Frozen vectors reproduce the canonical bytes and digest. A permitted send leaves one intent, one permit and one charge, and the provider receives the approved bytes once. An approval signed by the agent or by another key, and one whose text differs only in an actor's kind, name or attribute, hands nothing off.
+- **SC-002** (US1) The review of a draft with every item, with text that imitates another field and with characters outside printable ASCII, shows each one unambiguously, and the validity window. Synthetic marker values in bcc, subject, body and attachment appear in none of the places of FR-004, and equal drafts with different blinding values have different digests.
 - **SC-003** (US2) Each bound item changed alone, a recipient moved between roles and two attachments swapped included, gives another digest and is refused with the ledger, the outbox and the provider unchanged. Reordered recipients and a changed domain case give the same digest.
 - **SC-004** (US2) Each bound item changed after approval, after the permit, after the claim and after the fresh check reaches the provider in no case. A grant with `mail.*` or every mailbox and no digest is refused, and Handfest's judgment denies another digest under a wildcard grant that names one.
-- **SC-005** (US2) Each refused input of [the canonical draft](#the-canonical-draft), at each bound and one beyond it, is refused with its exact cause.
+- **SC-005** (US2) Each refused input of [the canonical draft](#the-canonical-draft) is refused with its exact cause. Each bound is accepted at its value and refused one beyond it. A proposal that names an identity or a blinding value is refused, and two drafts made from one proposal differ in both.
 - **SC-006** (US3) A host stopped after each step and started again, and attempts that run together on separate ledger handles, leave one intent, one receipt and one charge, and at most one provider call. A process death is among the cases.
-- **SC-007** (US3) A draft that differs only in its identity is refused under the earlier approval. Other content under a used identity is refused. An identified call with a second identity on a used approval is denied and charges nothing.
+- **SC-007** (US3) A draft that differs only in its identity is refused under the earlier approval. Other content under a used identity is refused. An identified call with a second identity on a used approval is denied and charges nothing. A later signature of the same approval text does not revive an intent whose kept approval has expired.
 - **SC-008** (US4) Revocation of the approval, of the sender's key and of the agent's key, expiry and a changed policy, each before the first call, after the permit and between claim and check, leave the provider untouched with the exact cause. A revocation recorded after the check does not stop the handoff, which shows the stated window. Removing the check after the claim fails a case.
 - **SC-009** (US4) No send takes a second decision or charge: the ledger of every case holds at most one permit for one approval.
 - **SC-010** (US5) Every provider case of FR-012 gives the stated provider calls, effects and typed outcome, and after a restart no further call. A forced second handoff gives one effect with a key and two without.
@@ -213,6 +215,32 @@ These answer the commission's design questions where the answer changes what an 
 **Who prevents a second identity for one draft?** The identity is a bound item of the draft, so a second identity is a second draft that needs its own approval. The one-call limit refuses a second charge on one approval in one ledger. Nothing prevents a sender from approving the same message twice as two drafts.
 
 **One approval text has one identity.** Signing the same text again gives the same mandate ID, so it shares the used call and any revocation. To try again, the host makes a new draft.
+
+## Clarifications
+
+Checked before design: actor and authority, trust inputs, normal and refusal paths, boundaries, concurrency, compatibility, delivery prerequisites and measurable success. No question is left open. The commission tells planning to take the safer answer where more than one is defensible and to record the other. Its stop condition, a change of the ledger layout, a receipt field or existing evidence bytes, is not met. The answers here and under [Decisions and alternatives](#decisions-and-alternatives) are planning choices and not operator approvals.
+
+**Can the chosen path be built without a library change?** Yes. An identified call binds every fact and the payload digest, an unprofiled grant takes a condition on a fact and a call limit, and the check for fresh authority takes the recorded permit, which the committing run also holds, and leaves the operation's own charge out of the usage. Candidate chains of an identified call pin no profile. Sources: [operations](../../docs/reference/operations.md), [`OperationCall`](../../crates/handfest-ledger/src/operations.rs), [candidate sets](../../crates/handfest-core/src/select.rs) and [where profiles work](../../docs/guides/domain-profiles.md#1-where-profiles-work).
+
+**Who makes the identity and the blinding value?** The host (FR-008). The host guidance says that a model or a requesting actor supplies none of the inputs of an identified call, and a blinding value that the agent chose could be a known one. Source: [operations](../../docs/reference/operations.md), the `OperationCall` paragraph. Alternative: the agent proposes an identity, which lets it name one that is already used or reuse one across drafts.
+
+**Which exact text is the approval?** The one text that the host builds from its own configuration, the draft's mailbox and its digest (FR-002). Actor names and attributes are free text in a grant, so without this rule two hosts could read "exactly" differently, and a name could carry draft content into the mandate text. The kinds are configuration and not fixed in code. Sources: commission question 2 and [house rules](../../docs/house-rules.md), sections 2 and 8. Alternative: accept any kind and name for the right keys, which accepts more grant texts.
+
+**Is the validity window part of what a person approves?** Yes. It is not in the canonical text, but a signature covers it, so the review shows it (FR-003). Sources: [house rules](../../docs/house-rules.md), section 1, on envelope metadata; [`handfest sign`](../../docs/reference/cli.md), which takes both times; and the approver's [prompt](../../crates/handfest-approver/src/prompt.rs), which shows both beside the text. Handfest sets no longest window here, and the commission asks for none.
+
+**Can a new signature of the same text extend an intent?** No (FR-008). The commitment of an operation binds neither signatures nor validity windows, and both signatures give one mandate ID, so only the host can hold the first one. Source: [what the commitment binds](../../docs/reference/operations.md#what-the-commitment-binds). Alternative: take the newest valid signature, which lets a send that expired go out later without a new draft.
+
+**What are the grant, the key and the approval that a revocation names?** The approval is the grant: one mandate. The keys are the sender's, which issued it, and the agent's, which holds it. A check for fresh authority refuses a revoked mandate or key of the chain. Source: [fresh authority](../../docs/reference/operations.md#fresh-authority).
+
+**What is a changed policy?** A policy given to the call or the check that no longer admits the send. A host that passes none gets no policy check, so FR-010 requires it on both. A changed tenant is a changed bound value and gives a conflict, which also stops the handoff. Source: [operations](../../docs/reference/operations.md#what-the-commitment-binds).
+
+**Does the claim before the fresh check agree with the host guidance?** Yes, and it is stricter. The guidance says to claim and send without delay after authority, or to ask again. Here the authority that is used for the handoff is always asked after the claim, and the authority of the committing call is not used to send. Source: [what the host does around the calls](../../docs/reference/operations.md#what-the-host-does-around-the-calls).
+
+**What about a witnessed ledger?** Both calls go through its witness, as the host guidance requires. The portable contract states it. Source: [what the host does around the calls](../../docs/reference/operations.md#what-the-host-does-around-the-calls).
+
+**Which bounds does a draft have?** Design states each number in `data-model.md`, and SC-005 tests each at the bound and one beyond. No number is taken from a provider or a mail standard here, and the guide must not present them as one.
+
+**Are the prerequisites met?** HF-207 and HF-208 are in the base. HF-207 is still in its landing review, and the commission says that its interfaces are settled. The swarmail issues and issue 60 were not read, so no statement here rests on their text.
 
 ## Integration rechecks
 
