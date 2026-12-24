@@ -22,7 +22,7 @@ const MAPPING: &str = include_str!("../../../../docs/reference/mail-conformance-
 /// Stands for `handfest.mail-conformance/v1`. A change of any published file takes a new version
 /// and a new digest.
 const VERSION_DIGEST: &str =
-    "sha256:b50fb7626cd67bb608c9ddc95eaa428359179e91de35bb1b3bfd13794cf9098a";
+    "sha256:1a4dc827c22bcbda810822d098dc9dcd95cd4ffe4d37f830342249ade1dc1c13";
 
 /// The client of a transport that has no subscriptions.
 struct WithoutSubscriptions;
@@ -156,7 +156,7 @@ fn a_skipped_unsupported_missing_or_unversioned_case_fails() {
     assert!(matches!(error, RunError::Unsupported(_)), "{error}");
 
     // A case that a page names and the table does not have.
-    for (page, least) in [(PAGE, 148), (MAPPING, 60)] {
+    for (page, least) in [(PAGE, 151), (MAPPING, 60)] {
         assert!(named_cases(page).len() >= least);
         assert_eq!(absent(page, suite()), Vec::<&str>::new());
         let without = changed(|table| {

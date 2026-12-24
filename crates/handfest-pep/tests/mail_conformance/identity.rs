@@ -255,6 +255,7 @@ fn accepted_spellings_decide_once_and_others_never() {
         ("id.names", 25, "bad_request", bad),
         ("id.alias", 5, unresolved, REFUSED),
         ("id.unknown", 4, unresolved, REFUSED),
+        ("id.unknown-names", 12, "bad_request", bad),
         ("id.near", 23, unresolved, REFUSED),
         ("id.other-tenant", 9, unresolved, REFUSED),
     ] {

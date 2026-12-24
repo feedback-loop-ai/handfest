@@ -232,7 +232,7 @@ fn no_case_shows_a_hidden_value() {
             files += 1;
         }
     }
-    assert!(files >= 296);
+    assert!(files >= 302);
     let file = both("read.code")[0].ledger_dir.path().join("ledger.sqlite");
     let action = BTreeSet::from(["mail.code.read".to_string()]);
     assert!(

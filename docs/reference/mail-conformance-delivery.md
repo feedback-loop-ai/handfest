@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Twelve independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1` and `911cf557`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Thirteen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557` and `f1071eb0`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -283,7 +283,11 @@ Twelve independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe6
 | No good cursor was given back after a revocation, so a server that skips that check for a cursor passed | `list.cursor-revoked` |
 | No list grant was used on another folder of its own mailbox | `list.other-folder` |
 | An empty term was asked with a cursor only, and headers were read in one mailbox only, so a server that finds nothing for an empty term and one that writes the same recipient everywhere passed | `list.code-only` and `read.headers` |
-| 103 small changes of the server were made by a script, one at a time, and run against the table. Of those that compile, three showed that no accepted address had a local part of one letter, a digit in it or a label of one letter | `id.near` |
+| An empty body was only read, so a server that offers no event for it, and one that leaves it out of a list, passed | `push.body` and `list.body-only` |
+| A revocation known before it counts was tried with an event alone | `deny.revoked-later` and `idle.revoked-later` |
+| **An address that nobody has was only asked with names in the right form**, so a server that looks an address up before it checks the other names passed. It answers `bad_request` for an address of the tenant and `refused` for one that does not exist, which tells a caller without a grant which addresses there are | `id.unknown-names`: six malformed requests for an unknown address, and the same six for one that no grant covers |
+| A search over two fields had its hit in the first, so a server that searches that one alone passed | `search.other-parts` |
+| 103 small changes of the server were made by a script, one at a time, and run against the table. Of those that compile, three showed that no accepted address had a local part of one letter, a digit in it or a label of one letter. Run again on the present table, 87 of the 103 compile and 82 fail in it. Three more fail in the Rust tests: two loosen what counts as a call in `mcp.rs`, and one lets a message arrive in a folder that does not exist. The last two change nothing that a caller sees: the store lets a fact count for 31 seconds, where the definition still ends it at 30, and the address is split at the last at sign, where a second one is refused in either part | `id.near` |
 | No case had a grant that does not verify while the ledger fails, so a server that answers `refused` and reports nothing passed | Two more steps in `deny.ledger-fault` and two in `wait.ledger-fault` |
 | **No two callers waited for different parts when one message arrived**, so a server that sends each of them the text of the first passed. Waits for headers and for a body were only ever refused | `push.parts` and `wait.parts` |
 | **Every served code was in capitals and began with `QZ`**, so a server that takes the usual code of digits for no code, or that changes its letters, passed | `code.kinds` |
@@ -295,7 +299,7 @@ Twelve independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe6
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 148 cases with 1,026 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 151 cases with 1,064 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 

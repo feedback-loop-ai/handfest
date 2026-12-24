@@ -186,7 +186,7 @@ fn every_case_runs_on_both_adapters_and_they_agree() {
     let cases = &suite().table.cases;
     let runs: Vec<_> = cases.iter().flat_map(|case| both(&case.id)).collect();
     complete(&suite().table, &["rest", "mcp"], &runs).unwrap();
-    assert_eq!((cases.len(), runs.len()), (148, 296));
+    assert_eq!((cases.len(), runs.len()), (151, 302));
     let stated: usize = cases.iter().map(|case| case.steps.len()).sum();
     let ran: usize = runs.iter().map(|run| run.steps.len()).sum();
     assert_eq!(ran, stated * 2);
@@ -210,7 +210,7 @@ fn every_case_runs_on_both_adapters_and_they_agree() {
 
 /// The denied steps of each case with their code and the start of their reason. Every other step
 /// that asks for something is a control, which is permitted and charged.
-const DENIALS: [(&str, &[usize], &str, &str); 10] = [
+const DENIALS: [(&str, &[usize], &str, &str); 11] = [
     (
         "deny.root-unowned",
         &[1, 3, 4, 5, 6],
@@ -258,6 +258,12 @@ const DENIALS: [(&str, &[usize], &str, &str); 10] = [
         &[4, 5, 6, 7, 8],
         "RevokedMandate",
         "hop 1: mandate ",
+    ),
+    (
+        "deny.revoked-later",
+        &[6, 7, 8, 9, 10],
+        "RevokedMandate",
+        "hop 0: mandate ",
     ),
     (
         "deny.expired",

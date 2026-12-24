@@ -11,9 +11,9 @@ use std::path::Path;
 
 use handfest_anchors::{sign_revocation_with, Ed25519Keypair, SignedMandate, SignedRevocation};
 use handfest_core::ast::{ActorDecl, MandateId};
+use handfest_core::envelope::parse_actor_kind;
 use handfest_core::profile::{ProfileDigest, ProfileRef};
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
-use handfest_core::ActorKind;
 use serde::Serialize;
 
 const DEFINITION: &[u8] = include_bytes!("suite/mail-access-v1.json");
@@ -236,11 +236,9 @@ fn sign_revocations(
     let mut signed = BTreeMap::new();
     for (name, grant, signer, effective_at) in REVOCATIONS {
         let key = &keys[signer];
-        let kind = if signer == "assistant" {
-            ActorKind::Agent
-        } else {
-            ActorKind::Org
-        };
+        let party = PARTIES.iter().find(|(name, _)| *name == signer);
+        let kind = party.and_then(|(_, kind)| parse_actor_kind(kind));
+        let kind = kind.ok_or("a revocation needs a signer of the set")?;
         let by = ActorDecl::new(kind, signer, key.key_id(), [].into())?;
         let words = grants[grant].canonical_words.as_bytes();
         let target = RevocationTarget::Mandate(MandateId::sha256(words));
