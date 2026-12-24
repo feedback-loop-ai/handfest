@@ -337,13 +337,16 @@ fn an_intent_that_is_not_durable_is_not_sent() {
     let parcel = message.parcel();
     let operation = parcel.draft().operation();
     set_mode(&world.outbox_dir(), 0o300);
-    let admitted = world.admit(&message, &approve(&parcel));
+    // The first call publishes it, and the second finds it.
+    let admitted = [(); 2].map(|()| world.admit(&message, &approve(&parcel)));
     let ended = world.dispatch(operation, &mut provider, |step| panic!("{step:?}"));
     set_mode(&world.outbox_dir(), 0o700);
-    assert!(
-        matches!(admitted, Err(AdmitError::Failed(HostFailure::Store))),
-        "{admitted:?}"
-    );
+    for admitted in admitted {
+        assert!(
+            matches!(admitted, Err(AdmitError::Failed(HostFailure::Store))),
+            "{admitted:?}"
+        );
+    }
     assert!(matches!(ended, Err(HostFailure::Store)), "{ended:?}");
     assert!(world.outbox().load(operation).unwrap().is_some());
     assert_eq!(provider.calls, []);
