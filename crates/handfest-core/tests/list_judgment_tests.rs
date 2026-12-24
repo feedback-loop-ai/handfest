@@ -346,6 +346,21 @@ fn each_check_refuses_with_its_code_and_the_first_failing_one_wins() {
     }
 }
 
+/// A condition on the time that the child alone adds closes the whole collection.
+#[test]
+fn a_time_condition_of_the_child_alone_refuses_the_collection() {
+    let case = Listing::new(&[ALL, &conditioned(BEFORE)], vec![Mail::new("a", "1")]);
+    assert_eq!(case.names(), ["a"]);
+    let closed = case.changed(|case| case.now = 5_400);
+    for found in [closed.screen().unwrap(), closed.denial()] {
+        assert_refused("closed", &found, 19, "profile_predicate_failed");
+        let ListCause::Gate(RefusalCause::Profile(cause)) = found.refusal.cause else {
+            panic!("{:?}", found.refusal.cause);
+        };
+        assert_eq!(cause.hop, Some(1));
+    }
+}
+
 #[test]
 fn each_refusal_has_its_typed_cause() {
     let with = |change: fn(&mut Listing)| control().changed(change).denial().refusal.cause;
@@ -1076,6 +1091,17 @@ fn the_remaining_budget_never_decides_which_rows_are_visible() {
         }
     });
     assert_refused("over", &case.denial(), 28, "profile_sum_exceeded");
+}
+
+/// A row ID of exactly the bound is admitted and returned, and one byte more is not.
+#[test]
+fn a_row_id_at_its_bound_is_visible() {
+    let named = |length: usize| "x".repeat(length - "box/in/".len());
+    let (longest, over) = (named(MAX_LIST_ORDER_BYTES), named(MAX_LIST_ORDER_BYTES + 1));
+    let mails = [&longest, &over].map(|name| Mail::new(name, "1"));
+    let case = Listing::new(&[ALL], mails.into());
+    assert_eq!(case.names(), [longest]);
+    assert_eq!(case.hidden(), [(over, RowCause::InvalidId)]);
 }
 
 /// One row for each cause that no fact of the row decides, with the grants and the policy that make

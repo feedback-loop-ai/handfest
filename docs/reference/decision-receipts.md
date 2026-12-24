@@ -280,6 +280,7 @@ A refusal of the gate with code 1 carries no evidence digest, and `build_denial_
 | --- | --- |
 | A refusal before the collection was opened | `screen_list` |
 | A collection that could not be read, or has too many candidates | `refuse_list_source`, with the recorded fault |
+| A refusal at the decision that the opened collection had not met yet, such as a new revocation or a closed time window | `screen_list` or `authorize_list` |
 | A permit, or a refusal by a limit | `authorize_list` |
 | Envelopes that did not verify | `refuse_unverified_resource`, with no grants |
 

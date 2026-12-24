@@ -20,7 +20,8 @@ use handfest_core::receipt::ReceiptV2;
 pub struct ListRecord {
     pub receipt: ReceiptV2,
     /// Every row that the view handed over, with each answer under the action it was asked for and
-    /// exactly as the view gave it. Empty where a call was refused before its rows were judged.
+    /// exactly as the view gave it. Empty where a call was refused
+    /// before its rows reached the decision. A refusal at the decision keeps them.
     pub candidates: Vec<Candidate>,
     /// Which fault of the view stopped the call, if one did.
     pub source_fault: Option<ListSourceFault>,

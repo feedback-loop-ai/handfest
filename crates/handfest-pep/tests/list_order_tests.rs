@@ -175,6 +175,18 @@ fn a_value_over_its_bound_stops_every_further_call_for_its_row() {
     assert_eq!((count("order "), count("matches ")), (1, 0));
 }
 
+/// Exactly the bound is read whole: 65,536 bytes of values, and an order value of 256 bytes.
+#[test]
+fn a_value_at_its_bound_is_read_and_returned() {
+    // The date, which is the order value too, has one byte.
+    let values = Mail::new("values", "1").value("code", &"v".repeat(65_535));
+    let order = Mail::new("order", &"9".repeat(256));
+    let server = server(RELEASED, vec![values, order]);
+    let mut names = server.names(&list(&["code"]));
+    names.sort();
+    assert_eq!(names, ["order", "values"]);
+}
+
 #[test]
 fn every_page_charges_the_exact_totals_of_its_rows_on_both_grants() {
     let sums =

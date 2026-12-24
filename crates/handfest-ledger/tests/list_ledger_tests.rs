@@ -243,6 +243,28 @@ fn a_thousand_candidates_are_judged_in_one_call_and_one_more_is_a_recorded_fault
     site.audit().unwrap();
 }
 
+/// Without a checkpoint file the writer itself keeps each checkpoint, and nothing else holds it.
+#[test]
+fn a_list_permit_is_checkpointed_where_the_writer_keeps_its_checkpoints_in_memory() {
+    let site = Site::new();
+    let inbox = Inbox::permitted();
+    let witness = site.witness.clone();
+    let mut writer = AnchoredLedger::new(site.plain(), witness, WitnessPolicy::SyncStrict).unwrap();
+    for permits in 1..=2 {
+        page(&inbox, &mut writer);
+        assert_eq!(writer.checkpoint_count().unwrap(), permits);
+    }
+    refusal(
+        Inbox::of_another_tenant()
+            .decide(&mut writer)
+            .unwrap()
+            .outcome,
+    );
+    assert_eq!(writer.verify_witness_checkpoints().unwrap(), 2);
+    assert_eq!(site.witness.calls(), 2);
+    assert_eq!(recorded(&site).0, 3);
+}
+
 /// The list counts in the transaction that charges, at the time that it decides on, and returns what
 /// it counted, so that its receipt can be made again.
 #[test]

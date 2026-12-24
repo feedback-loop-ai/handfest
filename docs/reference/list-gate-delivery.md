@@ -269,6 +269,16 @@ Each of these removals was made on the joined tree, and the named test failed. W
 | Leave the field of a sum over a period out of the totalled fields | `hf206_a_page_is_held_to_limits_over_a_period` |
 | Skip a call limit over a period | the same |
 
+A second review found five more lines whose removal no list test noticed. The code was right and did not change. On the joined tree each of these now fails the named test:
+
+| Changed | Failing test |
+| --- | --- |
+| Drop the checkpoint of a permit where the writer keeps its checkpoints in memory | `a_list_permit_is_checkpointed_where_the_writer_keeps_its_checkpoints_in_memory` |
+| Judge the time conditions of the first grant alone | `a_time_condition_of_the_child_alone_refuses_the_collection` |
+| Refuse a row ID of exactly 256 bytes | `a_row_id_at_its_bound_is_visible` |
+| Refuse values of exactly 65,536 bytes | `a_value_at_its_bound_is_read_and_returned` |
+| Refuse an order value of exactly 256 bytes | the same |
+
 ## Rechecks with other stories
 
 The rows below are as the story left them. The section above says how those of the joined stories were settled. The row of HF-103 is open.
