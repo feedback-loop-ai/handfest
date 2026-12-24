@@ -13,6 +13,7 @@ use tempfile::TempDir;
 use crate::disclosure::{marker, messages, windows, Marked};
 use crate::generate::generate;
 use crate::runner::Suite;
+use crate::runner_proof::{named_cases, PAGE};
 use crate::{both, replay_all, SUITE};
 
 /// The seven files of the table's version, in the order of their names.
@@ -148,6 +149,24 @@ fn verify_all(dir: &Path) {
     assert_eq!((keys.len(), grants.len(), revocations.len()), (7, 19, 2));
 }
 
+/// What the page must say beside the cases, in words that it holds.
+const REQUIRED: [&str; 14] = [
+    "**The profile is a proposal.**",
+    "**A fact is refused from the age of 30 seconds.**",
+    "## One mailbox has one name",
+    "## A grant for the code alone",
+    "**What a code can reveal.**",
+    "nothing is redacted",
+    "## Waits and notices",
+    "a clock that goes back can delay a notice and never hastens one",
+    "## The files",
+    "**What each session sees is stated in the table",
+    "A server under test must supply:",
+    "## Duties of the server",
+    "no binding for another language, service or command offers them",
+    "**Notices that wait for their time take memory.**",
+];
+
 /// Every name that a step uses is defined, in `used` by the kind of name.
 fn use_names<'a>(step: &'a Value, used: &mut BTreeSet<(&'static str, &'a str)>) {
     let action = &step["action"];
@@ -231,6 +250,12 @@ fn published_files_stand_alone() {
             defined[kind].contains(name),
             "{name} of {kind} is not defined"
         );
+    }
+    let cases = table["cases"].as_array().unwrap().iter();
+    let cases: BTreeSet<_> = cases.map(|case| case["id"].as_str().unwrap()).collect();
+    assert_eq!(named_cases(PAGE), cases, "the page writes out every case");
+    for text in REQUIRED {
+        assert!(PAGE.contains(text), "the page does not say: {text}");
     }
     for (kind, defined) in &defined {
         let count = used.iter().filter(|(of, _)| of == kind).count();

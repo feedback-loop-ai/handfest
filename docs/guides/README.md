@@ -20,6 +20,7 @@ Task-oriented guides for setting up Handfest, signing mandates with hardware key
 | Enforce a profiled grant on a resource that your server owns | [Enforce on your own resource](embedding-facts.md#9-enforce-on-your-own-resource) |
 | List or search the resources of your server and show only what a profiled grant lets the caller read | [List and search your own resources](embedding-facts.md#11-list-and-search-your-own-resources) |
 | Recheck a grant for callers who wait, for streams and for queued effects | [Recheck waits, streams and queued effects](embedding-facts.md#10-recheck-waits-streams-and-queued-effects) |
+| Compare what your mail server shows, records and charges with stated cases (proposed profile, synthetic server) | [Mail conformance suite](../reference/mail-conformance.md) |
 | Give a worker host less than your own authority at a run broker (synthetic example, no such server exists) | [Let a Worker Host Do Less Than You](run-broker.md) |
 | Enable external OpenTimestamps checkpoint witnessing (`--features witness-ots`) | [Quickstart § 4.5](quickstart.md#45-audit-and-optional-external-witnessing) |
 | Wire `handfest-mcp` into `agy`, Claude Code, Codex, `dsh`, or Qoder | [Quickstart § 5](quickstart.md#5-wire-handfest-mcp-across-ai-harnesses) & [`plugins/README.md`](../../plugins/README.md) |

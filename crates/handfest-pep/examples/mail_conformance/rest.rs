@@ -72,11 +72,8 @@ const fn status(reply: &Reply) -> u16 {
 }
 
 /// A route is its number of segments and its fixed words. A value segment is taken as written, and
-/// nothing is decoded, so there is no route with a query.
+/// nothing is decoded: a query belongs to the segment that it stands in and makes it another one.
 fn operation(request: &Request) -> Option<Operation> {
-    if request.path.contains('?') {
-        return None;
-    }
     let segments: Vec<_> = request.path.split('/').collect();
     let ["", "v1", "mailboxes", address, "folders", folder, rest @ ..] = &segments[..] else {
         return None;

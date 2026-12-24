@@ -1,6 +1,7 @@
 //! The suite fails when anything of it is missing: a case, a step, a point inside a step, an
 //! operation of a transport, a published name or a version.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -13,6 +14,9 @@ use crate::rest::{Request, Response, Rest};
 use crate::runner::{complete, run, Run, RunError, Suite};
 use crate::table::{Asked, Tamper, Told};
 use crate::{case, replay, suite, SUITE};
+
+pub(crate) const PAGE: &str = include_str!("../../../../docs/reference/mail-conformance.md");
+const MAPPING: &str = include_str!("../../../../docs/reference/mail-conformance-mapping.md");
 
 /// Stands for `handfest.mail-conformance/v1`. A change of any published file takes a new version
 /// and a new digest.
@@ -64,6 +68,26 @@ fn steps<'a>(table: &'a mut Value, id: &str) -> &'a mut Vec<Value> {
     let cases = table["cases"].as_array_mut().unwrap().iter_mut();
     let case = cases.into_iter().find(|case| case["id"] == id);
     case.unwrap()["steps"].as_array_mut().unwrap()
+}
+
+/// The case IDs that a page writes out.
+pub(crate) fn named_cases(page: &str) -> BTreeSet<&str> {
+    const GROUPS: [&str; 15] = [
+        "age", "code", "deny", "fact", "id", "idle", "list", "notice", "paired", "push", "read",
+        "revoke", "search", "wait", "wire",
+    ];
+    let words = page.split('`').skip(1).step_by(2);
+    let named = words.filter(|word| {
+        let group = word.split_once('.').map(|(group, _)| group);
+        group.is_some_and(|group| GROUPS.contains(&group))
+    });
+    named.collect()
+}
+
+/// Those of the cases that `page` names which `suite` does not have.
+fn absent<'a>(page: &'a str, suite: &'a Suite) -> Vec<&'a str> {
+    let cases: BTreeSet<_> = suite.table.cases.iter().map(|case| &*case.id).collect();
+    named_cases(page).difference(&cases).copied().collect()
 }
 
 fn error_of(suite: &Suite, id: &str) -> RunError {
@@ -124,6 +148,17 @@ fn a_skipped_unsupported_missing_or_unversioned_case_fails() {
         panic!("an unsupported operation passes");
     };
     assert_eq!((&*at.case, at.step), ("push.two", Some(0)));
+
+    // A case that a page names and the table does not have.
+    for (page, least) in [(PAGE, 105), (MAPPING, 60)] {
+        assert!(named_cases(page).len() >= least);
+        assert_eq!(absent(page, suite()), Vec::<&str>::new());
+        let without = changed(|table| {
+            let cases = table["cases"].as_array_mut().unwrap();
+            cases.retain(|case| case["id"] != "deny.actor");
+        });
+        assert_eq!(absent(page, &without.unwrap()), ["deny.actor"]);
+    }
 
     // A published file that changed without a new version.
     assert_eq!(version_digest(Path::new(SUITE)), VERSION_DIGEST);
