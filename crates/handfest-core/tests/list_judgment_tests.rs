@@ -21,7 +21,8 @@ use handfest_core::gate::{
     MAX_LIST_ROW_BYTES,
 };
 use handfest_core::profile::{
-    ProfileChainError, ProfileDigest, ProfileRefusal, ProfileRefusalCode as Code, Supplied,
+    ProfileChainError, ProfileDigest, ProfileRef, ProfileRefusal, ProfileRefusalCode as Code,
+    ProfileRegistry, Supplied,
 };
 use handfest_core::receipt::EvidenceState;
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
@@ -30,7 +31,7 @@ use handfest_core::ActorKind;
 
 use list_cases::{
     assert_refused, dec, pin, policy_text, registry, seen, terms, text, Listing, Mail, ALL, BODY,
-    CODE, DATE, SEARCH, SIGNIN,
+    CODE, DATE, LIST, SEARCH, SIGNIN,
 };
 
 const COUNT: &str = "message.count";
@@ -553,6 +554,20 @@ fn a_description_that_the_definition_does_not_support_is_refused() {
     for (change, error, shown) in rows {
         assert_eq!(error.to_string(), shown);
         assert_eq!(check(change), Err(error));
+    }
+}
+
+/// A sum names its unit, so a decimal fact without one can count no rows.
+#[test]
+fn a_row_count_without_a_unit_is_refused() {
+    let counted = "\"type\": \"decimal\", \"unit\": \"rows\"";
+    assert_eq!(LIST.matches(counted).count(), 1);
+    let unitless = LIST.replace(counted, "\"type\": \"decimal\", \"unit\": null");
+    for (text, expected) in [(LIST, None), (unitless.as_str(), Some(Shape::CountField))] {
+        let pin = ProfileRef::new("box.v1", ProfileDigest::sha256(text.as_bytes())).unwrap();
+        let registry = ProfileRegistry::build(&[(pin.clone(), text.as_bytes())]).unwrap();
+        let described = ListDescription::new(terms(), registry.resolve(&pin).unwrap());
+        assert_eq!(described.err(), expected);
     }
 }
 

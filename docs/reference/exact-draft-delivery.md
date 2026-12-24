@@ -60,7 +60,7 @@ Effects at the provider, which is a fake and sends no mail: 1
 
 * The unchanged-library check of the [quickstart](../../specs/083-hf-210/quickstart.md#unchanged-library-check) passes: no manifest, lock file or library source differs from the planning base, and no library source is new. On a disposable copy it failed for a changed source and for an added one.
 * `git diff --diff-filter=MDR --name-only` against the planning base names four documents and no test. No test, assertion or timeout was removed, relaxed, ignored, serialized or retried.
-* The largest example file has 374 lines and the largest test file 635. Clippy enforces the limits on functions. No lint is suppressed.
+* At the measured revision the largest example file has 375 lines and the largest test file 635. Clippy enforces the limits on functions. No lint is suppressed.
 * A process may keep at most 64 descriptors of ledgers that are opened for reading only while a ledger is open for writing. The concurrent cases together passed that, so their shared support audits through a writable handle. No case was serialized for it.
 
 ## Coverage of added code
@@ -254,7 +254,7 @@ No further false sentence was found. That is not proof that none exists.
 
 ## Joined with the stories before it
 
-The story was joined with HF-204, HF-211 and HF-911 and with the last corrections of HF-207. Its results, coverage and guard trials above are those of the story alone, at the named revisions. On the joined tree the 71 cases of `hf210` pass, and so do the document checks of every story.
+The story was joined with HF-204, HF-211 and HF-911 and with the last corrections of HF-207. Its results, coverage and guard trials above are those of the story alone, at the named revisions. On the joined tree the 76 cases of `hf210` pass, and so do the document checks of every story.
 
 | Story | Settled |
 | --- | --- |
@@ -269,6 +269,12 @@ A review found that `dispatch` trusted an earlier `admit` to have made the inten
 | A failed sync of a claim is ignored | `retry_cases::a_claim_that_is_not_durable_is_not_sent` |
 | A claim without an outcome reads as accepted | `retry_cases::an_attempt_beside_a_claimed_one_is_told_unknown` and others |
 | The attempt that loses the claim reports accepted | `retry_cases::an_attempt_that_loses_the_claim_is_told_unknown` |
+| No bound on the recipients of all roles together, which the decoder does not judge | `draft_cases::bounds_and_one_beyond` |
+| No bound in `draft.rs` on the subject, the body, the number of attachments, an attachment name or a media type, one at a time, while the decoder keeps its own | the same |
+| Decoder: the format name alone, or trailing bytes alone, while the comparison with its own encoding stays | `draft_cases::the_decoder_accepts_only_what_the_encoder_writes` |
+| Fewer characters allowed in a local part, a domain or a media type | `draft_cases::every_allowed_character_is_accepted` |
+
+The rows above for the format name and for trailing bytes, at the earlier revisions, had changed the comparison with the encoding too. They did not show these checks alone. Two cases with another thread now fail, and do not hang, if a dispatch ends before the point where the two meet.
 
 One line stays without a case: the outcome of an attempt that loses a claim which is then gone. Nothing in the example removes a claim.
 

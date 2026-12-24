@@ -269,7 +269,9 @@ Each of these removals was made on the joined tree, and the named test failed. W
 | Leave the field of a sum over a period out of the totalled fields | `hf206_a_page_is_held_to_limits_over_a_period` |
 | Skip a call limit over a period | the same |
 
-A second review found five more lines whose removal no list test noticed. The code was right and did not change. On the joined tree each of these now fails the named test:
+A second review found that the gate dropped each row as soon as it was prepared, so that a lock which a server keeps in the row itself was free before the commit. The gate now holds every row, as it holds the view, until the decision is recorded.
+
+The review also found six lines whose removal no list test noticed. There the code was right and did not change. On the joined tree each of these now fails the named test:
 
 | Changed | Failing test |
 | --- | --- |
@@ -278,6 +280,8 @@ A second review found five more lines whose removal no list test noticed. The co
 | Refuse a row ID of exactly 256 bytes | `a_row_id_at_its_bound_is_visible` |
 | Refuse values of exactly 65,536 bytes | `a_value_at_its_bound_is_read_and_returned` |
 | Refuse an order value of exactly 256 bytes | the same |
+| Accept a row count without a unit | `a_row_count_without_a_unit_is_refused` |
+| Drop each row once it is prepared | `every_row_is_held_through_the_commit_until_the_call_ends` |
 
 ## Rechecks with other stories
 

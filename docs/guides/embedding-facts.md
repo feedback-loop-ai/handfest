@@ -482,7 +482,7 @@ The gate cannot check any of these. [The duties to the resource gate](#your-duti
 * **Hand over only rows of the named collection,** chosen without regard to the term or the cursor, as the whole collection or a fixed partition of it.
 * **Split a collection above 1,000 rows** into partitions that are collections with IDs of their own. Keep each small enough that a call is short against the age limits of its facts.
 * **Keep each row's facts small.**
-* **Read everything from one consistent state:** candidates, their fields and their facts. Use an immutable version, or hold the state still until the call returns.
+* **Read everything from one consistent state:** candidates, their fields and their facts. Use an immutable version, or hold the state still until the call returns. The gate drops the rows and the view only after the decision was recorded, so a lock in either holds that long.
 * **Let no row depend on another.** Its facts, fields and order value must not come from other rows, as a relevance score over the whole collection or a count of replies does.
 * **Let no answer depend on how many questions came before.** A source that stops answering after a number lets hidden rows use up the answers of visible ones.
 * **Answer each question for the action and the caller that it names,** also where it asks about a row for the list action.
