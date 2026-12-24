@@ -74,7 +74,7 @@ A controlled clock already reaches `CallerFlow`, `DirectRun`, `Attempt` and `Str
 | --- | --- |
 | Every upstream line, 100 ms (earlier draft) | A fixture with 1,024 notifications needs 102 s and fails for the delay alone, so neither proof can be made for it |
 | The first upstream line only | A fixture that ends its input after an early reply is left to chance |
-| **Chosen:** a reply is held until the client's end of input is in the channel, or 100 ms, once for each time new client input was read | The order in the channel decides, not the time. Membership is what the session reports, so a fixture that asserts nothing about a lost reply is found too |
+| **Chosen:** a reply is held until the client's end of input is in the channel, or 100 ms, once for each time new client input was read | The order in the channel decides, not the time. Membership starts from what the session reports, so a fixture that asserts nothing about a lost reply is found too. Tests of a silent upstream report as well and are listed as expected |
 
 ### Expiry of the managed popup (S-21)
 

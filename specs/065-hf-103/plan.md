@@ -113,25 +113,27 @@ On a disposable copy, three edits:
 
 1. `DEFAULT_SHUTDOWN_TIMEOUT` is zero.
 2. In `transport.rs` the client reader raises a flag **after** it has sent the client's end of input into the event channel. The upstream reader holds a reply (a line with an `id` and no `method`) until that flag is raised, for at most 100 ms, and does so once for each time the client reader has read a new frame. It never holds a notification or a server request.
-3. When a session ends at its drain limit with an active or queued request, it appends one line with the number of owed replies to the file that `HF103_OWED` names. It writes nothing to the output or error stream, which some tests compare.
+3. When a session with the default limit ends at it with an active or queued request, it appends one line with the number of owed replies to the file that `HF103_OWED` names. It writes nothing to the output or error stream, which some tests compare.
 
 The event channel keeps its order. So where a fixture ends its input within the hold, the end is handled before the reply, the zero limit has passed at the next receive, and the reply is lost on every run, whatever the scheduler does.
 
-- **A fixture belongs to the family (S-14) when the copy reports an end with owed replies,** also if the fixture asserts nothing about them and passes. Each program runs with one test at a time and a file of its own, so a line names its test. A failure without a report is no member: it is examined and recorded.
-- **Proof 1** for such a fixture is the report, and the failure where the test asserts the replies. **Proof 2** is a pass without a report.
+- **A fixture belongs to the family (S-14) when the copy reports an end with owed replies and the fixture's upstream sends them, or would send them if the session went on,** also if the fixture asserts nothing about them and passes.
+- **Expected reports.** Where the upstream never answers on purpose, an end with an owed reply is what the test is about. Such a test is no member, gets no held client and keeps its early end of input. By reading there is one with the default limit: the child process part of `pending_request_observes_cancellation_and_client_eof_on_silent_upstream` (I-18), whose upstream reads one line and then sleeps. It reports before and after its own repair and passes both times. A further test joins this list only if the record quotes the lines of its upstream that show it. The `session_tests` cases with a silent upstream set their own limits and do not report.
+- Each program runs with one test at a time and a file of its own, so a line names its test. A failure without a report is no member: it is examined and recorded.
+- **Proof 1** for such a fixture is the report, and the failure where the test asserts the replies. **Proof 2** is a pass without a report. An expected report belongs to neither.
 - A fixture that keeps its input open waits at most 100 ms for each frame that it sends, not for each upstream line.
 
 | Test with many upstream lines | Expected |
 | --- | --- |
 | `full_waiting_queue_with_interleaved_upstream_notifications_does_not_reparse_quadratically` | Reported, and repaired: it closes its input with 1,024 requests owed. Its 1,024 notifications are not held, so its 5 s limit on them is not touched and stays. It then reads and counts the 1,024 replies before it closes its input |
 | `round8_eof_behind_64_notifications_…` (I-19) | Passes and is not reported. One reply is held for 100 ms against waits of 2 s, its notifications are not held, and its session ends with `UpstreamEof`. No member |
-| `a_new_proxy_waits_500_ms_for_owed_replies` ([below](#the-default-drain-limit)) | Fails, because it owns the default that this schedule sets to zero. It is the only failure that is expected on the delivered tree |
+| `a_new_proxy_waits_500_ms_for_owed_replies` ([below](#the-default-drain-limit)) | Fails, because it owns the default that this schedule sets to zero. It is the only failure that is expected on the delivered tree. The only reports there are the expected ones |
 
 Schedule E finds the family that takes the default limit and is the old-fails, new-passes proof for it. It does not reach a fixture that sets its own limit with `with_shutdown_timeout`; each of those is listed in the search findings (S-11, S-20, and the kept rows). The brief's 700 ms delayed final reply is also run for I-15 to I-17.
 
 ### The default drain limit
 
-After the repair no fixture meets an early end of input by accident, and the dedicated EOF tests set limits of their own. So nothing would fail if the product's default of 500 ms were removed. `session_tests.rs` gets one case, `a_new_proxy_waits_500_ms_for_owed_replies`: a proxy from `McpProxy::new` holds a shutdown limit of exactly `Duration::from_millis(500)`, written as a number and not as the constant. Guard: the default set to zero. What the limit does stays with the dedicated tests. Owner P4 (FR-010, FR-016).
+After the repair no fixture meets an early end of input by accident, and the dedicated EOF tests set limits of their own, or, as I-18, pass with any limit below 5 s, zero included. So nothing would fail if the product's default of 500 ms were removed. `session_tests.rs` gets one case, `a_new_proxy_waits_500_ms_for_owed_replies`: a proxy from `McpProxy::new` holds a shutdown limit of exactly `Duration::from_millis(500)`, written as a number and not as the constant. Guard: the default set to zero. What the limit does stays with the dedicated tests. Owner P4 (FR-010, FR-016).
 
 ### The managed popup's expiry (S-21)
 
@@ -139,8 +141,8 @@ After the repair no fixture meets an early end of input by accident, and the ded
 
 | Test | Asserts | Guard removal it must fail under |
 | --- | --- | --- |
-| Real program, same name and file, started without waiting for the question | Exit 143, empty stderr, no `result.txt` and no `confirmed.v1`, for each bound, and the end within `AMPLE_MS / 3` while the other bound stands at `AMPLE_MS`. These hold wherever the budget ends: before the claim, before the question or at it | `dispatch` ignores the relative timeout, then the attempt deadline. Each fails its own row on the elapsed limit |
-| New `tmux_managed_expiry_at_the_question_restores_and_leaves_nothing`, `tmux_expiry_tests.rs` | All three roles on one frozen clock and a disposable terminal. The clock moves to the limit after the question was read from the terminal. Status 143 without a diagnostic, no proposal and no role entry, state `Z`, the terminal settings as before, and a registration of 21 bytes | `withheld` maps `TimedOut` to a cancellation; separately, the foreground leaves its role entries |
+| Real program, same name and file, started without waiting for the question | Exit 143, empty stderr, no `result.txt` and no `confirmed.v1`, for each bound, and the end within `AMPLE_MS / 3` while the other bound stands at `AMPLE_MS`. These hold wherever the budget ends: before the claim, before the question or at it | `dispatch` ignores the relative timeout: its row fails on the elapsed limit. Separately, `dispatch` ignores the attempt deadline: its row fails on the exit status, because recovery refuses a limit behind that deadline (`Prelude::decode`) and the program ends with status 1 and a diagnostic |
+| New `tmux_managed_expiry_at_the_question_restores_and_leaves_nothing`, `tmux_expiry_tests.rs` | All three roles on one frozen clock and a disposable terminal. The clock moves to the limit after the question was read from the terminal. Status 143 without a diagnostic, no proposal and no role entry, state `Z`, the terminal settings as before, and a registration of 21 bytes | `RoleFailure::status` gives an expiry the status 1; separately, the foreground leaves its role entries. An expiry that `withheld` reports as a cancellation is not reached here, because every role finds the limit itself; the unit case in `main.rs` owns that |
 
 The second one takes over the last section of `tmux_timely_cancellation_is_not_expiry` in `tmux_exec_tests.rs`, which holds this case without the settings and the registration. The section moves and runs once, and that file (1,998 lines) shrinks.
 
@@ -148,7 +150,7 @@ The same file has three starts without a confirmed admission (state `W` or a clo
 
 - **`W` with 400 ms** stays as it is. The deadline must pass, and the status, the state and the missing registration are the same at whatever step it passes.
 - **`W` with 2,000 ms, then closed by the caller,** must start and acknowledge before its deadline. It misses rule (a) by its threshold only and has the same cause, so it is repaired. It moves to `tmux_expiry_tests.rs` as `tmux_waiting_job_acknowledges_a_late_refusal`: the clock is frozen; the fixture writes `X` under the state lock only after the job has taken 20 further clock samples while the state is still `W`; status 1 with the registration refusal, state `Y`, no entry left, the settings as before, and a registration of 21 bytes. Guard: the refusal is not acknowledged. That the real program acknowledges a refusal stays asserted by the first two starts of the same test, whose attempts are closed before it starts.
-- **Schedule** for both: a 3 s sleep at the start of the program, and for the new cases before the foreground claims.
+- **Schedule.** The program starts its other roles from the same executable, so the delay must not reach them: a 3 s sleep in `dispatch` for the foreground role alone, after its limit is taken and before `run_foreground`. Both rows of the old expiry test then fail on the question that never comes, and the old 2,000 ms start fails with status 143 in place of 1. The new real-program rows end after about 3 s, within their limit of 5 s. For the cases on the frozen clock the same sleep stands before the call of the foreground.
 
 **For review (FR-016):** both moves keep the assertions as exact as before, in tests that control their premise.
 
