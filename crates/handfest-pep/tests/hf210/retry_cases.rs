@@ -324,6 +324,7 @@ fn a_claim_that_cannot_be_made_sends_nothing() {
     assert_eq!(world.recorded(), (1, 1, vec![1]));
 }
 
+/// Makes the syncs of `dir` fail with mode 0300. This has no effect for a superuser.
 fn set_mode(dir: &Path, mode: u32) {
     fs::set_permissions(dir, Permissions::from_mode(mode)).unwrap();
 }
@@ -357,7 +358,8 @@ fn an_intent_that_is_not_durable_is_not_sent() {
     assert_eq!(provider.calls.len(), 1);
 }
 
-/// A claim that is not durable sends nothing, and it stands, so no later attempt sends either.
+/// A claim that is not durable sends nothing. While the outbox keeps it, no later attempt sends
+/// either.
 #[test]
 fn a_claim_that_is_not_durable_is_not_sent() {
     let (world, mut provider) = (World::new(), FakeProvider::accepting());
