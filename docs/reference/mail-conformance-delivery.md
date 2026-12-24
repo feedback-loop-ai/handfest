@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Eight independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63` and `b4ac85cd`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Nine independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd` and `705c33ab`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -261,6 +261,12 @@ Eight independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68
 | No term spanned two asked fields, so a server that joins the values before it searches passed | `search.other-parts` |
 | No request was refused before the gates after the clock had moved, so a server that dates every such record alike passed | `deny.later` |
 | A revocation during the observation was tested with an event only | `revoke.observation-read` and `revoke.observation-list` |
+| Every registration that a revocation, a passed window or a used-up limit ended was a subscription, so a server that gives a waiting caller its notice at the next tick, and so tells it that mail arrived, passed | `notice.calls.wait-quiet`, `notice.calls.wait-busy` and the same two for a revocation and for a window |
+| All hidden mail arrived at the moment of a registration, so a server that starts the time of a notice again when mail arrives passed | `notice.arrivals` |
+| The check of a sender was only ever `pass` or `fail`, so a server that takes every other word for `pass` passed | `fact.dmarc` |
+| One address outside ASCII was tested, so a server that turns full-width letters, an ideographic full stop, a character without width or the Kelvin sign into ASCII passed | `id.look-alikes` |
+| Four stated rules had no case: a term is no pattern and is not trimmed, a short body is its own preview, and a sender domain keeps its capitals | `search.code`, `read.preview` and `fact.sender-domain` |
+| No case had a grant that does not verify while the ledger fails, so a server that answers `refused` and reports nothing passed | Two more steps in `deny.ledger-fault` and two in `wait.ledger-fault` |
 | **No two callers waited for different parts when one message arrived**, so a server that sends each of them the text of the first passed. Waits for headers and for a body were only ever refused | `push.parts` and `wait.parts` |
 | **Every served code was in capitals and began with `QZ`**, so a server that takes the usual code of digits for no code, or that changes its letters, passed | `code.kinds` |
 | No sender had a subdomain, a longer name with the same ending or a second at sign, so a server that cuts the domain short passed | `fact.sender-domain`, and the format page says which at sign counts |
@@ -271,7 +277,7 @@ Eight independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 130 cases with 837 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 139 cases with 921 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 
