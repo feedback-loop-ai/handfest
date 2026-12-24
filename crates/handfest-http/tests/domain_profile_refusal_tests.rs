@@ -2,13 +2,9 @@
 
 use std::cell::Cell;
 use std::fs;
-use std::io::Read;
-use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::thread;
-use std::time::{Duration, Instant};
 
 use handfest_anchors::{verify_chain, SignedMandate};
 use handfest_core::ast::parse_rfc3339_utc;
@@ -23,6 +19,10 @@ use serde_json::{json, Value};
 mod profiled_chains;
 #[path = "../../handfest-pep/tests/common/profiled_trust.rs"]
 mod profiled_trust;
+#[path = "support/server.rs"]
+mod server;
+
+use server::{launch, Launch, HANG};
 
 /// Answers every forwarded request and counts them.
 struct Counting(Rc<Cell<usize>>);
@@ -91,9 +91,6 @@ fn no_proxy_is_built_on_a_chain_with_a_profiled_hop() {
 
 /// Starts the binary and waits until it exits, with its diagnostic, or listens, which is `None`.
 fn start(dir: &Path, chain: &[SignedMandate], owner: Option<u8>) -> Option<String> {
-    let free = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = free.local_addr().unwrap();
-    drop(free);
     fs::write(dir.join("policy.json"), policy()).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_handfest-http"));
     command.current_dir(dir).arg("--chain");
@@ -103,36 +100,28 @@ fn start(dir: &Path, chain: &[SignedMandate], owner: Option<u8>) -> Option<Strin
         command.arg(name);
     }
     let actor = profiled_chains::key(3).key_id().to_string();
-    let mut child = command
-        .args(["--bind", &address.to_string(), "--actor-key", &actor])
+    command
+        .args(["--actor-key", &actor])
         .args(["--ledger", "ledger.sqlite", "--policy-map", "policy.json"])
         .args(["--now", profiled_chains::NOW])
         .args(profiled_trust::options(dir, owner))
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let exited = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break Some(status);
+        .stderr(Stdio::piped());
+    match launch(&mut command, HANG, |_| ()) {
+        Launch::Listening { server, .. } => {
+            server.stopped();
+            None
         }
-        if TcpStream::connect(address).is_ok() {
-            break None;
+        Launch::Exited(output) => {
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.code(), Some(1), "{stderr}");
+            Some(stderr)
         }
-        assert!(Instant::now() < deadline, "neither exited nor listening");
-        thread::sleep(Duration::from_millis(5));
-    };
-    if exited.is_none() {
-        child.kill().unwrap();
-        child.wait().unwrap();
+        Launch::Expired { stderr } => panic!(
+            "neither exited nor listening: {}",
+            String::from_utf8_lossy(&stderr)
+        ),
     }
-    let mut stderr = String::new();
-    child.stderr.unwrap().read_to_string(&mut stderr).unwrap();
-    exited.map(|status| {
-        assert_eq!(status.code(), Some(1), "{stderr}");
-        stderr
-    })
 }
 
 #[test]
