@@ -986,8 +986,11 @@ fn hf206_a_page_is_held_to_limits_over_a_period() {
     ] {
         assert_refused(what, &case.denial(), code, reason);
     }
+}
 
-    // A field under a lifetime limit and one over a period is held to both and charged once.
+/// A field under a lifetime limit and one over a period is held to both and charged once.
+#[test]
+fn hf206_a_field_under_both_kinds_of_sum_limit_is_charged_once() {
     let limits = "LIMIT 9.0 USD sum(message.cost)\n  AND 7.0 USD sum(message.cost) in any 1 day";
     let case = Listing::new(&[&grant(limits)], numbered(4));
     let used = |lifetime: &str, period: &str| {
@@ -1012,8 +1015,11 @@ fn hf206_a_page_is_held_to_limits_over_a_period() {
     ] {
         assert_refused(what, &case.denial(), 28, "profile_sum_exceeded");
     }
+}
 
-    // The field of such a sum must agree between the actions of a row, as for a lifetime sum.
+/// The field of a sum over a period must agree between the actions of a row, as for a lifetime sum.
+#[test]
+fn hf206_a_field_summed_over_a_period_must_agree_between_actions() {
     let odd = Mail::new("a", "1").with(DATE, COST, dec("0.0"));
     let limit = grant("LIMIT 9.0 USD sum(message.cost) in any 1 hour");
     let mut case = Listing::new(&[&limit], vec![odd]);
