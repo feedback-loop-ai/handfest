@@ -26,7 +26,7 @@ Every result was observed by the implementer on 23 and 24 December 2026 with syn
 | SC-010 | Met | `upgrade_tests.rs` in both places, among them `hf207_upgrade_that_lost_a_race_is_already_upgraded`, `hf207_upgrade_authenticates_a_revocation_that_came_after_the_first_checks` and `hf207_refused_upgrade_of_a_write_ahead_log_changes_nothing`, `upgrade_cli_tests.rs`, `scripts/check-hf207-prior-program.py` |
 | SC-011 | Met | `hf207_values_without_an_identity_are_those_of_the_base`, `hf207_values_on_an_upgraded_ledger_are_those_of_the_base`, `identified_receipt_has_the_bytes_of_an_unidentified_one` |
 | SC-012 | Met | `hf207_choice_is_that_of_a_selection`, `hf207_witnessed_call_checkpoints_a_permit_only`, `hf207_witnessed_call_keeps_its_checkpoint_in_memory`, `hf207_entry_point_gives_the_record_of_the_ledger`, `hf207_profiled_chain_is_refused` |
-| SC-013, SC-016 | Met | `scripts/check-hf207-documents.py` with `--self-test`: 67 statements, 4 sizes and 7 columns, each removed from a copy |
+| SC-013, SC-016 | Met | `scripts/check-hf207-documents.py` with `--self-test`: 68 statements, 4 sizes and 7 columns, each removed from a copy |
 | SC-014 | Met | [Gates](#gates) and [coverage](#coverage-of-changed-code) |
 | SC-015, SC-017 | Met | `hf207_lost_identity_record_refuses_every_operation` |
 | SC-018 | Met | `identified_call_reads_its_clock_after_the_lookup`, `no_judgment_reads_no_clock`, `entry_points_leave_the_clock_to_the_ledger` |
@@ -233,9 +233,33 @@ SC-013 and SC-016 have no row: the self-test of the document check removes each 
 | SC-018 | `5f87538` | The check entry point reads first (`sc018-entry-check`) | `-p handfest-pep --test operation_tests` | `entry_points_leave_the_clock_to_the_ledger` | `operation_tests.rs:141` |
 | SC-018 | `5f87538` | Read on a replay (`sc018-reading-on-replay`) | `-p handfest-ledger --lib write::operation` | `no_judgment_reads_no_clock` | `write_operation_tests.rs:320` |
 
+## Joined with the stories before it
+
+The story was joined with HF-203, HF-206, HF-208 and HF-212. Its results, gates and guard removals above are those of the story alone, at the named revisions. This was settled in the join:
+
+| Story | Settled |
+| --- | --- |
+| HF-203 | One function, `append_and_charge_under`, appends and charges for every decision and takes the entry hash. One public `TrustBinding::tenant()`. The gate takes no identity, and it decides on an upgraded ledger as on any other (`hf206_the_gate_holds_a_limit_over_a_period`) |
+| HF-206 | An identified call and a fresh check count each period at their one reading of the clock. The recorded permit takes up no period in its own fresh check, but it stays in the totals that are compared with the counters. Later operations that filled the period refuse the check |
+| HF-208 | A check of waits reads the stored revocations of an upgraded ledger |
+| HF-212 | Replay reads an upgraded ledger. It reports an identified call as `no_record`, because nothing captures one |
+
+A review found four gaps, which are closed here: no test held the check to the recorded chain where another one was offered, none replayed on a ledger with version 1 history, the CLI reference named an upgrade as the way out of write-ahead-log mode, and a difference without an exact value was reported as a counter below its charge.
+
+Each of these removals was made on its own copy of the joined tree, and the named test failed. Without an edit, the same copy passed.
+
+| Removed | Failing test |
+| --- | --- |
+| Judge the first offered chain instead of the recorded one | `hf207_check_judges_the_recorded_chain` |
+| Positions without the version 1 history | `hf207_read_needs_the_upgraded_layout` |
+| Load no usage of periods for the call | `hf207_period_counts_every_operation_but_its_own` |
+| Load no usage of periods for the check | the same |
+| Count the operation's own charge in its period | the same |
+| Leave the recorded permit out of the totals | the same |
+
 ## Rechecks with other stories
 
-HF-203 was read at `12d1066` and HF-212 at `ee1a8c8`. Neither was merged, no code of theirs is copied, and no ref of HF-206 or HF-911 existed. Every row is open. Check it on the tree that holds both changes, whichever merges first. The places to repeat are the guard rows of the criterion that a change touches, `scripts/check-hf207-documents.py` and `scripts/check-hf207-prior-program.py`.
+These rows were written before any of the stories was joined. Those of HF-203, HF-206, HF-208 and HF-212 are settled above.
 
 | Story | Recheck |
 | --- | --- |

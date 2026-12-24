@@ -156,7 +156,7 @@ pub struct GateInputs<'a> {
     pub prev_receipt_hash: Option<MandateId>,
 }
 
-/// Why a trust policy refused a request that the grant chain permits.
+/// Why a trust policy refused a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrustCause {
     /// No rule covers this tenant, resource and action.
@@ -238,24 +238,32 @@ impl TrustBinding {
     /// [`TrustDenial`] text.
     #[must_use]
     pub fn authorize(&self, inputs: GateInputs<'_>) -> TrustRuling {
-        let (verdict, receipt, denial) = authorize_v2_admitting(inputs, || {
-            self.admit_resource(
-                inputs.chain,
-                &inputs.request.action,
-                &inputs.request.resource_kind,
-                &inputs.request.resource_id,
-            )
-            .map_err(|cause| TrustDenial {
-                policy: self.policy.id,
-                tenant: self.tenant.clone(),
-                cause,
-            })
-        });
+        let (verdict, receipt, denial) =
+            authorize_v2_admitting(inputs, || self.admit(inputs.chain, inputs.request));
         TrustRuling {
             verdict,
             receipt,
             denial,
         }
+    }
+
+    /// Rules on `request` by this policy alone. `chain` must not be empty.
+    pub(crate) fn admit(
+        &self,
+        chain: &[VerifiedMandate],
+        request: &ActionRequest,
+    ) -> Result<(), TrustDenial> {
+        self.admit_resource(
+            chain,
+            &request.action,
+            &request.resource_kind,
+            &request.resource_id,
+        )
+        .map_err(|cause| TrustDenial {
+            policy: self.policy.id,
+            tenant: self.tenant.clone(),
+            cause,
+        })
     }
 
     /// Returns `true` when this policy is certain to refuse `action` on every resource of

@@ -36,7 +36,8 @@ class Statement(NamedTuple):
 STATEMENTS = [
     # FR-016: the answer to issue 20.
     Statement(GUIDE, "supported use", "**Deciding is supported.** A server may link `handfest-core` and `handfest-pep` and be the source of the facts that decide a request."),
-    Statement(GUIDE, "limit of that use", "**Enforcing a profiled grant is not supported yet.** The decision call records no receipt, charges no quota and does not hold the resource still"),
+    Statement(GUIDE, "limit of that use", "**The decision call alone enforces nothing.** `decide_profiled` records no receipt, charges no quota and does not hold the resource still"),
+    Statement(GUIDE, "way to enforce", "**Enforcement goes through the resource gate.**"),
     Statement(GUIDE, "shipped commands refuse", "**The shipped commands refuse profiled grants.** `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest request` and `handfest-approver` have no profile definitions and refuse such a chain."),
     Statement(GUIDE, "way from envelopes", "`verify_profiled_mandate_chain` makes the same signature and post-verification checks as the loader of the enforcement points."),
     Statement(GUIDE, "no source asked", "If one fails, it returns that refusal and does not ask your source."),

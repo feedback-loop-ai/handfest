@@ -19,6 +19,7 @@ use crate::log_files::faults::{self, Step};
 use crate::quotas::load_quota_snapshot;
 use crate::revocations::load_authenticated_revocations;
 use crate::schema::LedgerLayout;
+use crate::window::load_window_usage;
 use crate::{
     resolve_pre_gate_denial_reason, AtomicSelectRequest, CommitOutcome, LedgerError,
     LoadChainHashes, RevocationAuthenticator, SelectError, SelectionLedger, SqliteLedger,
@@ -65,7 +66,11 @@ impl<A: RevocationAuthenticator> TransactionalSelectionLedger for SqliteLedger<A
                 let tip = load_tip(tx)?;
                 let usage = if eval.request.actor_key == *set.actor_key() {
                     let ids = set.candidates().iter().flat_map(|one| one.chain_ids());
-                    load_quota_snapshot(tx, &ids.copied().collect::<Vec<MandateId>>())?
+                    let ids: Vec<MandateId> = ids.copied().collect();
+                    let mut usage = load_quota_snapshot(tx, &ids)?;
+                    let chains = set.candidates().iter().map(|one| one.chain());
+                    load_window_usage(tx, chains, eval.now, &mut usage)?;
+                    usage
                 } else {
                     QuotaSnapshot::new()
                 };

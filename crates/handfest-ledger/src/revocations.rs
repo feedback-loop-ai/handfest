@@ -292,13 +292,24 @@ fn load_latest_revocation_hash(tx: &Transaction<'_>) -> Result<Option<MandateId>
 /// Loads every stored revocation of `layout` inside `tx`, authenticates each one with
 /// `authenticator` and returns the snapshot that the same transaction decides on.
 ///
-/// This is the only ledger function that builds a [`RevocationSnapshot`] from stored rows. All
-/// rows pass their structural checks before the first is authenticated.
+/// It reads through [`load_authenticated_records`].
 pub(crate) fn load_authenticated_revocations<A: RevocationAuthenticator>(
     tx: &Transaction<'_>,
     layout: LedgerLayout,
     authenticator: &A,
 ) -> Result<RevocationSnapshot, LedgerError> {
+    load_authenticated_records(tx, layout, authenticator).map(|(snapshot, _)| snapshot)
+}
+
+/// [`load_authenticated_revocations`] with the records that it authenticated, in ledger order.
+///
+/// This is the only ledger function that builds a [`RevocationSnapshot`] from stored rows. All
+/// rows pass their structural checks before the first is authenticated.
+pub(crate) fn load_authenticated_records<A: RevocationAuthenticator>(
+    tx: &Transaction<'_>,
+    layout: LedgerLayout,
+    authenticator: &A,
+) -> Result<(RevocationSnapshot, Vec<StoredRevocation>), LedgerError> {
     let stored = verify_and_load_revocations(tx, layout)?.stored;
     let mut snapshot = RevocationSnapshot::new();
     for (seq, authenticated) in (1u64..).zip(authenticate_records(&stored, authenticator)?) {
@@ -306,7 +317,7 @@ pub(crate) fn load_authenticated_revocations<A: RevocationAuthenticator>(
             .insert(authenticated)
             .map_err(|err| invalid_proof_binding(seq, &err))?;
     }
-    Ok(snapshot)
+    Ok((snapshot, stored))
 }
 
 /// Authenticates `stored`, a complete structural read, in sequence. The first record that fails

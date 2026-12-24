@@ -24,6 +24,7 @@ pub mod revocation;
 pub mod revocation_auth;
 pub mod select;
 pub mod trust;
+pub mod window;
 
 use alloc::string::String;
 

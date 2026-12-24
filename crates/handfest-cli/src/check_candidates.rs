@@ -128,7 +128,7 @@ pub(super) fn cmd_check_candidates(
 }
 
 fn check_candidates(args: &CheckArgs, files: &CandidateFiles) -> Result<ExitCode, CheckStop> {
-    let inputs = resolve_check_inputs(args)?;
+    let inputs = resolve_check_inputs(args, None)?;
     let set = load_candidates(files, &inputs).map_err(|fault| fault.message(files))?;
     let extra_revocations = load_and_verify_revocations(&args.revocations)?;
     let ledger = open_check_ledger(args)?;
@@ -197,7 +197,7 @@ fn select_on<L: SelectionLedger>(
     inputs: &CheckInputs,
     extra_revocations: &RevocationSnapshot,
 ) -> Result<Selection, SelectError> {
-    let trust = match &inputs.trust {
+    let trust = match &inputs.trust.mode {
         TrustMode::Unpinned => None,
         TrustMode::Pinned(binding) => Some(binding),
     };
@@ -231,7 +231,7 @@ fn refused_json(refused: &RefusedCandidate) -> Value {
 mod tests {
     use handfest_anchors::Ed25519Keypair;
     use handfest_core::gate::{ActionRequest, VerifiedFacts};
-    use handfest_pep::TrustFlags;
+    use handfest_pep::{resolve_trust_inputs, TrustFlags};
 
     use super::super::CheckSource;
     use super::*;
@@ -269,7 +269,12 @@ mod tests {
         });
         let set = CandidateSet::new(actor_key.clone(), chains.to_vec()).unwrap();
         let inputs = CheckInputs {
-            trust: TrustMode::Unpinned,
+            trust: resolve_trust_inputs(&TrustFlags {
+                unpinned: true,
+                ..TrustFlags::default()
+            })
+            .unwrap(),
+            records: None,
             now: i64::MAX,
             request: ActionRequest {
                 actor_key,

@@ -3,7 +3,7 @@
 This directory contains the native Linux and macOS packaging definitions, signed repository builders, and release automation helpers for **Handfest** (`feedback-loop-ai/handfest`).
 
 Every package installs all five Handfest binaries:
-- `handfest` — mandate CLI (`init`, `fmt`, `keygen`, `keyid`, `sign`, `request`, `revoke`, `preview-revocation`, `verify`, `profile-preflight`, `check`, `audit`, `transition-ledger`, `upgrade-ledger`, `repair-checkpoint`)
+- `handfest` — mandate CLI (`init`, `fmt`, `keygen`, `keyid`, `sign`, `request`, `revoke`, `preview-revocation`, `verify`, `profile-preflight`, `check`, `audit`, `transition-ledger`, `upgrade-ledger`, `repair-checkpoint`, `replay`)
 - `handfest-approver` — out-of-band WYSIWYS signing daemon
 - `handfest-mcp` — deterministic MCP stdio Policy Enforcement Point (PEP)
 - `handfest-exec` — deterministic command-execution PEP

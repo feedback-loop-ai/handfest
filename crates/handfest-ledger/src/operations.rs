@@ -390,7 +390,8 @@ pub trait OperationLedger: ReceiptLedger {
     /// `call` holds the inputs of the identified call, with the current revocations and policy, and
     /// `recorded` is the permit that the host holds. In the same kind of transaction as the call,
     /// and after the same checks, only the recorded chain is judged, with usage less the
-    /// operation's own charge, so quota that is used up refuses nothing. Nothing is written. On a
+    /// operation's own charge, so a lifetime limit that is used up refuses nothing. A limit over a
+    /// period that later operations have filled does. Nothing is written. On a
     /// witnessed ledger everything that refuses a write refuses this first.
     fn fresh_authority(
         &mut self,

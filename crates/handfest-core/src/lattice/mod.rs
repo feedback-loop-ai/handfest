@@ -271,36 +271,26 @@ fn check_predicates(parent: &HandfestAst, child: &HandfestAst) -> Result<(), Nar
 
 fn check_quotas(parent: &HandfestAst, child: &HandfestAst) -> Result<(), NarrowError> {
     for q in parent.limits().iter().chain(child.limits().iter()) {
-        if let Quota::Sum { max, field, .. } = q {
-            if max.is_negative() {
+        match q {
+            Quota::Sum { max, field, .. } | Quota::WindowSum { max, field, .. }
+                if max.is_negative() =>
+            {
                 return Err(NarrowError::InvalidQuota {
                     detail: format!("negative sum limit on '{field}'"),
                 });
             }
+            Quota::Sum { .. }
+            | Quota::WindowSum { .. }
+            | Quota::Calls(_)
+            | Quota::WindowCalls { .. } => {}
         }
     }
 
     for p_quota in parent.limits() {
-        let implied = match p_quota {
-            Quota::Calls(p_max) => child
-                .limits()
-                .iter()
-                .any(|c| matches!(c, Quota::Calls(c_max) if c_max <= p_max)),
-            Quota::Sum {
-                max: p_max,
-                unit: p_unit,
-                field: p_field,
-            } => child.limits().iter().any(|c| {
-                matches!(
-                    c,
-                    Quota::Sum {
-                        max: c_max,
-                        unit: c_unit,
-                        field: c_field,
-                    } if c_unit == p_unit && c_field == p_field && c_max <= p_max
-                )
-            }),
-        };
+        let implied = child
+            .limits()
+            .iter()
+            .any(|c_quota| implies(c_quota, p_quota));
         if !implied {
             return Err(NarrowError::QuotaWidening {
                 quota: p_quota.clone(),
@@ -308,4 +298,60 @@ fn check_quotas(parent: &HandfestAst, child: &HandfestAst) -> Result<(), NarrowE
         }
     }
     Ok(())
+}
+
+/// Whether everything that `child` allows is also within `parent`.
+///
+/// A window never bounds a use over unlimited time. Between windows, `child` can be used in full as
+/// often as separate windows of it start inside one window of `parent`. A product that cannot be
+/// represented proves nothing.
+fn implies(child: &Quota, parent: &Quota) -> bool {
+    match (parent, child) {
+        (Quota::Calls(p_max), Quota::Calls(c_max)) => c_max <= p_max,
+        (Quota::WindowCalls { max: p_max, .. }, Quota::Calls(c_max)) => *c_max <= p_max.get(),
+        (
+            Quota::WindowCalls {
+                window: p_window,
+                max: p_max,
+            },
+            Quota::WindowCalls {
+                window: c_window,
+                max: c_max,
+            },
+        ) => c_max
+            .get()
+            .checked_mul(c_window.starts_within(*p_window))
+            .is_some_and(|burst| burst <= p_max.get()),
+        (
+            Quota::Sum { max: p_max, .. } | Quota::WindowSum { max: p_max, .. },
+            Quota::Sum { max: c_max, .. },
+        ) => child.sum_key() == parent.sum_key() && c_max <= p_max,
+        (
+            Quota::WindowSum {
+                window: p_window,
+                max: p_max,
+                ..
+            },
+            Quota::WindowSum {
+                window: c_window,
+                max: c_max,
+                ..
+            },
+        ) => {
+            child.sum_key() == parent.sum_key()
+                && c_max
+                    .checked_mul_u64(c_window.starts_within(*p_window))
+                    .is_some_and(|burst| burst <= *p_max)
+        }
+        (Quota::Calls(_), Quota::WindowCalls { .. })
+        | (Quota::Sum { .. }, Quota::WindowSum { .. })
+        | (
+            Quota::Calls(_) | Quota::WindowCalls { .. },
+            Quota::Sum { .. } | Quota::WindowSum { .. },
+        )
+        | (
+            Quota::Sum { .. } | Quota::WindowSum { .. },
+            Quota::Calls(_) | Quota::WindowCalls { .. },
+        ) => false,
+    }
 }

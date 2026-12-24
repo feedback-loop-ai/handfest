@@ -364,7 +364,19 @@ fn hf207_read_needs_the_upgraded_layout() {
     let v1_records = audited(&site.ledger).unwrap().verified_receipts as u64 - 1;
     assert!(v1_records > 0, "{earlier:?}");
     assert_eq!(record.position(), v1_records + 1);
-    assert_eq!(find(&site).unwrap(), Some(record));
+    assert_eq!(find(&site).unwrap().as_ref(), Some(&record));
+
+    // A replay and a check give the same position.
+    let replayed = send(&mut site.plain(), "order-1", PERMIT).unwrap();
+    assert!(
+        matches!(&replayed, Authorization::Replayed(found) if *found == record),
+        "{replayed:?}"
+    );
+    let mut ledger = site.plain();
+    let fresh = lend("order-1", PERMIT, |call| {
+        ledger.fresh_authority(call, &record, &|| NOW)
+    });
+    assert_eq!(fresh.unwrap().record(), &record);
 }
 
 /// One identity record is lost while its entry and its charge are kept. No operation is decided,

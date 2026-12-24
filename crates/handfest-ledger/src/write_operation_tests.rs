@@ -42,6 +42,7 @@ struct Ask {
     chains: Vec<Chain>,
     actor: &'static str,
     resource: &'static str,
+    usd: &'static str,
     extra: RevocationSnapshot,
 }
 
@@ -52,6 +53,7 @@ impl Ask {
             chains: chains.to_vec(),
             actor: LEAF,
             resource: "ops-main",
+            usd: "20.0",
             extra: RevocationSnapshot::new(),
         }
     }
@@ -71,7 +73,7 @@ impl Ask {
             payload: Payload::Absent,
             candidates: &CandidateSet::new(key(LEAF), self.chains.clone()).unwrap(),
             request: &request,
-            facts: &amounts("20.0", "1.0"),
+            facts: &amounts(self.usd, "1.0"),
             extra_revocations: &self.extra,
             trust: None,
         })
@@ -507,6 +509,59 @@ fn hf207_charge_above_its_counter_is_an_accounting_error() {
         let refused = remove_charges(&mut below, charges);
         assert!(
             matches!(&refused, Err(LedgerError::QuotaAccounting(text)) if text.contains("below a recorded charge")),
+            "{refused:?}"
+        );
+    }
+
+    // The counter is far above the charge, but the difference has no exact value.
+    let half = ask
+        .clone()
+        .with(|ask| (ask.identity, ask.usd) = ("half", "0.5"));
+    let held = half.permitted(&mut site.plain());
+    let mut huge = usage(3, "50.5");
+    let id = ask.chains[0][0].ast.mandate_id();
+    let most = Decimal::new(i128::MAX, 0).unwrap();
+    huge.set_sum(id, "USD", "resource.amount", most);
+    let refused = remove_charges(&mut huge, held.receipt().charges());
+    assert!(
+        matches!(&refused, Err(LedgerError::QuotaAccounting(text)) if text.contains("has no exact value")),
+        "{refused:?}"
+    );
+}
+
+/// The check judges the chain that was charged, whichever place it has among those offered, though
+/// another one would permit by now.
+#[test]
+fn hf207_check_judges_the_recorded_chain() {
+    let site = upgraded();
+    let chains = several();
+    let without = |chain: &Chain| {
+        let target = RevocationTarget::Mandate(chain[0].ast.mandate_id());
+        let mut extra = RevocationSnapshot::new();
+        extra.insert(revocation_of(target, NOW)).unwrap();
+        extra
+    };
+    for (identity, recorded, other) in [("one", 0, 1), ("two", 1, 0)] {
+        let ask = Ask::new(identity, &chains);
+        let other_revoked = ask.clone().with(|ask| ask.extra = without(&chains[other]));
+        let held = other_revoked.permitted(&mut site.plain());
+        let charged = chains[recorded][0].ast.mandate_id();
+        assert_eq!(held.receipt().chain_ids(), [charged].as_slice());
+
+        for still_good in [&other_revoked, &ask] {
+            let checked = still_good.check(&mut site.plain(), &held, &|| EARLY);
+            checked.unwrap();
+        }
+        let recorded_revoked = ask.with(|ask| ask.extra = without(&chains[recorded]));
+        let refused = recorded_revoked.check(&mut site.plain(), &held, &|| EARLY);
+        assert!(
+            matches!(
+                &refused,
+                Err(FreshAuthorityError::Refused {
+                    code: RefusalCode::RevokedMandate,
+                    ..
+                })
+            ),
             "{refused:?}"
         );
     }

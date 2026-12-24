@@ -1,0 +1,53 @@
+{
+  "feature": "081-hf-208",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "ARCHITECTURE.md",
+        "specs/architecture.md",
+        "crates/handfest-core/src/gate/resource.rs",
+        "crates/handfest-ledger/src/lib.rs",
+        "crates/handfest-ledger/src/resource.rs",
+        "crates/handfest-ledger/src/revocation_read.rs",
+        "crates/handfest-ledger/tests/revocation_read_tests.rs",
+        "crates/handfest-pep/src/lib.rs",
+        "crates/handfest-pep/src/resource.rs",
+        "crates/handfest-pep/src/facts.rs",
+        "crates/handfest-pep/src/wait/mod.rs",
+        "crates/handfest-pep/src/wait/attempt.rs",
+        "crates/handfest-pep/src/wait/confirm.rs",
+        "crates/handfest-pep/src/wait/check.rs",
+        "crates/handfest-pep/src/wait/table.rs",
+        "crates/handfest-pep/src/wait/time.rs",
+        "crates/handfest-pep/src/wait/source.rs",
+        "crates/handfest-pep/src/wait/limits.rs",
+        "crates/handfest-pep/src/wait/outcome.rs",
+        "crates/handfest-pep/tests/common/wait_gate.rs",
+        "crates/handfest-pep/tests/wait_gate_delivery_tests.rs",
+        "crates/handfest-pep/tests/wait_gate_revocation_tests.rs",
+        "crates/handfest-pep/tests/wait_gate_check_tests.rs",
+        "crates/handfest-pep/tests/wait_gate_outage_tests.rs",
+        "crates/handfest-pep/tests/wait_gate_handoff_tests.rs",
+        "crates/handfest-pep/tests/wait_gate_bounds_tests.rs",
+        "crates/handfest-pep/tests/wait_example_tests.rs",
+        "crates/handfest-pep/tests/wait_compat_tests.rs",
+        "crates/handfest-pep/examples/wait_server/main.rs",
+        "crates/handfest-pep/examples/wait_server/server.rs",
+        "crates/handfest-pep/examples/wait_server/item-queue-v1.json",
+        "crates/handfest-cli/tests/wait_gate_ledger_tests.rs",
+        "scripts/check-hf208-documents.py",
+        "docs/guides/embedding-facts.md",
+        "docs/guides/README.md",
+        "docs/guides/domain-profiles.md",
+        "docs/reference/decision-receipts.md",
+        "docs/reference/decision-replay.md",
+        "docs/security-model.md",
+        "docs/status.md",
+        "docs/reference/wait-gate-delivery.md"
+      ]
+    }
+  ]
+}

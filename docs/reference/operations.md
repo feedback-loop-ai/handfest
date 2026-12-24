@@ -69,11 +69,13 @@ The same identity and the same bound values return the recorded decision: the sa
 
 `check_fresh_authority` takes the same call and the recorded permit and says whether that permit still allows the action. It judges only the recorded chain, on the committed request and facts, with the current stored and extra revocations and the trust policy of this call. It records and charges nothing.
 
-It subtracts the operation's own charge from the usage. A quota that this operation or later ones used up therefore does not refuse it.
+It leaves the operation's own charge out of the usage. A limit that this operation filled therefore does not refuse it, and neither does a lifetime limit that later ones used up.
+
+**Under a [limit over a period](windowed-limits.md), later operations can refuse it.** The period is counted back from the time of the check. When this operation's charge no longer counts there and others have filled the period, acting now would exceed the limit. The refusal is `CallQuotaExhausted` or `SumQuotaExceeded`, and it ends when the others stop counting.
 
 It refuses:
 
-* a revocation of a mandate or key of the chain (`RevokedMandate`, `RevokedKey`), an expired grant (`InvalidProof`) and a trust policy that no longer admits the request (`TrustPolicy`, with its cause);
+* a revocation of a mandate or key of the chain (`RevokedMandate`, `RevokedKey`), an expired grant (`InvalidProof`), a full period as above and a trust policy that no longer admits the request (`TrustPolicy`, with its cause);
 * an identity without a record, a recorded denial, a conflict, a permit other than the recorded one and a request that names another actor;
 * everything that refuses a replay: a stored revocation that does not authenticate, a ledger that fails its checks, a busy ledger and, on a witnessed ledger, everything on which a witnessed write is refused.
 
@@ -81,7 +83,7 @@ Pass the policy and the extra revocations to the check as you pass them to the c
 
 ## The time of a judgment
 
-**Both calls take the host's clock and read it once, under the write lock, after the ledger is verified and the identity is looked up, just before they judge.** That one reading decides every expiry and every effective time, and it dates the receipt. The receipt can therefore carry a later time than the request. A grant that expires while the call waits is denied, and that denial is recorded and final. A replay, a conflict and a refusal before the judgment do not read the clock.
+**Both calls take the host's clock and read it once, under the write lock, after the ledger is verified and the identity is looked up, just before they judge.** That one reading decides every expiry, every effective time and what still counts in a period, and it dates the receipt. The receipt can therefore carry a later time than the request. A grant that expires while the call waits is denied, and that denial is recorded and final. A replay, a conflict and a refusal before the judgment do not read the clock.
 
 **What happens after the reading is not covered.** The commit, the publication of a checkpoint on a witnessed ledger, the return of the call and everything that the host does before it sends come after it. A permit and a fresh check say what held at the judged time. Claim and send without delay, or ask again.
 
@@ -90,7 +92,7 @@ The host has these duties for the clock and for the values that it reads before 
 * **The clock runs while the ledger is locked.** It must return promptly and must not use the ledger.
 * **Extra revocations, the policy and the facts are those that the host read before the call.** A call can wait for the lock after that. Record a revocation in the ledger so that a call that already waits sees it.
 
-The other calls read their clock before they wait for the lock.
+The [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) also reads its clock under the lock. Every other call reads it before it waits for the lock.
 
 ## What the host does around the calls
 
@@ -135,7 +137,7 @@ The audit of an upgraded ledger verifies that each identity record belongs to on
 
 **Every identified call and every check for fresh authority verifies the whole ledger while it holds the write lock**, a replay included. A lost identity record is therefore refused and never charged again. **The time grows with the history, and other writers wait for it. A writer that waits longer than 5 seconds fails as busy.** It has recorded nothing and can be retried.
 
-On the machine of the [measurement](operation-delivery.md#measurement), an identified call took 3.6 ms with 1,000 entries, 34 ms with 10,000 and 177 ms with 50,000. No waiting writer ran out of its wait up to that size. The times depend on the machine, on the disk and on the stored revocations, each of which is authenticated too. Measure your own ledger, and start a new one, with the duties above, before the wait becomes a problem.
+On the machine of the [measurement](operation-delivery.md#measurement), an identified call took 3.6 ms with 1,000 entries, 34 ms with 10,000 and 177 ms with 50,000. That is about 3.5 ms for each 1,000 entries. A chain with a [limit over a period](windowed-limits.md#what-a-decision-costs) adds one more reading of the receipts. No waiting writer ran out of its wait up to that size. The times depend on the machine, on the disk and on the stored revocations, each of which is authenticated too. Measure your own ledger, and start a new one, with the duties above, before the wait becomes a problem.
 
 A call without an identity does not verify the ledger in this way. A ledger that lost an identity record still decides such calls, so audit it regularly.
 

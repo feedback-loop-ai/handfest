@@ -185,6 +185,37 @@ fn hf207_used_up_quota_leaves_authority() {
     assert_fresh(&site, &larger, &held, NOW + 60);
 }
 
+/// A permit that filled a period does not refuse itself, and it counts for every other call.
+#[test]
+fn hf207_period_counts_every_operation_but_its_own() {
+    const PERIOD: &str =
+        "LIMIT 1 calls in any 1 hour\n  AND 20.0 USD sum(resource.amount) in any 1 hour\n";
+    let site = upgraded();
+    let ask = Ask::new("order-1").with(|ask| ask.chain = chain([PERIOD; 2]));
+    let held = ask.permitted(&mut site.strict());
+    assert_fresh(&site, &ask, &held, NOW + 50);
+
+    let next = ask.with(|ask| ask.identity = "order-2");
+    let denied = next.send(&mut site.strict(), NOW + 3_600).unwrap();
+    assert!(
+        matches!(&denied, Authorization::Denied(record) if record.reason().unwrap().contains("in any 1 hour")),
+        "{denied:?}"
+    );
+    assert_fresh(&site, &ask, &held, NOW + 3_600);
+
+    // Once a later operation takes the period up, the earlier one would exceed it.
+    let later = ask.with(|ask| ask.identity = "order-3");
+    let taken = later.send(&mut site.strict(), NOW + 3_601).unwrap();
+    assert!(matches!(taken, Authorization::Permitted(_)), "{taken:?}");
+    assert_refused(
+        &site,
+        (&ask, &held),
+        NOW + 3_602,
+        (RefusalCode::CallQuotaExhausted, None),
+    );
+    assert_fresh(&site, &ask, &held, NOW + 7_202);
+}
+
 #[test]
 fn hf207_changed_conditions_refuse_with_their_cause() {
     let site = upgraded();

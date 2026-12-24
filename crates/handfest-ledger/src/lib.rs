@@ -19,9 +19,12 @@ mod preflight;
 mod preflight_open;
 mod quotas;
 mod read_gate;
+mod reads;
 mod reconcile;
 mod repair;
+mod resource;
 mod retained;
+mod revocation_read;
 mod revocations;
 mod schema;
 mod select;
@@ -37,6 +40,7 @@ mod staged;
 mod test_common;
 mod transition;
 mod upgrade;
+mod window;
 mod witness;
 mod witness_audit;
 mod write;
@@ -73,6 +77,7 @@ pub use ots::{
     OTS_PROOF_MAGIC, OTS_WITNESS_KIND,
 };
 pub use preflight_open::open_no_follow_write_no_trunc;
+pub use reads::{DecisionReads, DecisionReadsLedger, TransactionalDecisionReadsLedger};
 pub use reconcile::{
     BoundaryPosition, CallCoverage, CommittedSum, HistoryState, LedgerCoverage, LedgerFormat,
     SumCoverage,
@@ -80,11 +85,15 @@ pub use reconcile::{
 pub use repair::{
     repair_checkpoint, RepairOutcome, RepairRefusal, RepairStatus, StagedRecordFault,
 };
+pub use resource::{
+    Recorded, ResourceCall, ResourceLedger, Screening, TransactionalResourceLedger, UnverifiedCall,
+};
 pub use retained::{LostRecord, RetainedCopyFault};
+pub use revocation_read::StoredRevocationReader;
 pub use revocations::StoredRevocation;
 pub use schema::{json_file_name, printed_command, quote_path, JsonFileName};
 pub use select::{AtomicSelectRequest, SelectError, SelectionLedger, TransactionalSelectionLedger};
-pub use sqlite::SqliteLedger;
+pub use sqlite::{ReplayEntry, ReplayReadError, ReplaySnapshot, SqliteLedger};
 pub use staged::{StagedKind, UnpublishedCheckpoint, UnpublishedState};
 pub use transition::{TransitionRefusal, TransitionRequest};
 pub use upgrade::UpgradeError;
@@ -347,7 +356,8 @@ pub struct TrackRecord {
 /// accounting, and offline integrity replay.
 ///
 /// Every implementation must uphold the same fail-closed contract:
-/// - `evaluate_and_record` atomically loads prior quotas, evaluates via
+/// - `evaluate_and_record` atomically loads the quota counters, derives the usage of each limit over
+///   a period from its recorded charges or supplies none (the gate then refuses), evaluates via
 ///   `handfest_core::gate::authorize_v2_with_reason`, persists the hash-chained receipt, and updates quotas
 ///   across every `MandateId` in `chain` only on `Verdict::Permit`.
 /// - `record_denial` atomically persists a hash-chained pre-gate denial receipt constructed via
@@ -389,8 +399,8 @@ pub trait ReceiptLedger {
         )
     }
 
-    /// Atomically loads and authenticates persisted revocations, loads prior quotas, merges
-    /// `extra_revocations`, evaluates `chain` via
+    /// Atomically loads and authenticates persisted revocations, loads the quota counters
+    /// and the usage of limits over a period, merges `extra_revocations`, evaluates `chain` via
     /// `handfest_core::gate::authorize_v2_with_reason`, records the resulting hash-chained
     /// [`ReceiptV2`], and on `Verdict::Permit` increments quotas across every `MandateId` in
     /// `chain`.
@@ -414,7 +424,8 @@ pub trait ReceiptLedger {
     ) -> Result<RevocationId, LedgerError>;
 
     /// Loads, integrity-verifies and authenticates all persisted revocations as a
-    /// [`RevocationSnapshot`].
+    /// [`RevocationSnapshot`]. It takes no lock that excludes readers, because every ledger is also a
+    /// [`StoredRevocationReader`].
     fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError>;
 
     /// Loads and integrity-verifies all persisted [`StoredRevocation`] records in canonical order.

@@ -3,7 +3,8 @@
 //!
 //! The call shares the exclusive write, the choice and the record step with the selection transaction.
 //! What both add comes first: the verification of the whole ledger and the lookup of the identity.
-//! The host's clock is read in one place, after both and just before the judgment.
+//! The host's clock is read in one place, after both. The usage of limits over a period is counted at
+//! that reading, and then the judgment is made.
 
 use std::path::Path;
 
@@ -16,7 +17,7 @@ use handfest_core::Verdict;
 use rusqlite::{params, Transaction};
 
 use super::select::choose;
-use super::{record_ruling_under, recorded_reason, InsertedEntry, PendingWrite};
+use super::{append_and_charge_under, recorded_reason, InsertedEntry, PendingWrite};
 use crate::history::{entry_hash, load_tip, operation_entry_hash, IdentityRecord};
 #[cfg(test)]
 use crate::log_files::faults::{self, Step};
@@ -24,6 +25,7 @@ use crate::operations::{find_recorded, position_after, require_operations};
 use crate::quotas::load_quota_snapshot;
 use crate::revocations::load_authenticated_revocations;
 use crate::schema::{classify_layout, LedgerLayout};
+use crate::window::{load_window_usage, load_window_usage_beside};
 use crate::{
     Authorization, CommitOutcome, DispatchAuthority, FreshAuthorityError, LedgerError,
     LoadChainHashes, OperationCall, OperationError, OperationLedger, OperationRecord,
@@ -236,19 +238,22 @@ fn decide(
 ) -> Result<Recorded, OperationError> {
     let set = call.candidates;
     let tip = load_tip(tx)?;
-    let usage = match identity {
-        None => QuotaSnapshot::new(),
-        Some(_) => {
-            let ids = set.candidates().iter().flat_map(|one| one.chain_ids());
-            load_quota_snapshot(tx, &ids.copied().collect::<Vec<MandateId>>())?
-        }
-    };
+    let mut usage = QuotaSnapshot::new();
+    if identity.is_some() {
+        let ids = set.candidates().iter().flat_map(|one| one.chain_ids());
+        usage = load_quota_snapshot(tx, &ids.copied().collect::<Vec<MandateId>>())?;
+    }
+    let now = now();
+    if identity.is_some() {
+        let chains = set.candidates().iter().map(|one| one.chain());
+        load_window_usage(tx, chains, now, &mut usage)?;
+    }
     let inputs = SelectionInputs {
         request: call.request,
         facts: call.facts,
         usage: &usage,
         revocations: &verified.revocations,
-        now: now(),
+        now,
         prev_receipt_hash: tip.receipt_hash,
         trust: call.trust,
     };
@@ -260,7 +265,7 @@ fn decide(
         None => entry_hash(tip.entry_hash, receipt_hash, reason),
         Some(identity) => operation_entry_hash(tip.entry_hash, receipt_hash, reason, identity),
     };
-    let entry = record_ruling_under(tx, ruling, &usage, hash)?;
+    let entry = append_and_charge_under(tx, &ruling.receipt, reason, hash, &usage)?;
     if let Some(identity) = identity {
         insert_identity(tx, call, identity, entry)?;
     }
@@ -338,6 +343,9 @@ fn judge_again(
             LedgerError::Integrity("a recorded permit names no chain of its commitment".to_string())
         })?;
     let mut usage = load_quota_snapshot(tx, candidate.chain_ids())?;
+    let now = now();
+    let judged = Some(receipt.receipt_hash());
+    load_window_usage_beside(tx, [candidate.chain()], now, &mut usage, judged)?;
     remove_charges(&mut usage, receipt.charges())?;
     let inputs = GateInputs {
         chain: candidate.chain(),
@@ -345,7 +353,7 @@ fn judge_again(
         facts: call.facts,
         usage: &usage,
         revocations: &verified.revocations,
-        now: now(),
+        now,
         prev_receipt_hash: None,
     };
     let ruling = judge_chain(call.trust, inputs);
@@ -359,8 +367,8 @@ fn judge_again(
     }
 }
 
-/// Takes what the operation itself was charged out of `usage`, so that a limit which it reached
-/// does not refuse it.
+/// Takes what the operation itself was charged out of the counters of `usage`, so that a limit which
+/// it reached does not refuse it. Its share of a limit over a period was never counted.
 fn remove_charges(
     usage: &mut QuotaSnapshot,
     charges: &[MandateChargeGroup],
@@ -378,8 +386,14 @@ fn remove_charges(
             let rest = negated
                 .ok()
                 .and_then(|negated| usage.sum_for(&id, unit, field).checked_add(&negated))
-                .filter(|rest| !rest.is_negative())
-                .ok_or_else(|| below(&id))?;
+                .ok_or_else(|| {
+                    LedgerError::QuotaAccounting(format!(
+                        "the {unit} sum({field}) counter of {id} has no exact value without a recorded charge"
+                    ))
+                })?;
+            if rest.is_negative() {
+                return Err(below(&id));
+            }
             usage.set_sum(id, unit, field, rest);
         }
     }
