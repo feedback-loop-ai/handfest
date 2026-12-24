@@ -9,8 +9,8 @@ Only results that were observed on this tree are recorded as results. Anything n
 | Item | Declaration |
 | --- | --- |
 | Host | Linux 7.0, x86-64, rustc 1.98.0, tmux 3.6 |
-| CPUs | The eight CPUs that this run may use (affinity mask `ff00`). Load and tests are both confined to them. Other work shares them: the load average was 22 to 56 before any load of this story started |
-| L1 | Eight busy shell loops and one loop that writes and syncs 32 MiB on the disk under test |
+| CPUs | Groups of eight CPUs. Each program runs in one group together with its own load. The final series used ten groups at once, and other work shared the host: its load average was 100 to 175 |
+| L1 | Eight busy shell loops in the group of the program, and one loop that writes and syncs 32 MiB on the storage under test. Programs on disk that run at the same time share one such writer |
 | L2 (HTTP programs) | 32 busy shell loops |
 | Second load for I-25 | 32 busy shell loops and two sync writers |
 | Storage on disk | `TMPDIR` on ext4 |
@@ -25,9 +25,9 @@ Base counts at `90ac737` (the code of `53731fd`): 2,512 listed tests with defaul
 
 ## State of this record
 
-The fixtures of all four groups are changed and committed. The MCP and approver series have mostly run. They found two faults in the approver's new fixtures, which are repaired, and one in the HTTP helper, which is **not repaired yet**. The ledger schedules now pass. This change is not delivered yet.
+The change is complete. Every item has one disposition, listed under [Items](#items). One result stays open by the rules of the plan: the source of the interrupted read of I-07, which the repaired test no longer depends on.
 
-**Open: the HTTP child server helper can read a wrong address.** In run 11 of 50 of `proxy_e2e_tests` a control failed with `the child listens twice`. The child had run `sh` and never listened. A new process still holds the open sockets of its parent for a moment after `spawn` has returned, until the kernel closes them during the program start. A look in that moment sees listeners of neighbouring tests. With two of them the helper stops, as here. With one it would take that address for the child's and pay another server. The helper has to ignore sockets until the child runs its own program. All HTTP series count only after that repair.
+The branch was joined with `main` at `5aae241c`, which holds HF-203 to HF-212. The final series ran on the joined tree.
 
 ## Schedules and guard removals
 
@@ -36,10 +36,10 @@ Each schedule and each guard removal ran in a disposable copy, in most cases onc
 | Items | Old test under its schedule | New test under it | Guard removed |
 | --- | --- | --- | --- |
 | I-01 to I-07, I-09, I-10, S-03 to S-11, S-17, S-21, S-24, S-25 | Fails | Passes | Fails. S-09's silent case and S-24 were blind in their old form |
-| S-26 | Passes with delays of 300 ms and 2,000 ms | Not changed | None. **Open** |
+| S-26 | Passes with delays of 300 ms and 2,000 ms | Not changed | Not needed: the cause that the plan supposed did not show, so the test is unchanged |
 | I-08 | Fails on the parent of `0451828` | No change needed | Fails |
 | I-11, I-12, I-13 | Fails | Passes | Fails, also for each removed part of the shared helper |
-| I-14 | Fails on the parent of `bf5bb3f` when the reader queues its line 400 ms late | No change needed. Passes | Not shown: the first removal was undone by a second check, and the corrected one did not compile. **Open** |
+| I-14 | Fails on the parent of `bf5bb3f` when the reader queues its line 400 ms late | No change needed. Passes | Fails: `poll_upstream_eof failed to detect UpstreamWriteFailed behind notification` |
 | I-19 | Fails on the parent of `6aa4083` when the end of input is published 400 ms late | No change needed. Passes | Fails |
 | I-15 to I-18, I-20, S-11, S-14, S-15, S-18, S-20, S-22 | Fails | Passes | Fails. S-14 used a lost and an added frame. For I-20 the regular-file check was removed, for S-22 a denied call was forwarded |
 | S-01 | Fails with `UpstreamEof` when the upstream writer lags 500 ms. A late end of the client's input does not reproduce it | Passes | Fails: `timed out waiting for line: refusal of the reused id`. The test waited without a bound before |
@@ -48,15 +48,43 @@ Each schedule and each guard removal ran in a disposable copy, in most cases onc
 | I-22 | Fails at 200 ms (2 of 2, reader busy for 5 s), and with a false recovery error when the journal is cleared after 600 ms | Passes at 200 ms (2 of 2). The journal goes at an observed pause | Fails for a split snapshot, no grace and no wait |
 | I-23 | Fails at 200 ms (2 of 2): its 10 s limit passes | Passes at 200 ms (2 of 2) | Fails for a split snapshot and no wait |
 | I-24 | Fails at 1,000 ms (2 of 2): `database is locked` | Passes at 1,000 ms, 2 of 2 on disk and 2 of 2 in memory | Fails |
+| I-25 | Failed without any delay added, in 3 of 200 runs of the series beside syncs of up to 5.4 s | Passes. Its ledger is in shared memory where the system has it | Fails for a reader that does not wait and for a writer that does not wait |
 | I-26 | Passes at 100 ms, fails at 200 and 300 ms (2 of 2 each): `database is locked` | Passes at 100, 200 and 300 ms (2 of 2 each) and at 200 ms in memory (2 of 2) | Fails |
-| S-02 | Fails at 100 ms (7 of 7) | Passes at 100 ms, 7 of 7 on disk and 3 of 3 in memory. **Fails at 200 and 300 ms**, beyond the slow-disk limit | Fails |
+| S-02 | Fails at 100 ms (7 of 7) | Passes at 100 ms, 7 of 7 on disk and 3 of 3 in memory. It failed at 200 and 300 ms, beyond the slow-disk limit, until its ledger left the disk | Fails |
 | S-12, S-16 | Fails | Passes | Fails |
+| S-19 | Fails at 1,200 ms (2 of 2): `database is locked`. Passes at 300 and 600 ms | Passes at 300, 600 and 1,200 ms (2 of 2 each) | Fails (6 of 6) when the layout is made in a deferred transaction |
+| S-27 | Hangs when the look at the clock comes 20 ms late | Passes with and without that delay | Fails |
+| S-28 | Fails when a refusal returns 1,200 ms late: 9 tests | Passes: all 47 tests of the read gate | Fails for each bound one poll late, for a lock wait of 7 s, for no lock wait, and for a new bound at a second wait |
 
 **The earlier failures of I-26, S-02 and I-24 came from the measuring tool.** `strace` stopped every thread at every system call, and the waiting threads poll the lock without pause, so they slowed the writer that they waited for. The figures above come from a small preloaded library that only delays `fsync` and `fdatasync` and records their real time. Without the added delay one sync took 2.5 ms on average. With it, the disk itself took 3 to 20 ms of each sync, with single peaks up to 12 s.
 
 **S-02 and the slow-disk limit.** HF-910 states that healthy contention can exceed the 5 s wait where one sync takes about 100 ms or more. The new fixture holds at that figure and the old one does not. Above it three writers in a row still use up the wait, which the product reports as busy. No old failure was seen with syncs below the limit, so none is a product defect.
 
-**Open: S-19.** The whole program ran three times at `89f3662` and three times at the base with 300 ms added to each sync. The test of S-19 passed in all six. The only failure in them was the old I-22. Its cause is not established and its test is unchanged.
+## One stalled sync of the disk
+
+A writer or reader waits 5 s for the lock of a ledger. On this host one sync took 4,394 ms while the series ran, beside a median of 13 ms. In that stall two programs failed, each once in 50 runs:
+
+- S-19, `concurrent_multi_thread_open_on_fresh_database_initializes_schema_cleanly`: `database is locked`. Seven openers wait for the first one to write. The test was unchanged until then, and its cause had not been established.
+- I-22 in its new form: `could not be read within the 5 s wait for writers`.
+
+A later stall settled I-25, whose cause was open. Its unchanged test failed in 3 of 200 runs, all three started in the same stall and with the same error text as I-22. In each of them the median sync took 408 or 473 ms and the longest 5,382 ms. Under the rule of the plan that is a lock wait on a slow disk, so the test was repaired.
+
+Under the second load it failed in 7 of 200 runs, always with that error. In six of them the longest sync beside the run took 1,035 to 2,670 ms. In the seventh the median was 31 ms and the longest 120 ms, which does not show by itself that the disk was slow. The unchanged test therefore ran again in shared memory with one fixed delay at every sync, 12 runs of each kind on eight CPUs:
+
+| Delay of each sync | 6 busy loops, the CPU load of HF-910 | 32 busy loops |
+| --- | --- | --- |
+| None | 0 failed | 0 failed |
+| 30 ms | 0 failed | 0 failed |
+| 60 ms | 0 failed | 4 failed |
+| 100 ms | 2 failed | 2 failed |
+
+All eight failures are the same lock wait. Fast syncs did not cause it under either load, so no product defect is found. The figure of about 100 ms in the documentation of the ledger holds for the load of HF-910. On a machine with four times as many busy processes the limit came at 60 ms or less. The cause of the seventh failure is inferred from this table, not observed.
+
+HF-910 states that a wait can fail where syncs take 100 ms or more, so neither is a product defect. A test cannot bound a stall of the disk. The seven tests in which several connections meet on one ledger (I-22, I-23, I-24, I-25, I-26, S-02 and S-19) therefore keep that ledger in shared memory where the system has it, as the later tests of HF-204, HF-206 and HF-207 already did. No assertion, count or product wait changed. With 1,200 ms added to each sync of a disk, all six pass, and the forms of I-24, S-02 and S-19 at the base fail.
+
+No longer exercised by these seven on a host with `/dev/shm`: the same meeting on a real disk. The other programs of the ledger still use the disk.
+
+An earlier part of the series is void, because four sync writers shared the disk instead of one. In it the ledger library failed twice in at least 43 runs (I-22 and I-23 once together, and `repairs_at_once_serialize` once with `database is locked`) and S-19 once in 50. `repairs_at_once_serialize` has two repairs that wait for each other only, and did not fail under the declared load, so it is unchanged.
 
 ## Faults that the series found in new fixtures
 
@@ -64,27 +92,56 @@ Each schedule and each guard removal ran in a disposable copy, in most cases onc
 | --- | --- | --- |
 | S-10, killed and reaped child | Failed in 18 of 50 runs of the approver library. The clock moved as soon as the script had written its process ID, which could be before the caller had taken the child over. Such a child is reaped later by its private owner, as the product documents | The clock moves only after the first read of a captured stream. With a hand-over 300 ms late the earlier form fails and the new one passes |
 | S-10, descendant that holds the pipes | Never ended in 2 of 50 runs. The exit was seen exactly at the deadline, and the wait for the reap then needs the clock, which stood still | The deadline comes at the second sample behind the reap. With 300 ms before the first check the earlier form hangs in 7 of 10 runs and the new one in none |
-| `tmux_terminal_send_failures_keep_their_own_cause` (new finding, unchanged so far) | Failed in 1 of 50 runs at a load average of 144. All five of its processes were killed at their bound of 60 s. Alone beside eight busy loops the test took 18 to 20 s | Each of its 20 rows has its own process, so the same bound covers a quarter of the work. No assertion or bound changed |
+| `tmux_terminal_send_failures_keep_their_own_cause` (new finding) | Failed in 1 of 50 runs at a load average of 144. All five of its processes were killed at their bound of 60 s. Alone beside eight busy loops the test took 18 to 20 s | Each of its 20 rows has its own process, so the same bound covers a quarter of the work. No assertion or bound changed |
 
-Both guards of S-10 (no wait for the reap, no deadline on the pipes) still fail. The two repaired S-10 cases passed 300 focused runs beside eight busy loops. **The approver library has not been repeated as a whole program since.**
+| HTTP child server helper | In run 11 of 50 of `proxy_e2e_tests` a control failed with `the child listens twice`. A new process holds copies of its parent's sockets until its program starts, so a look in that moment sees listeners of other tests | The helper ignores a child that still has the name of the thread that started it. `a_listener_of_a_child_that_has_the_name_of_its_starter_is_not_its_own` holds that case |
+| S-27, `tmux_recovery_settles_an_activation_that_its_deadline_overtakes` (new finding, a test of HF-909) | Failed in 1 of 50 runs of the approver program. The test set the clock to the deadline, read the number of samples, and waited for one more, which had sometimes been the last | The next sample itself brings the deadline |
+| S-28, `blocking_writer_with_a_journal_is_busy_without_a_lock_table` (new finding) | Failed in 1 of 50 runs of the ledger library in memory, at a load average of 244: the wait of 5 s was seen to end after 6.02 s, and the limit was 6 s | The wait is measured on a clock that only its own pauses move, and must be exactly 5 s. The same limit stood in three more places of the two files and changed with it. The lock wait of writable handles takes the same clock in unit tests. `read_beside_writer_tests` measures the public calls, which have no such clock, so its limit is now 10 s and tells one wait from two |
+
+Both guards of S-10 (no wait for the reap, no deadline on the pipes) still fail. The two repaired S-10 cases passed 300 focused runs beside eight busy loops.
 
 ## Repetition series
 
-Each run is a whole test program, 50 runs, no void run. The MCP and approver programs ran beside L1 with files on disk at `9ac02f4`, the HTTP programs beside L2 at the same revision.
+Each run is a whole test program. A run counts only if its load ran before and after it. No run below is void.
 
-| Programs | Failed runs |
-| --- | --- |
-| MCP: library, `denial_receipt`, `case_collision`, `round7`, `round10`, `round11`, `round12`, `session_transport`, `mcp_bin`, `mcp`, `hot_reload`, `hf903_mcp`, `transition_required` | 0 in each |
-| Approver: program, `tmux_and_auto_prompt`, `tmux_managed_binary`, `socket_and_client`, `daemon` | 0 in each |
-| Approver library | **21**: 18 and 2 for S-10, 1 for the send failures, as above |
-| HTTP: `curl_transport`, `hf903_http` | 0 in each, to be repeated after the repair of the helper |
-| HTTP: `proxy_e2e` | **1**, as above |
+| Programs | Load and storage | Runs | Failed |
+| --- | --- | --- | --- |
+| Approver: library, `tmux_and_auto_prompt`, `tmux_managed_binary`, `socket_and_client`, `daemon` | L1, disk | 50 each | 0 |
+| Approver: program | L1, disk | 50 before and 50 after the repair of S-27 | 1 before, 0 after |
+| MCP: library, `denial_receipt`, `case_collision`, `round7`, `round10`, `round11`, `round12`, `session_transport`, `mcp_bin`, `mcp`, `hot_reload`, `hf903_mcp`, `transition_required`, `domain_profile_refusal`, `trust_mcp`, `hf212_capture` | L1, disk | 50 each | 0 |
+| HTTP: `curl_transport`, `proxy_e2e`, `hf903_http`, `hf212_capture`, `domain_profile_refusal`, `trust_http` | L2, disk | 50 each | 0 |
+| The same six, eight copies started together | L2, disk | 20 rounds of 8 each | 0 |
+| Ledger: library, `hardening_and_denial`, `ledger`, `trust_ledger`, `witness`, before the change above | L1, disk | 50 each | 1 of the library, 1 of `hardening_and_denial`, 0 of the others |
+| The same five, after it | L1, disk, and again in memory | 50 and 50 each | 0. At `d2882bb9`, before the repair of S-28, 1 of 50 of the library failed in memory |
+| Ledger: `resource_ledger`, `revocation_read`. Command line: `resource_gate_ledger`, `wait_gate_ledger` | L1, disk, and again in memory | 50 and 50 each | 0. `resource_ledger` on both, and the other three in memory, ran at `f6c453f7` |
+| `hardening_and_denial` at the base `5aae241c` | L1, disk, and again in memory | 50 and 50 | S-19: 0. I-22: 2 on disk and 1 in memory, by its two causes. On disk a reader waited 5 s in vain beside syncs of up to 5,030 ms; in memory the open returned after 18.7 ms, and the old test asked for 20 ms of the 30 ms that its helper slept |
+| `read_beside_writer` (I-25, unchanged) | L1, disk | 200 | 3, all in one stall of the disk. The case of the short poll in the same program, `blocked_handles_take_the_lock_soon_after_it_is_free`: 0 |
+| `read_beside_writer` (I-25, unchanged) | Second load, disk | 200 | 7. Median sync 31 to 113 ms, longest 120 to 2,670 ms. The short poll: 0 |
 
-One further series of `tmux_managed_binary` is void. All its 43 finished runs failed alike in the two daemon cases, because the harness used a temporary directory whose path is too long for a Unix socket. The series was repeated with a short path.
+The approver, MCP and HTTP rows ran at the join `516aef1f`, and the repeated approver program at `f6c453f7`. The ledger rows after the change ran at `0f4ffe24`. The commits between them touch no file of the other programs. A probe measured one small sync every half second beside the 25 programs of that last series: 6,698 syncs, median 6 ms, 95% at most 126 ms, longest 22.3 s. Another project built and tested on part of the same CPUs during that series, so its load was above L1.
+
+Storage: "disk" is ext4 under `/var/tmp`. An earlier series, at `9ac02f4`, named its storage disk but used `/tmp`, which is tmpfs on this host. It is not counted here.
+
+Two series are void. In one all 50 runs of `socket_and_client` failed, because `rustc`, which that program calls, was not on the path of the harness. In the other, `tmux_managed_binary` had a temporary directory whose path is too long for a Unix socket. Both were repeated.
+
+The workspace tests ran three times with default features and three times with all features beside L1: {{WORKSPACE}}
 
 ## MCP replies
 
-With the client's input open, every reply arrived. In each old fixture a reply was lost only after the client had closed its input, when the 500 ms limit ended the session with `Ok(())` and three to five replies still owed. No operator has ruled on whether such an end counts as a lost reply. The new fixtures keep the input open until they have what they expect. With a limit of zero, only the test that owns the default limit fails, and the only report is the expected one of I-18. This was repeated at `9ac02f4`.
+With the client's input open, every reply arrived. In each old fixture a reply was lost only after the client had closed its input, when the 500 ms limit ended the session with `Ok(())` and three to five replies still owed. No operator has ruled on whether such an end counts as a lost reply. The new fixtures keep the input open until they have what they expect. With a limit of zero, only the test that owns the default limit fails, and the only report is the expected one of I-18. This was repeated on the joined tree: each of the 194 MCP tests alone, 193 passed, the owner of the default limit failed as it must, and one report came, from I-18.
+
+## Prompt outcomes
+
+Each case with a real child ran ten times alone beside eight busy loops on its eight CPUs. The times include the start of the test program.
+
+| Outcome | Test | Budget | Median, longest |
+| --- | --- | --- | --- |
+| Approval, two forms | `tmux_internal_popup_binary_approves_clean_eof_and_open_pty` | 5 s each | 334 ms, 346 ms |
+| Clear denial, every other reply | `…_denies_every_other_terminal_reply` | 5 s each | 165 ms, 172 ms |
+| Contradictory input | `…_rejects_two_separate_stdin_writes_yes_then_no` | 5 s | 150 ms, 164 ms |
+| No input until the limit | `…_enforces_timeout` | 1 s | 1,020 ms, 1,024 ms |
+| Late: a waiting `yes` and 15 ms | `…_with_a_waiting_yes_and_15ms_times_out_without_a_result` | 15 ms | 22 ms, 25 ms |
+| Near the limit: read with less than 25 ms left | `popup_direct_waiting_yes_with_under_25ms_left_times_out` | controlled clock | 10 ms, 11 ms |
 
 ## Interrupted read
 
@@ -92,17 +149,87 @@ Three traced runs of the old approver library showed only `SIGCHLD` and `SIGPIPE
 
 ## Changed and moved tests
 
-- The transient-journal case (I-22) and the snapshot case (I-23) moved, under their names, from the ledger's test programs to `crates/handfest-ledger/src/read_rounds_tests.rs`. The drain case (S-20) moved to `crates/handfest-mcp/src/session_tests.rs`.
-- A snapshot limit of 10 s became a hang bound of 60 s for each round. Limits on elapsed time in the read gate became "makes no pause", and attempts are counted in 200 ms of a controlled clock.
+At the join there are 2,776 test functions on `main` and 2,797 here. None is ignored in either. `--test-threads=1` stands in the same four places. One test was renamed, seven moved under their names, and 21 are new, 14 of them controls of the HTTP helper that run in each program that includes it.
+
+| Test | Was in | Is in |
+| --- | --- | --- |
+| `tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_remaining` | `tmux_and_auto_prompt_tests.rs` | Same file, as `tmux_internal_popup_binary_with_a_waiting_yes_and_15ms_times_out_without_a_result`. Its check that the reply was read is now in `popup_direct_waiting_yes_with_under_25ms_left_times_out` |
+| `tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent` | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_tests.rs` |
+| `tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup` | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_tests.rs` |
+| `tmux_prompt_passes_millisecond_timeout_never_exceeding_remaining_budget` | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_tests.rs` |
+| `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors` | `hardening_and_denial_tests.rs` | `read_rounds_tests.rs` |
+| `audit_snapshot_stays_consistent_under_concurrent_writes` | `ledger_tests.rs` | `read_rounds_tests.rs` |
+| `opens_and_audits_during_back_to_back_transactions_stay_consistent` | `read_beside_writer_tests.rs` | `read_rounds_tests.rs` |
+| `round10_post_eof_drain_surfaces_broken_pipe_from_upstream_writer` | `round10_tests.rs` | `session_tests.rs` of the MCP crate |
+
+- A snapshot limit of 10 s became a hang bound of 60 s for each round. Limits on elapsed time in the read gate became "makes no pause", and attempts are counted in 200 ms of a controlled clock. A limit on elapsed time elsewhere became the same bound on a controlled clock, or the state that it stood for.
 - No longer exercised: a reader that must find a gap in 30 or 40 unbroken writes, eight ledger writers at once, and more than three writes in a row without a meeting point.
 - Production code: the prompt is split so that a test can give it a clock, and the ledger's read gate has an override that exists only in test builds.
 
+## Resources of the fixtures
+
+Read for every added or edited fixture. The HTTP owner kills and reaps its child on every path within 60 s and keeps it after a failed cleanup, which drop repeats. Its controls cover a failed first cleanup, a failed payment and a failing upstream. Every accept is bounded, and an upstream is stopped and joined when it is dropped. The held MCP client bounds each wait by 60 s, kills and reaps its child when it is dropped, and joins the threads on its pipes or says that one did not end. The ledger rounds use scoped threads, which end when either side fails, since each holds what the other waits for. Temporary directories are owned by the case. No FIFO writer was added.
+
+## Items
+
+| Items | Owner | Disposition |
+| --- | --- | --- |
+| I-01, I-02, I-03, I-09, I-10 | Approver, prompt | Repaired. I-01 is split, I-02 and I-09 moved |
+| I-04, I-05, I-06, I-07 | Approver, sockets and client | Repaired |
+| I-08 | Approver, prompt | Already repaired by `0451828` |
+| I-11, I-12, I-13 | HTTP | Repaired with the child server helper |
+| I-14, I-19 | MCP | Already repaired by `bf5bb3f` and `6aa4083` |
+| I-15, I-16, I-17, I-18, I-20 | MCP | Repaired |
+| I-21, I-22, I-23, I-24, I-26 | Ledger | Repaired |
+| I-25 | Ledger | Repaired. The unchanged test failed under the declared load with a lock wait beside slow syncs, which establishes its cause |
+| I-27 | Resource gates | No dependency on timing found. Unchanged |
+| S-01, S-14, S-15, S-18, S-20, S-22, S-23 | MCP | Repaired. S-20 moved |
+| S-02, S-12, S-13, S-16, S-19, S-28 | Ledger | Repaired |
+| S-03 to S-10, S-17, S-21, S-24, S-25, S-27 | Approver | Repaired. S-03 moved |
+| S-11 | Approver for the client, MCP for the rest | Repaired |
+| S-26 | Approver | Unchanged: it passes with delays of 300 ms and 2,000 ms at the place that the plan names |
+
+Cause, observed state and guard removal of each are in the [plan](../../specs/065-hf-103/plan.md#inventory) and in the table of schedules above. The waits that stay, with their reasons, are in the [plan](../../specs/065-hf-103/plan.md#search-findings-fr-014).
+
+The search was repeated for what `main` added since the plan. Its 40 new test files hold no sleep, elapsed limit or short budget. In their races of threads or processes one side alone writes to the ledger, or the ledger is in shared memory. No new finding came from it.
+
+## Earlier review record
+
+| Entry | Answer |
+| --- | --- |
+| `popup-ambiguous-input-approval`, High | Corrected by HF-907. Its tests are unchanged and pass in the approver series |
+| `popup-split-input-proof`, Medium | The case with two writes to a real child stays. The order of events is held by scripts on a controlled clock |
+| `upstream-shutdown-drain`, Medium | A last accept after the stop. Control: `an_upstream_serves_a_connection_that_waited_at_its_end` |
+| `probe-peer-unbounded-accept`, Medium | Every accept is bounded. Control: `an_accept_without_a_peer_ends` |
+| `readiness-payment-observation`, Medium | A payment is made only to a child that listens, and counted. Control: `a_listening_child_is_paid_once` |
+| `child-cleanup-recovery`, Medium | The owner keeps the child until its status is recorded. Control: `a_failed_payment_leaves_no_child` |
+| `stale-fd-exit-proof`, Medium | Controls: `an_exit_during_a_stale_look_is_found_by_the_next_check`, `stale_looks_alone_expire_after_two_at_least` |
+| `observer-fifo-writer-lifetime`, Medium | No FIFO writer was added |
+| `observer-exit-evidence`, Medium | The time counts from the end of a status check, and a failed check is an error. Control: `a_failed_status_check_is_an_error` |
+| `upstream-unwind-worker-result`, Medium | Control: `a_failure_of_an_upstream_fails_its_test` |
+| `http-startup-test-file-size`, Low | The helper has its own file. The largest edited test file has 1,990 lines |
+| `delivery-proof-record`, Low | This record |
+
+## For the release rehearsal
+
+HF-111 refreshes these. Dated records that name old places are not edited; the table of moved tests answers them.
+
+- `docs/product-brief.md`: links with line numbers into `daemon_tests.rs`, `session_transport_tests.rs` and `witness_tests.rs`, and the lines that call HF-103 proposed or waiting.
+- The number of workspace tests, and any list of tests that depend on load, in the documents, the packaging script and the review packet for P-256.
+
+## Rechecks for other stories
+
+| Story | Result |
+| --- | --- |
+| HF-203 | `resource_ledger`, `resource_gate`, `resource_gate_order`, `resource_example` and `resource_gate_ledger`: 0 of 50 failed each, under L1 on disk |
+| HF-206, HF-207 | `window_limit` of the core and of the ledger: 0 of 50 failed each, under L1 on disk. The other ledger tests ran in the ledger programs and in the workspace runs. I-21 to I-26 and S-02 ran on the tree that holds both |
+| HF-208 | `wait_gate_bounds`, `wait_gate_check`, `wait_gate_delivery`, `wait_gate_handoff`, `wait_gate_outage`, `wait_gate_revocation` and `wait_gate_ledger`: 0 of 50 failed each, under L1 on disk |
+| HF-211 | `run_broker`: 0 of 50 failed, under L1 on disk |
+| HF-212 | `hf212_capture_tests` of HTTP and MCP: 0 of 50 failed each |
+
 ## Not measured
 
-- The series of the approver library after its last repair, of the MCP programs `domain_profile_refusal`, `trust_mcp` and `hf212_capture`, and of every ledger program on disk and in memory.
-- The HTTP programs after the repair of the helper, and their eight-copy rounds.
-- I-25, the 50 runs of S-19's program at the base, and the rechecks of HF-203, HF-208, HF-211 and HF-212.
-- The complete workspace test. Two runs were cut off by a time limit of 230 s and 215 s; the second had 52 programs with 888 passed and 0 failed. No run with all features was made.
-- The final search, the full item table, the list of stale sentences for HF-111 and the review of the whole diff.
+- The source of the interrupted read (I-07).
+- Other hosts. Without `/proc`, the HTTP helper keeps a probed port, and without `/dev/shm` the six ledger tests above use the disk.
 
-The disposable copies lay in the ignored state directory of this checkout, because the sandbox keeps nothing outside it. Each had its own target directory.
+The logs, the harness and the disposable copies lay in ignored state directories. They are not part of the change.

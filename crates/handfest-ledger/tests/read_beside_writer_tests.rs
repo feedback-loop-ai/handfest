@@ -564,38 +564,6 @@ fn writer_that_commits_or_rolls_back_during_a_read_leaves_its_snapshot_whole() {
     assert_eq!(open_and_audit(&db).unwrap(), 2);
 }
 
-/// The writer runs a fixed number of transactions without a pause. SQLite queues no reader, so an
-/// endless writer could keep any bounded read waiting.
-#[test]
-fn opens_and_audits_during_back_to_back_transactions_stay_consistent() {
-    const TRANSACTIONS: i64 = 40;
-    let dir = TempDir::new().unwrap();
-    let db = seeded_ledger(&dir);
-    let reader = SqliteLedger::open_read_only(&db).unwrap();
-    let writer_db = db.clone();
-    // The scope joins the writer before the directory is removed, also when an assertion fails.
-    std::thread::scope(|scope| {
-        let (first_commit, committed) = std::sync::mpsc::channel();
-        let writer = scope.spawn(move || {
-            let mut ledger = SqliteLedger::open_existing(&writer_db).unwrap();
-            for offset in 1..=TRANSACTIONS {
-                record_permit(&mut ledger, offset);
-                let _ = first_commit.send(());
-            }
-        });
-        committed.recv().unwrap();
-        let mut last = 1;
-        while !writer.is_finished() {
-            for count in [open_and_audit(&db).unwrap(), audit(&reader).unwrap()] {
-                assert!(count >= last, "receipts went from {last} to {count}");
-                last = count;
-            }
-        }
-        writer.join().unwrap();
-    });
-    assert_eq!(audit(&reader).unwrap(), 41);
-}
-
 #[test]
 fn blocking_writer_with_a_journal_is_busy_at_open_and_on_an_open_reader() {
     let dir = TempDir::new().unwrap();

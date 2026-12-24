@@ -3,12 +3,14 @@
 //! One round: a held read keeps the first write waiting at its exclusive begin, where the write
 //! refuses every new read. The hold ends once the reader has paused at the gate. The second write runs
 //! when the reader enters the gate for its second audit, so it lies between two audits, or inside one
-//! that reads its count and its summary in two transactions.
+//! that reads its count and its summary in two transactions. In a round back to back it follows the
+//! first write at once, and the reader audits until both are done.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, ScopedJoinHandle};
 use std::time::{Duration, Instant};
@@ -76,35 +78,21 @@ fn await_refusal(ledger: &Path, write: &ScopedJoinHandle<'_, ()>) {
     }
 }
 
-/// Runs one round. `write` makes one write, and `read` makes [`AUDITS`] audits.
+/// Runs both sides of a round. `write` starts first and waits behind the held read. `read` gets the
+/// sender for its first pause, which ends the hold.
 ///
 /// Each side holds the sending end of what the other waits for, so either one's failure ends both.
 #[track_caller]
-fn run_round(ledger: &Path, write: &mut (impl FnMut() + Send), read: &mut (impl FnMut() + Send)) {
+fn contend(ledger: &Path, write: impl FnOnce() + Send, read: impl FnOnce(mpsc::Sender<()>) + Send) {
     let hold = Connection::open(ledger).unwrap();
     hold.execute_batch("BEGIN; SELECT count(*) FROM sqlite_master;")
         .unwrap();
     let (paused, wrote, audited) = thread::scope(|scope| {
         let hold = hold;
         let (first_pause, has_paused) = mpsc::channel();
-        let (second_write, second_turn) = mpsc::channel();
-        let (written, second_written) = mpsc::channel();
-        let writer = scope.spawn(move || {
-            write();
-            second_turn.recv_timeout(HANG).expect("a second audit");
-            write();
-            written.send(()).expect("the reader waits");
-        });
+        let writer = scope.spawn(write);
         await_refusal(ledger, &writer);
-        let reader = scope.spawn(move || {
-            let _installed = install(Rc::new(InRound {
-                first_pause: Cell::new(Some(first_pause)),
-                audits_entered: Cell::new(0),
-                second_write,
-                second_written,
-            }));
-            read();
-        });
+        let reader = scope.spawn(move || read(first_pause));
         let paused = has_paused.recv_timeout(HANG);
         drop(hold);
         (paused, writer.join(), reader.join())
@@ -113,6 +101,70 @@ fn run_round(ledger: &Path, write: &mut (impl FnMut() + Send), read: &mut (impl 
         std::panic::resume_unwind(panic);
     }
     assert_eq!(paused, Ok(()), "the reader met no writer");
+}
+
+/// Runs one round. `write` makes one write, and `read` makes [`AUDITS`] audits.
+#[track_caller]
+fn run_round(ledger: &Path, write: &mut (impl FnMut() + Send), read: &mut (impl FnMut() + Send)) {
+    let (second_write, second_turn) = mpsc::channel();
+    let (written, second_written) = mpsc::channel();
+    let write = move || {
+        write();
+        second_turn.recv_timeout(HANG).expect("a second audit");
+        write();
+        written.send(()).expect("the reader waits");
+    };
+    contend(ledger, write, move |first_pause| {
+        let _installed = install(Rc::new(InRound {
+            first_pause: Cell::new(Some(first_pause)),
+            audits_entered: Cell::new(0),
+            second_write,
+            second_written,
+        }));
+        read();
+    });
+}
+
+/// Reports the first pause, and leaves the reader alone otherwise.
+struct FirstPause(Cell<Option<mpsc::Sender<()>>>);
+
+impl Watch for FirstPause {
+    fn pause(&self, span: Duration) {
+        if let Some(observer) = self.0.take() {
+            let _ = observer.send(());
+        }
+        thread::sleep(span);
+    }
+}
+
+/// Runs one round of two writes without a pause between them. `read` runs until both are done, and
+/// once more.
+#[track_caller]
+fn run_round_back_to_back(
+    ledger: &Path,
+    write: &mut (impl FnMut() + Send),
+    read: &mut (impl FnMut() + Send),
+) {
+    /// Ends the reading also when a write fails.
+    struct Done<'a>(&'a AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    let done = AtomicBool::new(false);
+    let write = || {
+        let _done = Done(&done);
+        write();
+        write();
+    };
+    contend(ledger, write, |first_pause| {
+        let _installed = install(Rc::new(FirstPause(Cell::new(Some(first_pause)))));
+        while !done.load(Ordering::SeqCst) {
+            read();
+        }
+        read();
+    });
 }
 
 /// The snapshots of one case: each agrees with itself, and none goes back.
@@ -270,6 +322,51 @@ fn audit_snapshot_stays_consistent_under_concurrent_writes() {
     assert_eq!(snapshots.last_count, 31);
     assert_eq!(final_rec.total_decisions, 31);
     assert_eq!(final_rec.permits + final_rec.denies, 31);
+}
+
+/// SQLite queues no reader, so an endless writer could keep any bounded read waiting. A read here
+/// waits behind two transactions at most.
+#[test]
+fn opens_and_audits_during_back_to_back_transactions_stay_consistent() {
+    const ROUNDS: usize = 20;
+    let dir = off_the_disk();
+    let ledger = dir.path().join("back_to_back.sqlite");
+    let (vm, req, _) = sum_and_calls_mandate();
+    let facts = VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec("0.0")));
+    let mut writer = SqliteLedger::open(&ledger).unwrap();
+    let mut now = ts("2026-11-24T18:00:00Z");
+    let mut write = || {
+        let (verdict, _) = writer
+            .evaluate_and_record(std::slice::from_ref(&vm), &req, &facts, now)
+            .unwrap();
+        assert_eq!(verdict, Verdict::Permit);
+        now += 1;
+    };
+    write();
+
+    let mut reader = SqliteLedger::open_read_only(&ledger).unwrap();
+    let mut snapshots = Snapshots::default();
+    for round in 0..ROUNDS {
+        // The new open meets the waiting write in one round, and the open reader in the next.
+        let mut opens = round % 2 == 0;
+        let mut read = || {
+            let reader = &mut reader;
+            for _ in 0..2 {
+                if opens {
+                    let opened = SqliteLedger::open_read_only(&ledger).unwrap();
+                    snapshots.audit(&opened, &req.actor_key);
+                } else {
+                    snapshots.audit(reader, &req.actor_key);
+                }
+                opens = !opens;
+            }
+        };
+        run_round_back_to_back(&ledger, &mut write, &mut read);
+        assert_eq!(snapshots.last_count, 2 * round + 3);
+    }
+    let record = snapshots.audit(&reader, &req.actor_key);
+    assert_eq!(snapshots.last_count, 41);
+    assert_eq!(record.permits, 41);
 }
 
 /// The meeting point of the other suites holds each thread until all have come.
