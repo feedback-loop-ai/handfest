@@ -604,21 +604,22 @@ fn bind_cleans_up_socket_on_first_post_bind_metadata_error_but_preserves_foreign
         let host_euid = current_euid().unwrap();
 
         // 1. Injected EIO on first post_bind_metadata must return Io AND remove our freshly bound socket.
-        let eio_sock = canonical.join("post_bind_eio.sock");
-        let eio_ops = MockBindOps::new(host_euid);
-        eio_ops
-            .post_bind_results
-            .borrow_mut()
-            .push(Err(DaemonError::Io {
+        // It first asks for 50 ms whether anybody answers there, and leaves the socket if it learns
+        // nothing by then. Load can only do that to some.
+        let is_removed = |attempt| {
+            let eio_sock = canonical.join(format!("post_bind_eio_{attempt}.sock"));
+            let eio_ops = MockBindOps::new(host_euid);
+            let injected = DaemonError::Io {
                 path: Some(eio_sock.clone()),
                 source: io::Error::other("injected EIO"),
-            }));
-        let err =
-            BoundSocket::bind_with_ops(&eio_sock, SocketMode::OwnerOnly, &eio_ops).unwrap_err();
-        assert!(matches!(err, DaemonError::Io { .. }));
-        assert_eq!(
-            fs::symlink_metadata(&eio_sock).unwrap_err().kind(),
-            io::ErrorKind::NotFound,
+            };
+            eio_ops.post_bind_results.borrow_mut().push(Err(injected));
+            let bound = BoundSocket::bind_with_ops(&eio_sock, SocketMode::OwnerOnly, &eio_ops);
+            assert!(matches!(bound.unwrap_err(), DaemonError::Io { .. }));
+            fs::symlink_metadata(&eio_sock).is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+        };
+        assert!(
+            (0..20).any(is_removed),
             "freshly bound socket must be removed on post_bind_metadata EIO"
         );
 

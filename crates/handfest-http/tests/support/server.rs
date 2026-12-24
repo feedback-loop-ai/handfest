@@ -416,6 +416,9 @@ mod controls {
         stale: bool,
         broken: bool,
         end: Option<ChildStdin>,
+        /// The name that the child gives itself. The first look comes after that, because one that
+        /// reads the name before and the sockets after it would see a listener of its own.
+        named: Option<String>,
     }
 
     impl Watch for Scripted {
@@ -428,6 +431,14 @@ mod controls {
 
         fn sample(&mut self, child: &Child) -> Sample {
             self.looks += 1;
+            if let Some(name) = self.named.take() {
+                let comm = format!("/proc/{}/comm", child.id());
+                let deadline = Instant::now() + HANG;
+                while std::fs::read_to_string(&comm).unwrap() != name {
+                    assert!(Instant::now() < deadline, "the child keeps its name");
+                    thread::sleep(TURN);
+                }
+            }
             if let Some(input) = self.end.take() {
                 drop(input);
                 let deadline = Instant::now() + HANG;
@@ -525,7 +536,10 @@ mod controls {
         let name = std::fs::read_to_string("/proc/thread-self/comm").unwrap();
         command.env("LISTEN", name.trim_end());
         // Long enough for a wrong look: the child listens well before the end of its bound.
-        let mut watch = Scripted::default();
+        let mut watch = Scripted {
+            named: Some(name),
+            ..Scripted::default()
+        };
         let followed = Followed::new(command, &mut watch, 10 * SHORT, false);
         assert!(matches!(followed.result, Ok(Launch::Expired { .. })));
         assert_eq!(followed.paid, 0);

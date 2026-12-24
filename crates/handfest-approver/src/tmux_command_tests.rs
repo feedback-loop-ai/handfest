@@ -1024,6 +1024,8 @@ fn tmux_popup_status_is_separate_from_a_failed_submission() {
 /// `popup` answers itself.
 struct Wrapper {
     popup: OwnPopup,
+    /// Set once the popup was asked for.
+    asked: AtomicBool,
 }
 
 type OwnPopup = fn(&[&str], Duration) -> BoundedCommandOutcome;
@@ -1048,6 +1050,7 @@ impl BoundedCommandRunner for Wrapper {
     ) -> BoundedCommandOutcome {
         assert_eq!(program, "tmux");
         if args[0] == "display-popup" {
+            self.asked.store(true, Ordering::SeqCst);
             (self.popup)(args, timeout)
         } else {
             SystemCommandRunner.run_bounded(program, args, timeout)
@@ -1100,13 +1103,16 @@ fn tmux_wrapped_system_runner_keeps_its_possible_jobs() {
         ),
     ];
     for (label, popup, script, submissions, expected) in cases {
-        let runner = Wrapper { popup };
         isolated_in(test, label, |fixture| {
             let (pool, popup_bin) = (new_pool(), "/fixture/handfest-approver");
             for route in ROUTES {
                 let fake = Fake::new(fixture.clone(), script);
                 fake.set("diagnostic", UNCONNECTED_TEXT);
+                let asked = AtomicBool::new(false);
+                let runner = Wrapper { popup, asked };
                 let drive = |timeline: &Timeline<'_>| {
+                    // The clock stands still for the discovery and for the client.
+                    eventually("popup", || runner.asked.load(Ordering::SeqCst));
                     timeline.await_client_ends(submissions);
                     timeline.pass_from(1);
                 };

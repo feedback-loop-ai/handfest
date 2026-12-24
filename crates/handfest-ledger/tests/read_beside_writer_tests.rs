@@ -146,6 +146,27 @@ fn observe<T: Debug>(
     Observed { result, elapsed }
 }
 
+/// Observes a read beside a live writer that lets readers in.
+///
+/// HF-910 states a limit for it: under load the lock table can omit the writer in the only two looks
+/// that a stalled reader takes within its grace, and the read is then refused. One refusal is
+/// therefore allowed, if it used up the whole grace. The second read is final.
+fn observe_beside_writer<T: Debug>(
+    label: &str,
+    db: &Path,
+    mut read: impl FnMut() -> Result<T, LedgerError>,
+) -> Observed<T> {
+    const GRACE: Duration = Duration::from_millis(500);
+    let first = observe(label, db, &mut read);
+    let refused = matches!(&first.result, Err(LedgerError::Integrity(m))
+        if m.ends_with("requires recovery before read-only audit"));
+    if refused && first.elapsed >= GRACE {
+        println!("{label}: refused once beside a live writer");
+        return observe(label, db, read);
+    }
+    first
+}
+
 fn open_and_audit(db: &Path) -> Result<usize, LedgerError> {
     audit(&SqliteLedger::open_read_only(db)?)
 }
@@ -392,8 +413,9 @@ fn live_writer_journal_is_read_at_open_and_on_an_open_reader() {
     assert_eq!(journal[..8], [0; 8]);
     assert!(journal[8..28].iter().any(|&b| b != 0));
 
-    let opened = observe("live writer journal, new open", &db, || open_and_audit(&db));
-    let read = observe("live writer journal, open reader", &db, || audit(&reader));
+    let opened =
+        observe_beside_writer("live writer journal, new open", &db, || open_and_audit(&db));
+    let read = observe_beside_writer("live writer journal, open reader", &db, || audit(&reader));
     assert_eq!(stored_bytes(&db), before);
     writer.execute("ROLLBACK;");
 
@@ -488,8 +510,11 @@ fn uncommitted_writer_held_past_the_grace_never_hides_the_committed_snapshot() {
     let reader = SqliteLedger::open_read_only(&db).unwrap();
     let audit_both = |label: &str| {
         std::thread::sleep(Duration::from_millis(600));
-        assert_snapshot(&observe(label, &db, || open_and_audit(&db)), 1);
-        assert_snapshot(&observe(label, &db, || audit(&reader)), 1);
+        assert_snapshot(
+            &observe_beside_writer(label, &db, || open_and_audit(&db)),
+            1,
+        );
+        assert_snapshot(&observe_beside_writer(label, &db, || audit(&reader)), 1);
         assert!(
             journal_of(&db).exists(),
             "the writer must still hold its journal"
@@ -547,19 +572,22 @@ fn writer_that_commits_or_rolls_back_during_a_read_leaves_its_snapshot_whole() {
     let next_receipt = next_receipt_sql(&dir, &db);
     let reader = SqliteLedger::open_read_only(&db).unwrap();
     let mut writer = WriterProcess::start(&db, UNSYNCED_WRITE);
-    let receipts = reader.with_read_snapshot(|hashes| {
-        writer.execute("ROLLBACK;");
-        writer.execute(&format!("BEGIN IMMEDIATE; {next_receipt}"));
-        // The commit waits for this read's lock, and completes once the snapshot is returned.
-        writer.send("COMMIT;");
-        std::thread::sleep(Duration::from_millis(50));
-        assert!(
-            journal_of(&db).exists(),
-            "the writer must not commit while the snapshot holds its lock"
-        );
-        Ok(hashes.receipt_hashes.len())
+    // A refused read never runs its visitor, so the writer goes on once.
+    let receipts = observe_beside_writer("read with a writer that goes on", &db, || {
+        reader.with_read_snapshot(|hashes| {
+            writer.execute("ROLLBACK;");
+            writer.execute(&format!("BEGIN IMMEDIATE; {next_receipt}"));
+            // The commit waits for this read's lock, and completes once the snapshot is returned.
+            writer.send("COMMIT;");
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(
+                journal_of(&db).exists(),
+                "the writer must not commit while the snapshot holds its lock"
+            );
+            Ok(hashes.receipt_hashes.len())
+        })
     });
-    assert_eq!(receipts.unwrap(), 1);
+    assert_snapshot(&receipts, 1);
     writer.wait_for(WRITER_DONE);
     assert_eq!(audit(&reader).unwrap(), 2);
     assert_eq!(open_and_audit(&db).unwrap(), 2);
@@ -903,7 +931,7 @@ fn read_only_authenticated_load_waits_for_writers_and_authenticates_what_it_read
     let sql = format!("BEGIN IMMEDIATE; {insert_second}");
     let mut writer = WriterProcess::start(&db, &sql);
     assert!(journal_of(&db).exists());
-    let beside = observe("authenticated load, live writer", &db, || load(&reader));
+    let beside = observe_beside_writer("authenticated load, live writer", &db, || load(&reader));
     writer.execute("ROLLBACK;");
     assert_eq!(beside.result.unwrap(), [first]);
     assert_eq!(asked.replace(0), 1);
@@ -954,8 +982,8 @@ fn bad_stored_row_is_an_authentication_error_until_the_ledger_cannot_be_read() {
     // A writer with a journal that does not block readers changes nothing about that report.
     let mut writer = WriterProcess::start(&db, UNSYNCED_WRITE);
     assert!(journal_of(&db).exists());
-    let beside = observe("bad row, live writer", &db, || reader.load_revocations());
-    let structural = observe("bad row, structural read", &db, || {
+    let beside = observe_beside_writer("bad row, live writer", &db, || reader.load_revocations());
+    let structural = observe_beside_writer("bad row, structural read", &db, || {
         reader.list_stored_revocations()
     });
     writer.execute("ROLLBACK;");
