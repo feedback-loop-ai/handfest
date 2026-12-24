@@ -36,7 +36,7 @@ mod recording_witness;
 use recording_witness::RecordingWitness;
 
 use common::{forge_record, unprotected_refusal, v1_checkpoint, UnverifiedStandIn};
-use contention::Meeting;
+use contention::{off_the_disk, Meeting};
 
 const NOW: i64 = 1_764_000_000;
 
@@ -1088,7 +1088,7 @@ impl CheckpointWitness for SyncMockWitness {
 #[test]
 fn concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader_audit() {
     use std::sync::Arc;
-    let dir = TempDir::new().unwrap();
+    let dir = off_the_disk();
     let db_path = dir.path().join("concurrent.sqlite");
     let _ = SqliteLedger::open(&db_path).unwrap();
     let sidecar = canonical_checkpoint_sidecar_path(&db_path).unwrap();

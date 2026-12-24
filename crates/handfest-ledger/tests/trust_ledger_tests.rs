@@ -49,7 +49,7 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use common::UnverifiedStandIn;
-use contention::Meeting;
+use contention::{off_the_disk, Meeting};
 
 const ALICE: u8 = 0xa1;
 const BOB: u8 = 0xb2;
@@ -257,7 +257,10 @@ struct Rig {
 
 impl Rig {
     fn new(route: Option<WitnessPolicy>) -> Self {
-        let dir = TempDir::new().unwrap();
+        Self::within(TempDir::new().unwrap(), route)
+    }
+
+    fn within(dir: TempDir, route: Option<WitnessPolicy>) -> Self {
         let db = dir.path().join("ledger.db");
         SqliteLedger::open(&db).unwrap();
         Self {
@@ -790,7 +793,7 @@ fn hf108_concurrent_mixed_chains_charge_one_permit() {
     };
 
     for _ in 0..5 {
-        let rig = Rig::new(None);
+        let rig = Rig::within(off_the_disk(), None);
         let (db, binding) = (&rig.db, &presence_at_leaf());
         let start = &Meeting::of(2 * THREADS_PER_LEAF);
         // A call waits behind the three others of its wave at most.

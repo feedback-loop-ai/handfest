@@ -17,7 +17,6 @@ use handfest_core::ast::{KeyId, Scalar};
 use handfest_core::gate::{VerifiedFacts, VerifiedMandate};
 use handfest_core::Verdict;
 use rusqlite::Connection;
-use tempfile::TempDir;
 
 use super::watched::{install, Watch};
 use super::ReadCaller;
@@ -27,8 +26,8 @@ use crate::{SqliteLedger, TrackRecord};
 mod contention;
 
 use contention::{
-    child_calls_mandate, dec, merge_request, root_calls_mandate, sum_and_calls_mandate, ts,
-    valentin_facts, Meeting, HANG,
+    child_calls_mandate, dec, merge_request, off_the_disk, root_calls_mandate,
+    sum_and_calls_mandate, ts, valentin_facts, Meeting, HANG,
 };
 
 /// The audits of one round.
@@ -183,7 +182,7 @@ fn assert_open_read_only_retries_transient_journal(ledger: &Path, expected_recei
 fn concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors(
 ) {
     const ROUNDS: usize = 20;
-    let dir = TempDir::new().unwrap();
+    let dir = off_the_disk();
     let ledger = dir.path().join("concurrent_journal.sqlite");
     let (vm, req, facts) = sum_and_calls_mandate();
     let mid = vm.ast.mandate_id();
@@ -236,7 +235,7 @@ fn concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_witho
 #[test]
 fn audit_snapshot_stays_consistent_under_concurrent_writes() {
     const ROUNDS: usize = 15;
-    let dir = TempDir::new().unwrap();
+    let dir = off_the_disk();
     let ledger = dir.path().join("concurrent.sqlite");
     let root = root_calls_mandate(100);
     let child = child_calls_mandate(root.ast.mandate_id(), "seat-1", 100);

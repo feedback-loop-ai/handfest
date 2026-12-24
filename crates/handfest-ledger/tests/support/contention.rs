@@ -8,6 +8,7 @@ use handfest_core::ast::{parse_rfc3339_utc, Decimal, HandfestAst, KeyId, Mandate
 use handfest_core::cnl::parse_mandate;
 use handfest_core::gate::{ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate};
 use handfest_core::AssuranceLevel;
+use tempfile::TempDir;
 
 /// Ends a case whose other side never comes. Nothing is judged by it.
 pub(crate) const HANG: Duration = Duration::from_secs(60);
@@ -45,6 +46,14 @@ impl Meeting {
         drop(state);
         assert!(!waited.timed_out(), "the other threads did not come");
     }
+}
+
+/// A directory in shared memory where the system has it.
+///
+/// Whoever waits for the lock of a ledger gives up after 5 seconds, and one stalled sync of a disk
+/// can take that long.
+pub(crate) fn off_the_disk() -> TempDir {
+    TempDir::new_in("/dev/shm").unwrap_or_else(|_| TempDir::new().unwrap())
 }
 
 pub(crate) fn ts(s: &str) -> i64 {

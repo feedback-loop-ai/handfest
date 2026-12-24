@@ -25,8 +25,8 @@ use tempfile::TempDir;
 
 use common::{assert_intact, edit_frame, forge_record, frame};
 use contention::{
-    child_calls_mandate, dec, key, merge_request, root_calls_mandate, ts, valentin_facts, verified,
-    Meeting,
+    child_calls_mandate, dec, key, merge_request, off_the_disk, root_calls_mandate, ts,
+    valentin_facts, verified, Meeting,
 };
 
 #[test]
@@ -352,7 +352,7 @@ fn denied_control_char_request_preserves_receipt_integrity_and_negative_quota_ro
 
 #[test]
 fn concurrent_connections_enforce_delete_journal_and_atomic_quota_without_race() {
-    let dir = TempDir::new().unwrap();
+    let dir = off_the_disk();
     let db_path = dir.path().join("concurrent.sqlite");
 
     // Initialize schema and verify rollback-journal DELETE mode on file-backed DB.
