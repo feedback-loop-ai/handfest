@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 
 use handfest_anchors::{
     sign_revocation_with, verify_revocation, AnchorRevocationAuthenticator, Ed25519Keypair,
+    SignedMandate,
 };
 use handfest_core::ast::{ActorDecl, Decimal, KeyId, MandateId, Scalar};
 use handfest_core::cnl::{parse_mandate, render_canonical};
@@ -24,7 +25,7 @@ use handfest_core::receipt::{EvidenceBlinding, ReceiptV2};
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::trust::{TenantId, TrustBinding, TrustPolicy};
 use handfest_core::ActorKind;
-use handfest_ledger::{LedgerError, SqliteLedger};
+use handfest_ledger::{LedgerError, ListLedger, ResourceLedger, SqliteLedger};
 use handfest_pep::{
     verify_mandate_envelopes, Caller, Clock, FactProvider, FactQuery, FactsUnavailable, GateCall,
     GateOutcome, ListGate, ListGateCall, ListOutcome, ListRecord, ListRequest, ListView, Operation,
@@ -405,12 +406,15 @@ impl Server {
     pub(crate) fn chain(&self) -> Vec<VerifiedMandate> {
         let source = format!("{} {}", self.reference(), self.grants.join("|"));
         SIGNED.with_borrow_mut(|signed| {
-            let chain = signed.entry(source).or_insert_with(|| self.sign());
+            let chain = signed
+                .entry(source)
+                .or_insert_with(|| verify_mandate_envelopes(&self.sign()).unwrap());
             chain.clone()
         })
     }
 
-    fn sign(&self) -> Vec<VerifiedMandate> {
+    /// The signed envelopes, root first.
+    pub(crate) fn sign(&self) -> Vec<SignedMandate> {
         let mut link = String::new();
         let mut signed = Vec::new();
         for (seed, terms) in (1..).zip(&self.grants) {
@@ -424,7 +428,7 @@ impl Server {
             let grant = key(seed).sign_mandate(&words, "local-ed25519", START, END);
             signed.push(grant.unwrap());
         }
-        verify_mandate_envelopes(&signed).unwrap()
+        signed
     }
 
     pub(crate) fn path(&self) -> PathBuf {
@@ -448,7 +452,7 @@ impl Server {
 
     pub(crate) fn gate_on<L>(&self, ledger: L) -> ListGate<L, Ticks>
     where
-        L: handfest_ledger::ListLedger + handfest_ledger::ResourceLedger,
+        L: ListLedger + ResourceLedger,
     {
         let gate = ListGate::new(
             self.binding(),
@@ -577,6 +581,15 @@ impl Server {
     pub(crate) fn read(&self, mail: &Mail, action: &str) -> Option<ReceiptV2> {
         let dir = tempfile::tempdir().unwrap();
         let ledger = SqliteLedger::open(dir.path().join("reads.sqlite")).unwrap();
+        self.read_on(ledger, mail, action)
+    }
+
+    pub(crate) fn read_on(
+        &self,
+        ledger: impl ResourceLedger,
+        mail: &Mail,
+        action: &str,
+    ) -> Option<ReceiptV2> {
         let mut gate = ResourceGate::new(
             self.binding(),
             self.reference(),
