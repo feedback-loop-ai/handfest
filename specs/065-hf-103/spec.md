@@ -1,0 +1,176 @@
+# HF-103 · Make timing-sensitive tests deterministic
+
+Source story: [HF-103 brief](../../.brokkr/state/tasks/handfest-roadmap/HF-103.md) (v0.1), with the records it links and the commission of this run. It is the last story before HF-111. The planning base is `53731fd`, which holds the [HF-907](../130-hf-907/spec.md) and [HF-911](../134-hf-911/spec.md) corrections. An earlier run of this story ended in a security hold. Its specification and implementation give this change no authority, and all its planning artifacts are new.
+
+## Outcome
+
+A release reviewer can trust a workspace test result on a loaded machine: a failure shows a fault in the product or its guard, and a pass shows that the case named by the test really happened.
+
+## Scope
+
+In scope are the tests and test fixtures of this workspace whose result depends on real time, scheduling or a resource that another process can take; the evidence for each of them; one sentence in `docs/security-model.md` (FR-021); and the planning and proof records of this change.
+
+Non-goals:
+
+- any change of a production deadline, refusal, message, order, wire format, command line or public interface;
+- repair of a product defect that a test shows. It is reported, and its test stays as it is;
+- a change of the clock that single ledger calls read before they wait for the lock;
+- the CI checks, the packaging script, `docs/product-brief.md` and `docs/reference/p256-review-packet.md`, which belong to HF-111. What this change makes stale there is listed and left alone;
+- the code of HF-204, HF-207 and HF-210, which is developed in parallel;
+- live signing, network services, publication and pushes.
+
+A test seam in production code is allowed only where a fixture cannot observe the state that it needs. It changes neither behavior nor the public interface.
+
+## Terms
+
+- **Inventory item:** one test, or one fixture shared by tests, whose result can depend on time, scheduling or a shared resource.
+- **Disposition:** how an item ends. Exactly one of: **repaired** (the fixture changed), **already repaired** (a later story removed the cause, shown by evidence, no change), **product defect** (reported with evidence, test unchanged) or **kept** (a real wait that tests a real deadline, with its reason).
+- **Observed state:** a fact that the test sees and that establishes its condition, such as input consumed, an event queued, a reply frame received or a process reaped. An elapsed duration is not one.
+- **Controlled schedule:** a repeatable arrangement that forces the order behind a failure, without relying on load.
+- **Guard removal:** the product check that a test covers, taken out on a disposable copy, after which the test must fail.
+
+## Inventory
+
+Each item is an observation from the brief, its records or the delivery records. None of them is a proven cause. The plan gives each item one owner, its cause with evidence, the observed state that replaces the wait, and the guard removal.
+
+| Item | Test | What was seen or reported | Story |
+| --- | --- | --- | --- |
+| I-01 | `tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_remaining` (`handfest-approver`), the deadline test of the story | Reported failed once under load; in an instrumented run the child ended before it had consumed the reply | US1 |
+| I-02 | `tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent` | An approval gets 250 ms of real time, and timed out | US1 |
+| I-03 | `tmux_handed_off_attempt_stays_charged` | Reads the publication directory directly after a cutoff; found it not yet disposed | US1 |
+| I-04 | `bound_socket_enforces_permissions_symlink_safety_and_stale_cleanup` | A process forked by a neighbouring test briefly holds the open listener; the product refuses correctly | US1 |
+| I-05 | `client_enforces_overall_request_deadline_against_slow_drip_peer` | Named by the commission as timing-sensitive | US1 |
+| I-06 | `client_shared_deadline_bounds_silent_peer_write_plus_read` | Named by the commission as timing-sensitive | US1 |
+| I-07 | `deadline_stream_writer_and_reader_share_single_overall_budget` | Got `ErrorKind::Interrupted` from a read | US1 |
+| I-08 | `tmux_internal_popup_binary_rejects_nul_and_missing_display` | `BrokenPipe` on a write to a program that had ended | US1 |
+| I-09 | `tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup` | 1.84 s against an upper limit of 800 ms | US1 |
+| I-10 | `tmux_caller_returns_by_cutoff_with_held_owner` | Shared setup failed under a 120 ms budget | US1 |
+| I-11 | `cli_binary_rejects_non_loopback_and_serves_loopback_requests` (`handfest-http`) | Loopback readiness is polled for a fixed count of short sleeps; the child is reaped only on success | US2 |
+| I-12 | `hf903_http_tests` | About one run in six fails beside 32 busy loops: reset connection, empty answer, unexpected status, port taken by another program | US2 |
+| I-13 | `free_address` in `hf212_capture_tests` and `trust_http_tests` | The port comes from the process ID, so two copies of a test program can choose one port, and a test then talks to the other copy's server | US2 |
+| I-14 | `poll_upstream_eof_detects_write_failure_behind_buffered_notification_in_fifo_order` (`handfest-mcp`) | The fixture signals before the notification is queued | US3 |
+| I-15 | `mapping_denials_chain_with_permits_preserve_quotas_and_exact_reasons` | Four of five responses | US3 |
+| I-16 | `subprocess_binary_smoke_test` | Two of four responses | US3 |
+| I-17 | `tools_call_permit_forwards_verbatim_relays_response_and_persists_receipt` | Two of three responses under a delayed reply; failed once under load | US3 |
+| I-18 | `pending_request_observes_cancellation_and_client_eof_on_silent_upstream` | The process ended successfully after 6.9 s against a limit of 5 s | US3 |
+| I-19 | `round8_eof_behind_64_notifications_aborts_tools_call_in_o1_without_burning_quota` | Wrong second response, or one receipt where none was expected | US3 |
+| I-20 | `hot_reload_fifo_at_startup_and_live_replacement_fail_promptly_without_hanging` | A 2 s startup limit that also covers database setup timed out | US3 |
+| I-21 | `readers_beside_an_upgrade_wait_and_see_one_whole_format` (`handfest-ledger`) | Busy ledger within the 5 s wait | US4 |
+| I-22 | `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors` | Busy ledger within the 5 s wait; on disk once a journal that needs recovery | US4 |
+| I-23 | `audit_snapshot_stays_consistent_under_concurrent_writes` | Busy ledger within the 5 s wait | US4 |
+| I-24 | `concurrent_connections_enforce_delete_journal_and_atomic_quota_without_race` | Busy ledger within the 5 s wait | US4 |
+| I-25 | `opens_and_audits_during_back_to_back_transactions_stay_consistent` | Failed once at a load of 30 to 40; the error text was not kept | US4 |
+| I-26 | `hf108_concurrent_mixed_chains_charge_one_permit` | `database is locked` for six of eight writers | US4 |
+
+State at the base, from reading only, with nothing run:
+
+- HF-907 replaced the timed writes of the popup tests with input placed in the pipe before the child starts. This may already close I-08, and it changes what remains of I-01, whose child still has a 15 ms budget that includes its own start. Neither is closed here.
+- I-13 still derives both ports from the process ID.
+- For I-07, the two product callers of `DeadlineStreamReader::read` found so far read through a frame reader that retries an interrupted read. The plan confirms this for every caller and names the source of the interruption before it changes the test.
+- At `refs/operator/hf-207` (`2705785`), HF-207 changes no test file that holds an item of this table.
+
+## User scenarios
+
+### US1 Approval deadlines and approver sockets (P1)
+
+A reviewer runs the approver tests on a busy machine and each approval, denial, timeout and socket refusal comes out as the test names it.
+
+Given an affirmative reply that the popup has observably consumed with less than 25 ms of its budget left, when the popup decides, then it times out with no result file, however long the child took to start. Given an approval that the test expects, when the host delays the prompt, then the delay alone cannot turn it into a timeout. Given an unambiguous denial, no input before expiry, or ambiguous input, when each runs under controlled timing with a real child, then each yields its own exact outcome. Given a stale socket file whose listener no process can have inherited, when the socket is bound, then every existing permission, symlink and cleanup assertion holds.
+
+### US2 HTTP startup and server identity (P1)
+
+A reviewer runs the HTTP tests, also several copies at once, and each request reaches the server that its own test started.
+
+Given the real CLI configured for loopback, when it becomes ready, then one permitted payment is sent once and reaches the upstream exactly once. Given several copies of one test program started together, when each starts its server, then no test talks to the server of another copy. Given a child that ends early, or stays alive without serving, when the test waits, then it reports which of the two happened and leaves no child behind.
+
+### US3 MCP replies, ordering and shutdown (P1)
+
+A reviewer can tell a lost reply or a charge after termination from a test client that left too early.
+
+Given a client that keeps its input open, when the upstream reply is delayed, then every expected response arrives and only then does the client end its input. Given a notification that the transport has queued, when the write then fails, then the consumer receives the notification first and the failure second. Given a published upstream termination behind 64 queued notifications, when the next call arrives, then it is refused and nothing is charged. Given a client that ends its input while a reply is pending, when the documented shutdown limit passes, then the dedicated EOF tests still see the proxy end.
+
+### US4 Ledger reads beside writers (P1)
+
+A reviewer can tell an integrity or quota fault from a fixture that asks for more than the product promises.
+
+Given writers that hold the ledger in a state the test has observed, when readers and other writers contend with them within the product's 5 s wait, then every quota, format and audit assertion holds. Given a lock held past that wait, when a caller needs it, then the product still reports the ledger busy.
+
+### US5 A complete and checkable record (P2)
+
+The operator can see every timing dependency, what was done about it, and what parallel work must check again.
+
+Given the finished change, when the operator reads its records, then every item has one owner and one disposition, every document sentence that became false is listed, and the files to recheck for HF-207 and other parallel stories are named.
+
+## Failure cases
+
+- A test fails because the product is wrong: the test is not adapted; the defect is reported with its evidence. If the defect can approve, charge, lose or hide something it must not, work stops with `security-hold`.
+- The proxy loses a response while the client still listens: that is a product defect under the line above, not a fixture to extend.
+- A cause cannot be established: the item stays open and is reported as such. A passing repetition count does not close it.
+- A readiness wait, accept, FIFO open, thread or child exceeds its bound: the test fails with a diagnostic that names the step, and cleanup still completes.
+- An assertion fails halfway: children, threads, sockets and temporary files are still ended, joined and removed, and a worker's own failure is not discarded.
+- A process cannot be reaped, or a status check fails: it is reported; a failed check never counts as "still running" or as success.
+
+## Functional requirements
+
+- **FR-001** (US1) Each approver timing test must establish its case by observed state. Child startup, sleeps between writes and host scheduling must not decide which case runs. Events that the reader sees separately are distinguished from bytes written into an input pipe.
+- **FR-002** (US1) The popup's approval, unambiguous denial, ambiguous-input denial and no-input expiry must each be exercised through a real child under controlled timing, with exact exit status and result bytes or absence. HF-907's behavior, its 25 ms window and its focused tests are preserved; any conflict is reported.
+- **FR-003** (US1) The socket, client and stream deadline tests must not depend on what neighbouring tests do to the shared process: inherited descriptors and delivered signals must not change their result, and every existing assertion stays. For an interrupted read, every product caller is checked first.
+- **FR-004** (US2) Every HTTP test must establish that the server which answers is the one it started, or choose addresses so that no two processes can obtain the same one.
+- **FR-005** (US2) HTTP readiness must be one bounded decision that tells early exit from expiry. Payment attempts are counted where the real fixture sends them, a payment is sent once, and the non-loopback `cli_args` refusal stays.
+- **FR-006** (US2) Test peers, upstreams and workers must end within a bound even when no connection arrives. A final count of upstream connections must include connections that queued before shutdown, and a worker failure must surface on success and during unwinding.
+- **FR-007** (US3) Before any change, the cause of each missing MCP reply in I-15 to I-17 must be established, including whether the client ending its input is the only way to lose one while it listens.
+- **FR-008** (US3) Reply-count fixtures must keep the client's input open until the expected complete response frames have arrived, within a bound, and keep all response IDs and order, exact counts, upstream call counts, verbatim forwarding, denial reasons, receipt hashes, quota and diagnostics assertions.
+- **FR-009** (US3) The notification and termination tests must observe the queueing or publication that they depend on before they act, keeping the 64-message backlog, FIFO order, terminal error and zero-receipt assertion.
+- **FR-010** (US3) Process-end and startup limits in I-18 and I-20 must measure only the step they claim to bound, with setup and cleanup bounded separately. The production shutdown limit after client EOF and its dedicated tests are unchanged.
+- **FR-011** (US4) For each item I-21 to I-26, evidence must decide whether the fixture or the product's read or write path is at fault. A corrected fixture must stay within what the product promises and keep every consistency, format, quota and audit assertion. The 5 s wait is unchanged.
+- **FR-012** (US1) Every path that starts a child, thread, watchdog or FIFO writer must bound it and join or reap it, with an owner that can still recover an unreaped child after the first cleanup failed. The first cleanup result is checked before recovery, and the real wait status is recorded.
+- **FR-013** (US2) Where a test observes another process, a completed status check must be timestamped when it completes and a failed check must never count as pending. Where it samples process state that can go stale, a stale sample and an exit during sampling are handled within the original budget and exercised by a control.
+- **FR-014** (US5) The workspace must be searched for sleeps used as synchronization, short timeouts that must not expire, and elapsed-time upper limits. Each finding is listed with its disposition. Those that failed, or share a cause with one that did, are repaired. A test of a real deadline may keep one real wait with a reason.
+- **FR-015** (US5) Each item has one owner and one disposition. A failure already repaired by a later story is proven repaired and closed in the record without a change. No assertion is owned twice.
+- **FR-016** (US5) No repair may add a retry, widen what is accepted, ignore or serialize a test, remove an assertion, or lengthen a timeout as the cure.
+- **FR-017** (US5) Load, temporary storage and repetition counts must be declared before measuring. Totals and every failure are recorded in the change; full logs are kept under `.brokkr/state/hf103/logs`. Host and platform limits and unverified checks are named.
+- **FR-018** (US5) The earlier review record below is kept, with its severities, and each entry is answered in the plan.
+- **FR-019** (US5) One table in the plan lists every document sentence and source comment that this change makes false, found by search, and what HF-111 must refresh.
+- **FR-020** (US5) Shared test helpers must stay compatible with parallel work. The record names every test file of this change that HF-207 also changes, and the places to recheck for HF-204, HF-206, HF-208, HF-210, HF-211 and HF-212.
+- **FR-021** (US4) `docs/security-model.md` must say that a grant can still be permitted for the length of a single ledger call's wait for the lock, at most 5 s, unless a page already says so.
+
+## Success criteria
+
+- **SC-001** (US1) For every repaired item of US1, the old fixture fails under its controlled schedule, the new one passes under the same schedule, all declared repetitions under load pass, and the test fails under its guard removal.
+- **SC-002** (US1) The four popup cases of FR-002 yield their exact outcomes in every declared repetition, and no case is decided by child startup time.
+- **SC-003** (US2) For every repaired item of US2, the same four proofs as SC-001 hold, and eight copies of a port-using test program started together pass in every declared round.
+- **SC-004** (US2) The loopback payment returns HTTP 200 with body `{"relayed":true}` and one upstream hit; controls show the distinct early-exit and expiry reports, a counted payment attempt, and zero unreaped children after success, failure and forced assertion failure.
+- **SC-005** (US3) With the final reply delayed past 500 ms, each old reply-count fixture loses a response and each new one receives all of them; the causes recorded for I-15 to I-17 explain every observed loss or name what stays unexplained.
+- **SC-006** (US3) For every repaired item of US3, the same four proofs as SC-001 hold, and the dedicated EOF tests pass unchanged.
+- **SC-007** (US4) Every item I-21 to I-26 has an established cause and a disposition; repaired ones meet the four proofs of SC-001 with temporary files on disk and in memory, and a lock held past 5 s is still reported busy.
+- **SC-008** (US5) Every inventory item and every search finding has exactly one owner and one disposition, and the number of ignored tests and serialized runs has not grown. No assertion is removed or widened.
+- **SC-009** (US5) `cargo fmt --all -- --check` and workspace Clippy with all targets and warnings denied pass. The workspace tests pass three times with default features and three times with all features beside the declared load, on the CPUs of this run. Test files stay under 2,000 lines and production files under 800.
+- **SC-010** (US5) The change records contain the failure record, the table of FR-019 and the recheck list of FR-020; no tracked file says how a corrected prompt defect could be used.
+- **SC-011** (US4) A search of the documents finds the statement of FR-021.
+
+## Earlier review record
+
+Review 3175 of the earlier run, and the observations the brief keeps from it. They stay on record. The original refusal stands, and no severity is lowered.
+
+| ID | Severity | What this change owes |
+| --- | --- | --- |
+| `popup-ambiguous-input-approval` | High | Corrected by HF-907. Verify it in the combined revision and keep its tests (FR-002) |
+| `popup-split-input-proof` | Medium | Causal order of popup input (FR-001, FR-002) |
+| `upstream-shutdown-drain` | Medium | Final connection count after shutdown (FR-006) |
+| `probe-peer-unbounded-accept` | Medium | Bounded peers without a connection (FR-006) |
+| `readiness-payment-observation` | Medium | Payment observed where it is sent (FR-005) |
+| `child-cleanup-recovery` | Medium | Recovery of an unreaped child (FR-012) |
+| `stale-fd-exit-proof` | Medium | Stale sample and exit during sampling (FR-013) |
+| `observer-fifo-writer-lifetime` | Medium | Bounded and joined writers and watchdogs (FR-012) |
+| `observer-exit-evidence` | Medium | Timestamp and failed status check (FR-013) |
+| `upstream-unwind-worker-result` | Medium | Worker failure during unwinding (FR-006) |
+| `http-startup-test-file-size` | Low | File size limit (SC-009) |
+| `delivery-proof-record` | Low | Failure record and full logs (FR-017) |
+
+## Assumptions
+
+- "The client still listens" means that the client has not ended its input. The limit after the client's EOF is intended product behavior that the brief keeps, so a reply later than that limit after EOF is not a lost response. FR-007 reports any other loss.
+- The commission of this run is later than the brief. Where the brief asks for every named passing line in the record, the tracked record holds totals and every failure, and the full logs hold the passing lines.
+- The gate keeps temporary test files in memory. Ledger failures were seen on disk, so their proofs use both.
+- The linked records measured older trees. Their line numbers and rates are leads, and the plan establishes the present state.
+- The host is Linux. Other platforms stay unverified unless the plan says how they are checked.
