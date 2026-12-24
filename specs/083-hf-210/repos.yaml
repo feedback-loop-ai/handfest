@@ -1,0 +1,43 @@
+{
+  "feature": "083-hf-210",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-pep/examples/draft_send/main.rs",
+        "crates/handfest-pep/examples/draft_send/flow.rs",
+        "crates/handfest-pep/examples/draft_send/draft.rs",
+        "crates/handfest-pep/examples/draft_send/codec.rs",
+        "crates/handfest-pep/examples/draft_send/proposal.rs",
+        "crates/handfest-pep/examples/draft_send/approval.rs",
+        "crates/handfest-pep/examples/draft_send/review.rs",
+        "crates/handfest-pep/examples/draft_send/outbox.rs",
+        "crates/handfest-pep/examples/draft_send/host.rs",
+        "crates/handfest-pep/examples/draft_send/outcome.rs",
+        "crates/handfest-pep/examples/draft_send/provider.rs",
+        "crates/handfest-pep/tests/hf210/main.rs",
+        "crates/handfest-pep/tests/hf210/world.rs",
+        "crates/handfest-pep/tests/hf210/fake_provider.rs",
+        "crates/handfest-pep/tests/hf210/draft_cases.rs",
+        "crates/handfest-pep/tests/hf210/review_cases.rs",
+        "crates/handfest-pep/tests/hf210/approval_cases.rs",
+        "crates/handfest-pep/tests/hf210/dispatch_cases.rs",
+        "crates/handfest-pep/tests/hf210/change_cases.rs",
+        "crates/handfest-pep/tests/hf210/revoke_cases.rs",
+        "crates/handfest-pep/tests/hf210/retry_cases.rs",
+        "crates/handfest-pep/tests/hf210/provider_cases.rs",
+        "crates/handfest-pep/tests/hf210/leak_cases.rs",
+        "crates/handfest-pep/tests/hf210/example_cases.rs",
+        "scripts/check-hf210-documents.py",
+        "docs/guides/exact-draft-approval.md",
+        "docs/reference/exact-draft-delivery.md",
+        "docs/guides/README.md",
+        "docs/guides/embedding-facts.md",
+        "docs/reference/operations.md",
+        "docs/status.md"
+      ]
+    }
+  ]
+}
