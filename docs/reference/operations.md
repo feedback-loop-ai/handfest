@@ -73,6 +73,8 @@ It leaves the operation's own charge out of the usage. A limit that this operati
 
 **Under a [limit over a period](windowed-limits.md), later operations can refuse it.** The period is counted back from the time of the check. When this operation's charge no longer counts there and others have filled the period, acting now would exceed the limit. The refusal is `CallQuotaExhausted` or `SumQuotaExceeded`, and it ends when the others stop counting.
 
+**The period limits when permits are given, not when they are used.** A passed check takes up no period. A host that holds permits back can hand over more actions within one period than the limit names, though never more than it has permits. If the pace of the actions matters, hand each one over soon after its permit.
+
 It refuses:
 
 * a revocation of a mandate or key of the chain (`RevokedMandate`, `RevokedKey`), an expired grant (`InvalidProof`), a full period as above and a trust policy that no longer admits the request (`TrustPolicy`, with its cause);
