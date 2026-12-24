@@ -9,13 +9,16 @@ use std::process::Command;
 
 use handfest_core::ast::encode_lower_hex;
 use handfest_core::operation::OperationId;
+use handfest_core::receipt::RefusalCode;
+use handfest_pep::OperationError;
 use serde_json::json;
 
 use crate::codec::sha256;
+use crate::draft::{AddressFault, Bound, DraftRefusal, Member};
 use crate::draft_cases::Message;
 use crate::fake_provider::FakeProvider;
 use crate::host::{SourceUnavailable, Step};
-use crate::outcome::Outcome;
+use crate::outcome::{AdmitError, Cause, Changed, HostFailure, Outcome, PolicyCause, Refusal};
 use crate::proposal::Proposal;
 use crate::review::review;
 use crate::world::{approve, parties, policy_bytes, text_for, World, END, SENDER, START, STRANGER};
@@ -300,4 +303,130 @@ fn outbox_modes() {
         "outcome",
     ];
     assert_eq!(names, written);
+}
+
+/// Each is a fixed text with a position or a fixed name. So nothing that an input chose can stand in
+/// one.
+#[test]
+fn every_draft_refusal_is_a_fixed_text() {
+    let member = Member::Bcc;
+    let address = |fault| DraftRefusal::Address {
+        member,
+        position: 1,
+        fault,
+    };
+    let drafts = [
+        DraftRefusal::TooLarge(Bound::Input),
+        DraftRefusal::TooLarge(Bound::Recipients),
+        DraftRefusal::TooLarge(Bound::Subject),
+        DraftRefusal::TooLarge(Bound::Body),
+        DraftRefusal::TooLarge(Bound::Attachments),
+        DraftRefusal::TooLarge(Bound::AttachmentName),
+        DraftRefusal::TooLarge(Bound::MediaType),
+        DraftRefusal::TooLarge(Bound::Content),
+        DraftRefusal::Syntax,
+        DraftRefusal::RepeatedMember,
+        DraftRefusal::UnknownMember,
+        DraftRefusal::MissingMember(Member::Subject),
+        DraftRefusal::WrongKind(Member::Document),
+        DraftRefusal::Version,
+        address(AddressFault::Length),
+        address(AddressFault::Form),
+        DraftRefusal::DuplicateRecipient {
+            member,
+            position: 1,
+        },
+        DraftRefusal::NoRecipient,
+        DraftRefusal::Subject,
+        DraftRefusal::AttachmentName(1),
+        DraftRefusal::MediaType(1),
+        DraftRefusal::Content(1),
+        DraftRefusal::ContentCount,
+        DraftRefusal::Identity,
+        DraftRefusal::Encoding,
+    ];
+    let drafts = drafts.map(|refusal| AdmitError::from(Refusal::Draft(refusal)).to_string());
+    let expected = "\
+the input is over its bound
+the number of recipients is over its bound
+the subject is over its bound
+the body is over its bound
+the number of attachments is over its bound
+an attachment name is over its bound
+a media type is over its bound
+an attachment's content is over its bound
+the input is not JSON in UTF-8
+a member is repeated
+a member is unknown
+'subject' is missing
+'document' has the wrong kind
+the format version is not known
+address 1 of 'bcc' has a wrong length
+address 1 of 'bcc' has a wrong form
+address 1 of 'bcc' is repeated
+there is no recipient
+the subject has a control character
+the name of attachment 1 is refused
+the media type of attachment 1 is refused
+the content of attachment 1 is not the declared one
+there is not one content for each attachment
+the operation identity is refused
+the bytes are not a canonical draft";
+    assert_eq!(drafts, expected.lines().collect::<Vec<_>>()[..]);
+}
+
+/// None of these says that a message was sent or delivered, and unknown says neither.
+#[test]
+fn every_outcome_and_failure_is_a_fixed_text() {
+    let outcomes = [
+        Outcome::Refused(Refusal::NotThisApproval),
+        Outcome::Refused(Refusal::Signature),
+        Outcome::Refused(Refusal::Policy(PolicyCause::NoApplicableRule)),
+        Outcome::Refused(Refusal::PolicyUnreadable),
+        Outcome::Refused(Refusal::OtherDraft),
+        Outcome::Refused(Refusal::IdentityMismatch),
+        Outcome::Refused(Refusal::Window),
+        Outcome::Denied(RefusalCode::RevokedKey),
+        Outcome::NotHandedOff(Cause::Refused(RefusalCode::InvalidProof)),
+        Outcome::NotHandedOff(Cause::Changed(Changed::Draft)),
+        Outcome::Accepted,
+        Outcome::ProviderRefused,
+        Outcome::Unknown,
+    ];
+    let expected = "\
+refused: the signed text does not approve this draft
+refused: the approval does not verify
+refused: the trust policy refuses: no-applicable-rule
+refused: the trust policy cannot be read
+refused: the operation identity has another draft
+refused: the draft has another operation identity
+refused: the validity window cannot be shown
+denied: RevokedKey
+not handed off: InvalidProof
+not handed off: changed draft
+accepted by the provider
+refused by the provider
+unknown";
+    let outcomes = outcomes.map(|outcome| outcome.to_string());
+    assert_eq!(outcomes, expected.lines().collect::<Vec<_>>()[..]);
+
+    let failures = [
+        HostFailure::NoIntent,
+        HostFailure::Store,
+        HostFailure::Policy,
+        HostFailure::Revocations,
+        HostFailure::Key,
+        HostFailure::Undecided(OperationError::Conflict),
+        HostFailure::NotRecorded,
+    ];
+    let expected = "\
+the operation identity has no intent
+the outbox cannot be read or written
+the trust policy cannot be read
+the revocations cannot be read
+the commitment key cannot be read
+no decision: the operation identity is already recorded for a different request
+the outcome was not recorded";
+    let failures = failures.map(|failure| AdmitError::from(failure).to_string());
+    assert_eq!(failures, expected.lines().collect::<Vec<_>>()[..]);
 }

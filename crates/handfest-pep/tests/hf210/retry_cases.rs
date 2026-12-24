@@ -77,6 +77,19 @@ fn a_second_publication_changes_nothing() {
     assert_eq!(kept.unwrap().approval.valid_until, END);
 }
 
+/// Only an intent in the way means that another attempt was first. Anything else there is a fault.
+#[test]
+fn a_file_in_the_way_of_an_intent_is_a_fault() {
+    let (world, parcel) = (World::new(), Message::sample().parcel());
+    let intent = world.intent_dir(parcel.draft().operation());
+    fs::write(&intent, "in the way").unwrap();
+    let outbox = world.outbox();
+    let published = outbox.publish(&parcel, &approve(&parcel), &world.key_file());
+    assert!(published.is_err(), "{published:?}");
+    assert_eq!(fs::read(&intent).unwrap(), b"in the way");
+    assert_eq!(kept_in(&world).len(), 1);
+}
+
 /// A dead host leaves its unfinished directory behind.
 #[test]
 fn an_unfinished_directory_is_no_intent() {
