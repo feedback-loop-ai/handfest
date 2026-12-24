@@ -186,11 +186,11 @@ fn every_case_runs_on_both_adapters_and_they_agree() {
     let cases = &suite().table.cases;
     let runs: Vec<_> = cases.iter().flat_map(|case| both(&case.id)).collect();
     complete(&suite().table, &["rest", "mcp"], &runs).unwrap();
-    assert_eq!((cases.len(), runs.len()), (142, 284));
+    assert_eq!((cases.len(), runs.len()), (144, 288));
     let stated: usize = cases.iter().map(|case| case.steps.len()).sum();
     let ran: usize = runs.iter().map(|run| run.steps.len()).sum();
     assert_eq!(ran, stated * 2);
-    // Every other case compares receipts. These four decide nothing: a registration that opens,
+    // Every other case compares receipts. These decide nothing: a registration that opens,
     // lapses or ends by its clock leaves no record.
     let silent = runs.iter().filter(|run| {
         let mut steps = run.steps.iter();
@@ -200,7 +200,9 @@ fn every_case_runs_on_both_adapters_and_they_agree() {
     let expected = [
         "id.directory",
         "notice.clock-back",
+        "notice.clock-back-late",
         "notice.lapse",
+        "notice.late-lapse",
         "notice.monotonic-back",
     ];
     assert_eq!(silent, BTreeSet::from(expected));

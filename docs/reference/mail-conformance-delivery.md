@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Ten independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab` and `cf10c566`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Eleven independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566` and `923fedd1`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -266,11 +266,18 @@ Ten independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd
 | The check of a sender was only ever `pass` or `fail`, so a server that takes every other word for `pass` passed | `fact.dmarc` |
 | One address outside ASCII was tested, so a server that turns full-width letters, an ideographic full stop, a character without width or the Kelvin sign into ASCII passed | `id.look-alikes` |
 | Four stated rules had no case: a term is no pattern and is not trimmed, a short body is its own preview, and a sender domain keeps its capitals | `search.code`, `read.preview` and `fact.sender-domain` |
-| No mail arrived after the lifetime and before the next tick, so a server that gives the notice at that arrival, and so shows that mail came, passed | `notice.late` |
+| No mail arrived after the lifetime and before the next tick, so a server that gives the notice at that arrival, and so shows that mail came, passed | `notice.late` for a registration that a revocation ended, `notice.late-lapse` for one that its lifetime alone ends |
 | Hidden mail during a lifetime came to the watched folder only | `notice.arrivals`, now also with mail to another folder and to another mailbox |
 | Four values were never tried with their limits: a sender domain with a dot or a blank at its end, a stored code between blanks, a header in other letters, and an empty term with the cursor of a list without one | `fact.sender-domain`, `code.form`, `search.other-parts` and `list.cursor-foreign` |
 | A sender with another result of the check, or with a domain that is only like the one of the condition, was in reads and subscriptions only, so a server whose list decides by itself passed | `fact.senders.list` |
 | A preview was pushed to a wait only, every event came from the folder `inbox`, and no term with a blank inside had to match | `push.preview`, `push.other-folder` and `search.other-parts` |
+| Of the characters that no code has, only a hyphen, a blank and a letter outside ASCII were tried at an accepted length | `code.form`, also with `_`, `.` and `/` |
+| No sender was without an at sign, and no page said what its domain is, so a server that then takes the whole text as the domain passed | `fact.sender-domain` and `fact.senders.list`, and a sentence in the format |
+| No mail arrived between a clock that went back and the next tick, so a server that gives the notice at that arrival passed | `notice.clock-back-late` |
+| The list lacked a domain with a capital letter and one with a blank at its end, although the data model named them | `fact.senders.list` |
+| Every other result of the check lacked the word `pass`, so a server that looks for that word, or ignores its case, passed | `fact.dmarc` and `fact.senders.list` |
+| No body was empty, so a server that takes an empty text for a missing part passed | `read.preview` |
+| 103 small changes of the server were made by a script, one at a time, and run against the table. Of those that compile, three showed that no accepted address had a local part of one letter, a digit in it or a label of one letter | `id.near` |
 | No case had a grant that does not verify while the ledger fails, so a server that answers `refused` and reports nothing passed | Two more steps in `deny.ledger-fault` and two in `wait.ledger-fault` |
 | **No two callers waited for different parts when one message arrived**, so a server that sends each of them the text of the first passed. Waits for headers and for a body were only ever refused | `push.parts` and `wait.parts` |
 | **Every served code was in capitals and began with `QZ`**, so a server that takes the usual code of digits for no code, or that changes its letters, passed | `code.kinds` |
@@ -282,7 +289,7 @@ Ten independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 142 cases with 955 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 144 cases with 993 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 

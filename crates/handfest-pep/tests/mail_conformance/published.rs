@@ -10,7 +10,7 @@ use handfest_pep::verify_mandate_envelopes;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::disclosure::{marker, messages, windows, Marked};
+use crate::disclosure::{marker, messages, windows, Marked, BARE};
 use crate::generate::generate;
 use crate::runner::Suite;
 use crate::runner_proof::{named_cases, PAGE};
@@ -343,14 +343,19 @@ fn each_value_has_a_marker_that_no_other_value_holds() {
         (first, message)
     });
     let every: BTreeMap<_, Marked> = every.collect();
-    // The four worlds, and the forty-one messages that arrive.
-    assert_eq!(every.len(), 12 + 6 + 11 + 4 + 41);
+    // The four worlds, and the fifty-four messages that arrive.
+    assert_eq!(every.len(), 12 + 6 + 11 + 4 + 54);
     let mut owners = BTreeMap::<String, String>::new();
     let mut values = BTreeMap::<String, String>::new();
     let mut shared = 0;
+    let mut bare = Vec::new();
     for message in every.values() {
         assert!(message.id.len() >= 8, "{}", message.id);
         for (_, value) in message.values() {
+            if BARE.contains(&value) {
+                bare.push(value.to_string());
+                continue;
+            }
             let marker = marker(value);
             for window in windows(&marker) {
                 let owner = owners.entry(window).or_insert_with(|| marker.clone());
@@ -360,6 +365,8 @@ fn each_value_has_a_marker_that_no_other_value_holds() {
             shared += usize::from(former.is_some());
         }
     }
+    // An empty body, and a sender without an at sign in a read and in a list.
+    assert_eq!(bare, ["", "example.org", "example.org"]);
     // The two paired worlds serve the same three codes. No other value occurs twice.
     assert_eq!(shared, 3);
     for (marker, value) in &values {

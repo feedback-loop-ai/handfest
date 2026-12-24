@@ -28,11 +28,11 @@ A message states `id`, `folder` (in a world; one that arrives gets it from its s
 | --- | --- |
 | `code` | `code`, if it is 4 to 12 ASCII letters and digits. Otherwise the message has no code |
 | `headers` | Four lines, joined by one line feed and with none at the end: `From: <sender_name> <<sender>>`, `To: <recipient_name> <<recipient address>>`, `Subject: <subject>`, `Date: <date>`. The inner pair of `<` and `>` around each address is written |
-| `body` | `body` |
-| `preview` | The first 32 characters of `body`. A character is one Unicode scalar value, and neither a byte nor a UTF-16 unit |
+| `body` | `body`, also when it is empty |
+| `preview` | The first 32 characters of `body`. A character is one Unicode scalar value, and neither a byte nor a UTF-16 unit. The preview of an empty `body` is empty |
 | `ref` | `id`. A list alone has this field |
 
-The fact `message.from.domain` is everything that follows the first `@` in `sender`, unchanged, and `message.auth.dmarc` is `dmarc`.
+The fact `message.from.domain` is everything that follows the first `@` in `sender`, unchanged, and empty where `sender` has no `@`, and `message.auth.dmarc` is `dmarc`.
 
 A search term is compared byte for byte. A row matches if one of the asked `code`, `headers`, `body` and `preview` values contains it. A term never matches `ref`.
 

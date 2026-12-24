@@ -10,6 +10,9 @@ use crate::closed::Part;
 use crate::runner::{Run, Sent};
 use crate::{both, case, suite, told, REFUSED, SUITE};
 
+/// The two values of the table that hold no marker.
+pub(crate) const BARE: [&str; 2] = ["example.org", ""];
+
 /// The texts of one published message, read apart from the example's own reader.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Marked {
@@ -123,6 +126,15 @@ pub(crate) fn marker(value: &str) -> String {
     marker.take_while(char::is_ascii_alphanumeric).collect()
 }
 
+/// Every text that is searched for `value`. A sender without an at sign that is the domain of the
+/// condition, and an empty body, have no marker and hide nothing.
+pub(crate) fn searched(value: &str) -> Vec<String> {
+    if BARE.contains(&value) {
+        return Vec::new();
+    }
+    windows(&marker(value))
+}
+
 fn is_digits(text: &str) -> bool {
     text.bytes().all(|byte| byte.is_ascii_digit())
 }
@@ -161,7 +173,7 @@ fn hidden(messages: &Messages, id: &str, session: &str) -> BTreeSet<String> {
             let is_seen =
                 part.is_some_and(|part| sees.is_some_and(|sees| sees.parts.contains(&part)));
             if !is_seen {
-                hidden.extend(windows(&marker(value)));
+                hidden.extend(searched(value));
             }
         }
     }
@@ -207,9 +219,7 @@ fn no_case_shows_a_hidden_value() {
         .chain(messages.arrivals.values())
         .flatten();
     let values = every.flat_map(|(_, message)| message.values());
-    let every: BTreeSet<_> = values
-        .flat_map(|(_, value)| windows(&marker(value)))
-        .collect();
+    let every: BTreeSet<_> = values.flat_map(|(_, value)| searched(value)).collect();
     assert!(every.len() > 1_000);
     let mut files = 0;
     for run in suite().table.cases.iter().flat_map(|case| both(&case.id)) {
@@ -222,7 +232,7 @@ fn no_case_shows_a_hidden_value() {
             files += 1;
         }
     }
-    assert!(files >= 284);
+    assert!(files >= 288);
     let file = both("read.code")[0].ledger_dir.path().join("ledger.sqlite");
     let action = BTreeSet::from(["mail.code.read".to_string()]);
     assert!(

@@ -231,4 +231,9 @@ fn a_notice_never_comes_early() {
             assert_eq!((notices(run), run.steps.len()), (vec![7], 8), "{id}");
         }
     }
+    // Mail that comes before that tick finds the ending, and changes neither the notice nor its time.
+    for run in both("notice.clock-back-late") {
+        is_row(run, 3, &[], 0, &["ClockWentBack", "ClockWentBack"]);
+        assert_eq!((notices(run), run.steps[8].sent.len()), (vec![8], 2));
+    }
 }
