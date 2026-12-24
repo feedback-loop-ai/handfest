@@ -5,19 +5,20 @@ What the list gate delivery proves, what it leaves open, and what other stories 
 | Revision | Full SHA |
 | --- | --- |
 | Planning base | `0c6879fb957f544b66edcb10811ffd7184ab5341` |
-| Last change to code and tests, gates and coverage measured here | `0d29990f2e3b60f7443b27023ac26d2737e04911` |
-| Guard removals | `2671ffa544852775fe807115fd45d5caa1d0dd27`, one named below at the revision above |
+| Last change to code and tests, checks run here | `4a4072a5334c1e7634ea8a0faee89e8e9aa17162` |
+| Coverage | `0d29990f2e3b60f7443b27023ac26d2737e04911` |
+| Guard removals | `2671ffa544852775fe807115fd45d5caa1d0dd27`, one named below at `0d29990f`, and those after the review at `4a4072a5` |
 
-Every result was observed on 24 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits after the measured revision change this record and the marks of the tasks only.
+Every result was observed on 24 December 2026 by the implementer, with synthetic data, disposable keys and no network. From `0d29990f` to `4a4072a5` no line of the library or the example outside unit tests changed. The commits after `4a4072a5` change this record only.
 
 ## Result
 
 | Criterion | Outcome | Shown by |
 | --- | --- | --- |
-| SC-001 | Met | `a_page_holds_exactly_the_permitted_rows_and_the_asked_fields`, `a_term_in_a_field_that_was_not_asked_for_gives_no_hit`, `a_gate_needs_the_pinned_definition_and_a_description_that_it_supports`, `a_row_is_returned_exactly_when_single_reads_of_its_fields_are_permitted` |
+| SC-001 | Met | `a_page_holds_exactly_the_permitted_rows_and_the_asked_fields`, `a_term_in_a_field_that_was_not_asked_for_gives_no_hit`, `a_gate_needs_the_pinned_definition_and_a_description_that_it_supports`, `a_row_is_returned_exactly_when_single_reads_of_its_fields_are_permitted`, `a_policy_that_differs_by_action_hides_the_rows_whose_single_reads_it_refuses` |
 | SC-002 | Met | `each_check_refuses_one_call_before_the_next_one_and_charges_nothing`, `each_check_refuses_with_its_code_and_the_first_failing_one_wins`, `each_refusal_has_its_typed_cause` |
 | SC-003 | Met | `list_paired_tests` |
-| SC-004 | Met | `a_page_is_full_exactly_when_enough_rows_are_visible`, `an_all_hidden_and_an_empty_collection_give_the_same_answer_for_one_call_each`, `match_and_order_see_the_values_of_one_visible_row_and_nothing_of_a_hidden_one` |
+| SC-004 | Met | `a_page_is_full_exactly_when_enough_rows_are_visible`, `an_all_hidden_and_an_empty_collection_give_the_same_answer_for_one_call_each`, `match_and_order_see_the_values_of_one_visible_row_and_nothing_of_a_hidden_one`, `the_view_holds_the_rows_from_the_opening_through_the_commit_until_the_call_ends` |
 | SC-005 | Met | `every_page_charges_the_exact_totals_of_its_rows_on_both_grants`, `a_limit_of_ten_rows_counts_eight_visible_ones_beside_five_hundred_hidden`, `a_page_over_a_limit_is_refused_whole_and_a_smaller_one_passes` |
 | SC-006 | Met | `of_two_calls_for_the_last_call_or_the_last_row_one_gets_a_page`, `what_changes_between_observation_and_commit_is_judged_at_the_commit`, `write_list_tests`, `list_ledger_tests`, `list_audit_cli_tests` |
 | SC-007 | Met | `cursors_visit_every_visible_row_once_and_serve_no_other_call`, `list_statement_tests` |
@@ -40,7 +41,7 @@ Every result was observed on 24 December 2026 by the implementer, with synthetic
 
 ## Checks
 
-At `0d29990f`:
+At `4a4072a5`:
 
 | Command | Exit | Tests passed |
 | --- | ---: | ---: |
@@ -48,8 +49,8 @@ At `0d29990f`:
 | `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | 0 | |
 | The same with `--all-features` | 0 | |
 | `cargo clippy -p handfest-core --all-targets --no-default-features --locked --offline -- -D warnings` | 0 | |
-| `cargo test --workspace --locked --offline --no-fail-fast` | 0 | 2274 |
-| The same with `--all-features` | 0 | 2298 |
+| `cargo test --workspace --locked --offline --no-fail-fast` | 0 | 2278 |
+| The same with `--all-features` | 0 | 2302 |
 | `cargo check -p handfest-core --no-default-features --locked --offline` | 0 | |
 | The same with `--target thumbv7em-none-eabihf` | 0 | |
 | `cargo test -p handfest-core --no-default-features --locked --offline` | 0 | |
@@ -57,7 +58,7 @@ At `0d29990f`:
 | `python3 -I scripts/check-hf204-documents.py`, and those of HF-202, HF-203 and HF-205, each also with `--self-test` | 0 | |
 | `git diff --exit-code` from the planning base for all Cargo files, `deny.toml`, the toolchain file, the core and ledger fixtures and `examples/resource_server` | 0 | |
 
-No test was ignored. No existing test file is changed or removed: every changed file under a `tests` directory is new. One required sentence of the HF-203 document check is replaced by a longer one that names both gates. The largest production file of this story is ledger `lib.rs` with 773 lines, and its largest test file is `list_judgment_tests.rs` with 1,283. Clippy holds the limits for functions.
+No test was ignored. No existing test file is changed or removed: every changed file under a `tests` directory is new. One required sentence of the HF-203 document check is replaced by a longer one that names both gates. The largest production file of this story is ledger `lib.rs` with 773 lines, and its largest test file is `list_judgment_tests.rs` with 1,328. Clippy holds the limits for functions.
 
 The example lists two codes and then one. It refuses the request for bodies as `profile_action_not_allowed` before the mailbox is opened.
 
@@ -69,8 +70,8 @@ The machine has eight cores and had a load average above 100 from other work. Bo
 
 | Test | Failed | Passed |
 | --- | --- | --- |
-| `readers_beside_an_upgrade_wait_and_see_one_whole_format` in `read_gate_v2_tests.rs` (HF-110) | Once, in the default run at `f65b1bd0` | Five of five times alone right after it, in the run with all features at `f65b1bd0`, and in both runs above |
-| `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors` in `hardening_and_denial_tests.rs` | Once, in a run with all features at `9b73d5e7` | In the repeated run at `9b73d5e7`, and in both runs above |
+| `readers_beside_an_upgrade_wait_and_see_one_whole_format` in `read_gate_v2_tests.rs` (HF-110) | Once, in the default run at `f65b1bd0` | Five of five times alone right after it, in the run with all features at `f65b1bd0`, and in both runs at `0d29990f` and above |
+| `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors` in `hardening_and_denial_tests.rs` | Once, in a run with all features at `9b73d5e7` | In the repeated run at `9b73d5e7`, and in both runs at `0d29990f` and above |
 
 The [record of HF-203](resource-gate-delivery.md#three-tests-outside-this-story-that-failed-under-load) names the same two. Whether they need a longer wait is for HF-103 to judge.
 
@@ -230,6 +231,21 @@ These closing trials found one gap, now closed: `a_term_in_a_field_that_was_not_
 | SC-014 | State one although a condition reads the row count | `a_condition_of_a_child_alone_has_the_row_count_judged_on_the_source` | `core/tests/list_judgment_tests.rs:752` |
 
 **Every bound member.** One trial for each of the 12 parts of what a cursor's tag covers, and for each of the 33 writes of the two statements, left out that part alone. Each made a test that compares the bytes with an encoding written by hand fail: `a_cursor_is_bound_to_the_caller_the_grants_the_query_and_its_position` or `both_statements_hold_each_member_once_in_the_stated_order`, in the unit tests of `gate/list/statement.rs`. For 29 of the 45 a second test that changes the member failed too.
+
+### Guards that the review found untested
+
+The review of `5ab724a9` found three guards whose removal no list test noticed. Four new tests now fail without them. The code was right and did not change. Trials at `4a4072a5`:
+
+| Criterion | Guard removed | Failed | First at |
+| --- | --- | --- | --- |
+| SC-001 | Ask the policy about a row for the first field action alone | `the_policy_admits_a_row_for_every_field_action_and_not_for_one_of_them` | `core/tests/list_judgment_tests.rs:1320` |
+| SC-001 | The same, through the gate | `a_policy_that_differs_by_action_hides_the_rows_whose_single_reads_it_refuses` | `pep/tests/list_action_facts_tests.rs:344` |
+| SC-001 | Do not ask the policy about a row for the action of an order field that was not asked for | `the_policy_admits_a_row_for_every_field_action_and_not_for_one_of_them` | `core/tests/list_judgment_tests.rs:1320` |
+| SC-001 | The same, through the gate | `a_policy_that_differs_by_action_hides_the_rows_whose_single_reads_it_refuses` | `pep/tests/list_action_facts_tests.rs:344` |
+| SC-004 | Drop the view before the decision is recorded | `the_view_holds_the_rows_from_the_opening_through_the_commit_until_the_call_ends` | `pep/tests/list_order_tests.rs:601` |
+| SC-004 | Drop the view before a source fault is recorded | `the_view_holds_the_rows_from_the_opening_through_the_commit_until_the_call_ends` | `pep/tests/list_order_tests.rs:609` |
+| SC-009 | Leave the clock of the signed time conditions out of a permit's evidence | `the_evidence_of_a_permit_holds_the_clock_of_each_signed_condition_on_the_time` | `core/src/gate/list/statement.rs:691` |
+| SC-009 | Record every time condition of a grant as its first | `the_evidence_of_a_permit_holds_the_clock_of_each_signed_condition_on_the_time` | `core/src/gate/list/statement.rs:691` |
 
 The document check shows the same for each statement, false sentence and macro with `--self-test`.
 
