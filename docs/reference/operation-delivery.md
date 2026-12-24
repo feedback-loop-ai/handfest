@@ -5,10 +5,10 @@ HF-207 lets a host name one intended action, so that Handfest decides and charge
 | Revision | SHA |
 | --- | --- |
 | Planning base | `7853add27e31511707a8bcc7044b64c310ae45e0` |
-| Last change to product code | `63306d2` |
-| Last change to tests | `63306d2` |
+| Last change to product code | `5f87538` |
+| Last change to tests | `5f87538` |
 
-Every result was observed by the implementer on 23 December 2026 with synthetic data, disposable keys and no network.
+Every result was observed by the implementer on 23 and 24 December 2026 with synthetic data, disposable keys and no network.
 
 ## Result
 
@@ -23,7 +23,7 @@ Every result was observed by the implementer on 23 December 2026 with synthetic 
 | SC-007 | Met | `hf207_dead_host_hands_off_at_most_once`, `hf207_revocation_before_the_fresh_check_stops_the_handoff`, `hf207_two_claimants_send_once`, `hf207_other_bytes_are_not_claimed` |
 | SC-008 | Met | The late retry in `operation_tests.rs`, `hf207_no_product_source_rewrites_an_identity` |
 | SC-009 | Met | `hf207_audit_names_the_entry_of_each_altered_identity`, `hf207_second_record_of_one_identity_is_impossible` and the retained checkpoint case of `operation_audit_tests.rs` |
-| SC-010 | Met | `upgrade_tests.rs` in both places, among them `hf207_upgrade_that_lost_a_race_is_already_upgraded` and `hf207_refused_upgrade_of_a_write_ahead_log_keeps_every_row`, `upgrade_cli_tests.rs`, `scripts/check-hf207-prior-program.py` |
+| SC-010 | Met | `upgrade_tests.rs` in both places, among them `hf207_upgrade_that_lost_a_race_is_already_upgraded`, `hf207_upgrade_authenticates_a_revocation_that_came_after_the_first_checks` and `hf207_refused_upgrade_of_a_write_ahead_log_changes_nothing`, `upgrade_cli_tests.rs`, `scripts/check-hf207-prior-program.py` |
 | SC-011 | Met | `hf207_values_without_an_identity_are_those_of_the_base`, `hf207_values_on_an_upgraded_ledger_are_those_of_the_base`, `identified_receipt_has_the_bytes_of_an_unidentified_one` |
 | SC-012 | Met | `hf207_choice_is_that_of_a_selection`, `hf207_witnessed_call_checkpoints_a_permit_only`, `hf207_witnessed_call_keeps_its_checkpoint_in_memory`, `hf207_entry_point_gives_the_record_of_the_ledger`, `hf207_profiled_chain_is_refused` |
 | SC-013, SC-016 | Met | `scripts/check-hf207-documents.py` with `--self-test`: 67 statements, 4 sizes and 7 columns, each removed from a copy |
@@ -37,22 +37,28 @@ Every result was observed by the implementer on 23 December 2026 with synthetic 
 | --- | ---: | ---: |
 | `cargo fmt --all -- --check` | 0 | |
 | `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`, also with `--all-features` | 0 | |
-| `cargo test --workspace --locked --offline --no-fail-fast` | 0 | 2185 |
-| `cargo test --workspace --all-features --locked --offline --no-fail-fast` | 0 | 2209 |
+| `cargo test --workspace --locked --offline --no-fail-fast` | 0 | 2186 |
+| `cargo test --workspace --all-features --locked --offline --no-fail-fast` | 0 | 2210 |
 | `cargo check -p handfest-core --no-default-features --locked --offline`, also with `--target thumbv7em-none-eabihf` | 0 | |
 | `cargo test -p handfest-core --no-default-features --locked --offline` | 0 | 386 |
 | `python3 scripts/check-hf207-prior-program.py` | 0 | |
 | `python3 scripts/check-hf207-documents.py`, `check-hf205-documents.py` and `check-hf202-documents.py`, each also with `--self-test` | 0 | |
 | `python3 scripts/test-spec-delivery.py` and `scripts/test-retrospec.py` | 0 | |
 
-These ran at `e274713`, after which only this record changed. The workspace runs include the focused commands of the [quickstart](../../specs/080-hf-207/quickstart.md). No test, assertion or timeout was removed, relaxed, ignored, serialized or retried. The tests of `schema.rs` moved to `schema_tests.rs` for its length.
+These ran at `5f87538`, after which only this record changed. The two workspace runs kept their temporary files in memory. The workspace runs include the focused commands of the [quickstart](../../specs/080-hf-207/quickstart.md). No test, assertion or timeout was removed, relaxed, ignored, serialized or retried. The tests of `schema.rs` moved to `schema_tests.rs` for its length.
 
-**Two failures outside the story.** Both came on a loaded machine, passed when they were run again unchanged and belong to HF-103 as load-sensitive tests.
+**Failures outside the story.** All came on a machine with a load average between 60 and 115, in tests that this story does not change. They belong to HF-103 as load-sensitive tests.
 
-* `read_only_authenticated_load_waits_for_writers_and_authenticates_what_it_reads` of `handfest-ledger` failed at `read_beside_writer_tests.rs:965` in an earlier full run. Its program took 25 seconds instead of 10.
-* `cli_binary_rejects_non_loopback_and_serves_loopback_requests` of `handfest-http` failed at `proxy_e2e_tests.rs:668` in the first coverage run at `e274713`: `handfest-http binary should listen on loopback`. It waits for 50 attempts of 20 ms. The load average was above 60.
+| Test | Where and what | When run again unchanged |
+| --- | --- | --- |
+| `hf108_concurrent_mixed_chains_charge_one_permit` | `trust_ledger_tests.rs:783`, `database is locked`, in a full run at `5f87538` with temporary files on the disk | Passed. In 60 alternating runs each, it failed once at the planning base and once at `5f87538`, with medians of 1.8 and 1.7 seconds |
+| `concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader_audit` | `witness_tests.rs:1119`, `database is locked`, in a full run with all features at `5f87538` and in one of three repeats, on the disk | Passed in 60 runs at `5f87538`. It never failed at the planning base, in 72 runs. The medians were 1.0 seconds there and 0.9 here |
+| `read_only_authenticated_load_waits_for_writers_and_authenticates_what_it_reads` | `read_beside_writer_tests.rs:965` in an earlier full run. Its program took 25 seconds instead of 10 | Passed |
+| `cli_binary_rejects_non_loopback_and_serves_loopback_requests` | `proxy_e2e_tests.rs:668` in an earlier coverage run. The binary did not listen within 50 attempts of 20 ms | Passed |
 
-**Unchanged.** The difference from the planning base is empty for core `gate.rs`, `gate/` and `gate_errors.rs`, pep `engine.rs`, ledger `repair.rs`, CLI `check.rs` and `repair.rs`, the MCP, HTTP and command proxies, the approver, every `Cargo.toml` and `Cargo.lock`. The receipt module of core differs in four visibility keywords: `write_u64`, `write_str`, `write_key` and `encode_scalar`. Every changed path is in `repos.yaml`, apart from the completion marks and status line of the tasks and the corrections that the delivery review asked for in SC-010 and the contracts.
+The first two wait at most 5 seconds for a lock while other writers sync to a busy disk.
+
+**Unchanged.** The difference from the planning base is empty for core `gate.rs`, `gate/` and `gate_errors.rs`, pep `engine.rs`, ledger `repair.rs`, CLI `check.rs` and `repair.rs`, the MCP, HTTP and command proxies, the approver, every `Cargo.toml` and `Cargo.lock`. The receipt module of core differs in four visibility keywords: `write_u64`, `write_str`, `write_key` and `encode_scalar`. Every changed path is in `repos.yaml`, apart from the completion marks of the tasks. The approved specification, design and contracts are unchanged.
 
 **Size.** The longest changed production file is ledger `lib.rs` with 780 lines, and the longest changed test file has 890.
 
@@ -60,16 +66,16 @@ These ran at `e274713`, after which only this record changed. The workspace runs
 
 ## Coverage of changed code
 
-`cargo +nightly-2026-10-22 llvm-cov --branch` in disposable copies: the workspace with default features and core, ledger, pep and CLI with all features, both at `e274713`. The other five crates have no changed code. The count takes the production lines and branch arms that differ from the planning base.
+`cargo +nightly-2026-10-22 llvm-cov --branch` in disposable copies: the workspace with default features and core, ledger, pep and CLI with all features, both at `5f87538`. The other five crates have no changed code. The count takes the production lines and branch arms that differ from the planning base.
 
 | | Changed | Reached |
 | --- | ---: | ---: |
-| Lines | 801 | 796 |
+| Lines | 810 | 805 |
 | Branch arms | 44 | 44 |
 
 | Not reached | Reason |
 | --- | --- |
-| `history.rs:388`, `operations.rs:471`, `reconcile.rs:198` | The error of a query on a table that the same transaction has just verified. Only a failing disk gives it |
+| `history.rs:388`, `operations.rs:472`, `reconcile.rs:198` | The error of a query on a table that the same transaction has just verified. Only a failing disk gives it |
 | `write_operation.rs:44`, `write_operation.rs:133` | The hook after a commit where nothing waits for publication. It is never called, and the interface requires a value |
 
 The measurement example has not changed since `19a578c`. It is counted apart, from a run there with `--sizes 3,1`: 149 of 158 lines and 10 of 18 branch arms. Not reached are its failures (a call that is no replay, a waiting write that fails), a call that ends before the probe sees its lock, a waiting write that runs out, the plan's own sizes, a system without `/dev/shm` and wrong arguments. The plan's sizes were run in the [measurement](#measurement), and both kinds of wrong argument were refused with exit 1.
@@ -117,13 +123,14 @@ Small choices of the implementation:
 
 * The command has its own table of error codes, as `repair-checkpoint` has. Sharing the one of `transition-ledger` would give codes that an upgrade cannot have.
 * The four ledger and pep test files that send identified calls each hold a small helper for them. The shared test module is not a path of this story.
-* A refused upgrade leaves a ledger that was in write-ahead-log mode in rollback mode, as a refused transition does. The alternative is to set the old mode again, which can fail too. Every Handfest writer sets rollback mode when it opens a ledger.
-* `NotUpgraded` for a ledger in memory says that such a ledger cannot record identities, since there is no file to upgrade.
+* The upgrade makes its checks twice: before it writes anything and again under the lock. Leaving write-ahead-log mode writes to the file and cannot be part of the transaction, so one check under the lock would leave a refused ledger in another mode than before. Setting the old mode again can fail too. The price is one more audit for each upgrade.
+* A lock or a storage failure between the first checks and the commit can still leave a ledger that was in write-ahead-log mode in rollback mode. No row changes. Every Handfest writer sets rollback mode when it opens a ledger.
+* `NotUpgraded` for a ledger in memory says that such a ledger cannot record identities, and names the command for a ledger file.
 * The waiting writer of the measurement is observed once for each size, not as a median.
 
 ## Guard removals
 
-Each of the 87 rows removed one guard on a disposable copy of the named revision, with its own target directory, ran `cargo test --locked --offline --no-fail-fast` with the arguments of the row and required the named test to fail without a compile error. All were run again after the delivery review, on the final code. The edits are [below](#edits-of-the-guard-removals).
+Each of the 89 rows removed one guard on a disposable copy of the named revision, with its own target directory, ran `cargo test --locked --offline --no-fail-fast` with the arguments of the row and required the named test to fail without a compile error. All were run again on the final code. The edits are [below](#edits-of-the-guard-removals).
 
 * A row names one failing test, and the last column is where that test itself failed. Other tests of the run can fail too.
 * `write_operation_tests.rs:320` is the clock that fails when it is read. It is the assertion of `no_judgment_reads_no_clock` and of the waiting call.
@@ -136,93 +143,95 @@ SC-013 and SC-016 have no row: the self-test of the document check removes each 
 
 | Criterion | Revision | Guard removed | Arguments | Named test | Its assertion |
 | --- | --- | --- | --- | --- | --- |
-| FR-014 | `a350369` | Name the command for a ledger in memory (`fr014-memory-message`) | `-p handfest-ledger --test operation_tests` | `hf207_ledger_without_the_table_is_refused_with_the_command` | `operation_tests.rs:828` |
-| SC-001 | `e274713` | Decide although a record was found (`sc001-return-on-found`) | `-p handfest-ledger --test operation_tests` | `hf207_new_process_replays_every_recorded_outcome` | its child `hf207_replay_child` failed |
-| SC-002 | `e274713` | Look up before the deciding transaction (`sc002-lookup-outside`) | `-p handfest-ledger --lib --test operation_tests -- hf207_waiting hf207_threads hf207_processes` | `hf207_waiting_call_finds_the_record_made_meanwhile` | `write_operation_tests.rs:320` |
-| SC-003 | `e274713` | Store the identity in a transaction of its own (`sc003-identity-in-own-transaction`) | `-p handfest-ledger --lib write::operation` | `hf207_failed_step_ends_with_one_decision` | `write_operation_tests.rs:681` |
-| SC-004 | `e274713` | Leave the action out (`core-action`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Leave the actor out of the commitment (`core-actor`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Leave the candidates out (`core-candidates`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Leave the number of facts out (`core-factcount`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Leave the names of facts out (`core-factname`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Leave the values of facts out (`core-factvalue`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Change a pad of the HMAC (`core-hmac-pad`) | `-p handfest-core --lib hf207` | `hf207_hmac_gives_the_rfc_4231_vectors` | `operation.rs:291` |
-| SC-004 | `e274713` | Leave the identity out of the derived key (`core-identity-in-key`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Leave the resource kind out (`core-kind`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Leave the payload out (`core-payload`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Leave the resource ID out (`core-resource`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Leave the key out (`core-secret`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | Leave the tenant out (`core-tenant`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
-| SC-004 | `e274713` | The accessor names no tenant (`core-tenant-accessor`) | `-p handfest-core --test operation_tests` | `hf207_binding_names_its_tenant` | `operation_tests.rs:421` |
-| SC-004 | `e274713` | Replay whatever the commitment (`sc004-commitment-comparison`) | `-p handfest-ledger --test operation_tests` | `hf207_each_changed_bound_item_is_a_conflict` | `operation_tests.rs:552` |
-| SC-004 | `e274713` | Check whatever the commitment (`sc004-commitment-comparison-check`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_only_the_recorded_permit_gives_authority` | `fresh_authority_tests.rs:284` |
-| SC-005 | `e274713` | Take 129 bytes (`core-bound`) | `-p handfest-core --test operation_tests` | `hf207_identity_has_its_form_and_bounds` | `operation_tests.rs:341` |
-| SC-005 | `e274713` | Take any byte (`core-byte-check`) | `-p handfest-core --test operation_tests` | `hf207_identity_has_its_form_and_bounds` | `operation_tests.rs:349` |
-| SC-005 | `e274713` | Take an empty identity (`core-empty`) | `-p handfest-core --test operation_tests` | `hf207_identity_has_its_form_and_bounds` | `operation_tests.rs:339` |
-| SC-005 | `e274713` | Print the identity (`core-redact-id`) | `-p handfest-core --test operation_tests` | `hf207_no_printed_form_shows_a_canary` | `operation_tests.rs:369` |
-| SC-005 | `e274713` | Print the key (`core-redact-key`) | `-p handfest-core --test operation_tests` | `hf207_no_printed_form_shows_a_canary` | `operation_tests.rs:369` |
-| SC-005 | `e274713` | Print the payload digest (`core-redact-payload`) | `-p handfest-core --test operation_tests` | `hf207_no_printed_form_shows_a_canary` | `operation_tests.rs:369` |
-| SC-005 | `e274713` | Look up without the actor (`sc005-actor-in-lookup`) | `-p handfest-ledger --test operation_tests` | `hf207_two_actors_use_one_identity_apart` | `operation_tests.rs:606` |
-| SC-005 | `e274713` | Look up for another actor too (`sc005-mismatch-before-lookup`) | `-p handfest-ledger --test operation_tests` | `hf207_mismatched_actor_binds_and_finds_nothing` | `operation_tests.rs:639` |
-| SC-005 | `e274713` | Print the receipt of a mismatch (`sc005-mismatch-redaction`) | `-p handfest-ledger --test operation_tests` | `hf207_no_printed_result_tells_a_secret` | `operation_tests.rs:688` |
-| SC-005 | `e274713` | Print the reason of a record (`sc005-record-redaction`) | `-p handfest-ledger --test operation_tests` | `hf207_no_printed_result_tells_a_secret` | `operation_tests.rs:688` |
-| SC-006 | `e274713` | Keep the own charge in the usage (`sc006-charge-subtraction`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_used_up_quota_leaves_authority` | `fresh_authority_tests.rs:173` |
-| SC-006 | `e274713` | Check for another actor (`sc006-check-actor`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_only_the_recorded_permit_gives_authority` | `fresh_authority_tests.rs:284` |
-| SC-006 | `e274713` | Authority can be cloned (`sc006-clone`) | `-p handfest-ledger --doc` | `compile_fail` example of `DispatchAuthority` | it compiled |
-| SC-006 | `e274713` | Take any permit as the recorded one (`sc006-other-record`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_only_the_recorded_permit_gives_authority` | `fresh_authority_tests.rs:283` |
-| SC-006 | `e274713` | A public constructor of authority (`sc006-public-constructor`) | `-p handfest-ledger --doc` | `compile_fail` example of `DispatchAuthority` | it compiled |
-| SC-006 | `e274713` | Public fields of authority (`sc006-public-fields`) | `-p handfest-ledger --doc` | `compile_fail` example of `DispatchAuthority` | it compiled |
-| SC-006 | `e274713` | Judge a recorded denial (`sc006-recorded-denial`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_only_the_recorded_permit_gives_authority` | `fresh_authority_tests.rs:284` |
-| SC-006 | `e274713` | Load no stored revocation (`sc006-revocation-load`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_changed_conditions_refuse_with_their_cause` | `fresh_authority_tests.rs:235` |
-| SC-006 | `e274713` | Skip the witness checks (`sc006-witness-check`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_witness_duty_withholds_authority` | `fresh_authority_tests.rs:321` |
-| SC-007 | `e274713` | Claim over an earlier claim (`sc007-claim`) | `-p handfest-pep --test hf207_outbox_tests` | `hf207_two_claimants_send_once` | `hf207_outbox_tests.rs:243` |
-| SC-007 | `e274713` | Do not look for a claim at the start (`sc007-claim-before-start`) | `-p handfest-pep --test hf207_outbox_tests` | `hf207_dead_host_hands_off_at_most_once` | `hf207_outbox_tests.rs:172` |
-| SC-007 | `e274713` | Send other bytes (`sc007-digest`) | `-p handfest-pep --test hf207_outbox_tests` | `hf207_other_bytes_are_not_claimed` | `hf207_outbox_tests.rs:273` |
-| SC-007 | `e274713` | Take a replay for authority (`sc007-fresh-check`) | `-p handfest-pep --test hf207_outbox_tests` | `hf207_revocation_before_the_fresh_check_stops_the_handoff` | `hf207_outbox_tests.rs:191` |
-| SC-008 | `e274713` | Add a statement that deletes identities (`sc008-added-delete`) | `-p handfest-ledger --test operation_tests` | `hf207_no_product_source_rewrites_an_identity` | `operation_tests.rs:405` |
-| SC-009 | `e274713` | Accept a row of another actor (`sc009-actor-match`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_audit_names_the_entry_of_each_altered_identity` | `operation_audit_tests.rs:205` |
-| SC-009 | `e274713` | Leave the commitment out of the entry hash (`sc009-commitment-in-hash`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_audit_names_the_entry_of_each_altered_identity` | `operation_audit_tests.rs:205` |
-| SC-009 | `e274713` | Leave the identity out of the entry hash (`sc009-digest-in-hash`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_audit_names_the_entry_of_each_altered_identity` | `operation_audit_tests.rs:205` |
-| SC-009 | `e274713` | Accept a row without an entry (`sc009-row-without-entry`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_audit_names_the_entry_of_each_altered_identity` | `operation_audit_tests.rs:205` |
-| SC-009 | `e274713` | Drop the unique constraint (`sc009-unique`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_second_record_of_one_identity_is_impossible` | `operation_audit_tests.rs:251` |
-| SC-010 | `e274713` | Print a count of zero (`sc010-audit-always-counts`) | `-p handfest-cli --test upgrade_cli_tests` | `hf207_upgrade_prints_the_coverage_and_audit_counts_identities` | `upgrade_cli_tests.rs:187` |
-| SC-010 | `e274713` | Upgrade before the audit (`sc010-audit-before-change`) | `-p handfest-ledger --test upgrade_tests` | `hf207_refused_upgrade_changes_nothing` | `upgrade_tests.rs:178` |
-| SC-010 | `e274713` | Print no count (`sc010-audit-never-counts`) | `-p handfest-cli --test upgrade_cli_tests` | `hf207_upgrade_prints_the_coverage_and_audit_counts_identities` | `upgrade_cli_tests.rs:193` |
-| SC-010 | `e274713` | Upgrade without authentication (`sc010-authentication`) | `-p handfest-ledger --test upgrade_tests` | `hf207_upgrade_refuses_a_revocation_that_does_not_authenticate` | `upgrade_tests.rs:248` |
-| SC-010 | `a350369` | Classify only before the lock (`sc010-classify-under-lock`) | `-p handfest-ledger --lib upgrade::` | `hf207_upgrade_that_lost_a_race_is_already_upgraded` | `upgrade_tests.rs:73` |
-| SC-010 | `e274713` | The same, by the command (`sc010-cli-authentication`) | `-p handfest-cli --test upgrade_cli_tests` | `hf207_upgrade_refuses_a_forged_revocation` | `upgrade_cli_tests.rs:264` |
-| SC-010 | `e274713` | Another code for an upgraded ledger (`sc010-code-already`) | `-p handfest-cli --test upgrade_cli_tests` | `hf207_upgraded_ledger_is_not_changed_again` | `upgrade_cli_tests.rs:204` |
-| SC-010 | `e274713` | Another code for a v1 ledger (`sc010-code-transition`) | `-p handfest-cli --test upgrade_cli_tests` | `hf207_every_upgrade_failure_has_its_code` | `upgrade_cli_tests.rs:223` |
-| SC-010 | `a350369` | Leave write-ahead-log mode before the first look (`sc010-mode-before-classification`) | `-p handfest-ledger --test upgrade_tests` | `hf207_refused_upgrade_of_a_write_ahead_log_keeps_every_row` | `upgrade_tests.rs:229` |
-| SC-010 | `a350369` | Upgrade in write-ahead-log mode (`sc010-mode-left-alone`) | `-p handfest-ledger --test upgrade_tests` | `hf207_refused_upgrade_of_a_write_ahead_log_keeps_every_row` | `upgrade_tests.rs:218` |
-| SC-010 | `e274713` | Commit the table before the second audit (`sc010-single-transaction`) | `-p handfest-ledger --lib upgrade::` | `hf207_failed_upgrade_leaves_the_old_layout` | `upgrade_tests.rs:55` |
-| SC-010 | `e274713` | Another answer of the transition (`sc010-transition-answer`) | `-p handfest-ledger --test upgrade_tests` | `hf207_upgrade_keeps_every_row_and_checkpoint_of_a_transitioned_ledger` | `upgrade_tests.rs:96` |
-| SC-011 | `e274713` | The identity changes the receipt (`sc011-identity-changes-receipt`) | `-p handfest-ledger --test operation_tests` | `identified_receipt_has_the_bytes_of_an_unidentified_one` | `operation_tests.rs:734` |
-| SC-011 | `e274713` | Charge one call more (`sc011-plain-counter`) | `-p handfest-cli --test hf207_compat_tests` | `hf207_values_without_an_identity_are_those_of_the_base` | `hf207_compat_tests.rs:166` |
-| SC-011 | `e274713` | Change the plain entry hash (`sc011-plain-hash`) | `-p handfest-cli --test hf207_compat_tests` | `hf207_values_without_an_identity_are_those_of_the_base` | `hf207_compat_tests.rs:294` |
-| SC-011 | `e274713` | The same, on both layouts (`sc011-upgraded-hash`) | `-p handfest-cli --test hf207_compat_tests` | `hf207_values_without_an_identity_are_those_of_the_base` | `hf207_compat_tests.rs:294` |
-| SC-012 | `e274713` | Choose without the shared step (`sc012-choose-replaced`) | `-p handfest-ledger --test operation_tests` | `hf207_mismatched_actor_binds_and_finds_nothing` | `operation_tests.rs:638` |
-| SC-012 | `e274713` | Record without the shared step (`sc012-record-step-replaced`) | `-p handfest-ledger --test operation_tests` | `identified_receipt_has_the_bytes_of_an_unidentified_one` | `operation_tests.rs:740` |
-| SC-012 | `e274713` | Anchor no permit (`sc012-witness-anchoring`) | `-p handfest-ledger --test operation_tests` | `hf207_witnessed_call_checkpoints_a_permit_only` | `operation_tests.rs:846` |
-| SC-012 | `a350369` | Drop the checkpoint that is kept in memory (`sc012-witness-keeps-in-memory`) | `-p handfest-ledger --test operation_tests` | `hf207_witnessed_call_keeps_its_checkpoint_in_memory` | `operation_tests.rs:882` |
-| SC-015 | `e274713` | Check the actor before the verification (`sc015-before-actor-check`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_lost_identity_record_refuses_every_operation` | `operation_audit_tests.rs:388` |
-| SC-015 | `e274713` | Call without the verification (`sc015-verification-call`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_lost_identity_record_refuses_every_operation` | `operation_audit_tests.rs:388` |
-| SC-015 | `e274713` | Check without the verification (`sc015-verification-check`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_lost_identity_record_refuses_every_operation` | `operation_audit_tests.rs:398` |
-| SC-017 | `e274713` | Read without the verification (`sc017-read-verification`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_lost_identity_record_refuses_every_operation` | `operation_audit_tests.rs:401` |
-| SC-018 | `e274713` | Call reads before the lookup (`sc018-call-before-lookup`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:303` |
-| SC-018 | `e274713` | Call reads the clock before the transaction (`sc018-call-before-transaction`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:173` |
-| SC-018 | `e274713` | Call reads before the verification (`sc018-call-before-verification`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:303` |
-| SC-018 | `e274713` | Call reads twice (`sc018-call-second-reading`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:303` |
-| SC-018 | `e274713` | Call makes the witnessed checks after the reading (`sc018-call-witness-after-reading`) | `-p handfest-ledger --lib write::operation` | `no_judgment_reads_no_clock` | `write_operation_tests.rs:320` |
-| SC-018 | `e274713` | Check reads before the lookup (`sc018-check-before-lookup`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:301` |
-| SC-018 | `e274713` | Check reads before the transaction (`sc018-check-before-transaction`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:173` |
-| SC-018 | `e274713` | Check reads before the verification (`sc018-check-before-verification`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:301` |
-| SC-018 | `e274713` | Check reads twice (`sc018-check-second-reading`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:301` |
-| SC-018 | `e274713` | Check makes the witnessed checks after the reading (`sc018-check-witness-after-reading`) | `-p handfest-ledger --lib write::operation` | `no_judgment_reads_no_clock` | `write_operation_tests.rs:320` |
-| SC-018 | `e274713` | The call entry point reads first (`sc018-entry-call`) | `-p handfest-pep --test operation_tests` | `entry_points_leave_the_clock_to_the_ledger` | `operation_tests.rs:141` |
-| SC-018 | `e274713` | The call entry point reads twice (`sc018-entry-call-twice`) | `-p handfest-pep --test operation_tests` | `entry_points_leave_the_clock_to_the_ledger` | `operation_tests.rs:171` |
-| SC-018 | `e274713` | The check entry point reads first (`sc018-entry-check`) | `-p handfest-pep --test operation_tests` | `entry_points_leave_the_clock_to_the_ledger` | `operation_tests.rs:141` |
-| SC-018 | `e274713` | Read on a replay (`sc018-reading-on-replay`) | `-p handfest-ledger --lib write::operation` | `no_judgment_reads_no_clock` | `write_operation_tests.rs:320` |
+| FR-014 | `5f87538` | Name the command for a ledger in memory (`fr014-memory-message`) | `-p handfest-ledger --test operation_tests` | `hf207_ledger_without_the_table_is_refused_with_the_command` | `operation_tests.rs:828` |
+| SC-001 | `5f87538` | Decide although a record was found (`sc001-return-on-found`) | `-p handfest-ledger --test operation_tests` | `hf207_new_process_replays_every_recorded_outcome` | its child `hf207_replay_child` failed |
+| SC-002 | `5f87538` | Look up before the deciding transaction (`sc002-lookup-outside`) | `-p handfest-ledger --lib --test operation_tests -- hf207_waiting hf207_threads hf207_processes` | `hf207_waiting_call_finds_the_record_made_meanwhile` | `write_operation_tests.rs:320` |
+| SC-003 | `5f87538` | Store the identity in a transaction of its own (`sc003-identity-in-own-transaction`) | `-p handfest-ledger --lib write::operation` | `hf207_failed_step_ends_with_one_decision` | `write_operation_tests.rs:681` |
+| SC-004 | `5f87538` | Leave the action out (`core-action`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Leave the actor out of the commitment (`core-actor`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Leave the candidates out (`core-candidates`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Leave the number of facts out (`core-factcount`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Leave the names of facts out (`core-factname`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Leave the values of facts out (`core-factvalue`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Change a pad of the HMAC (`core-hmac-pad`) | `-p handfest-core --lib hf207` | `hf207_hmac_gives_the_rfc_4231_vectors` | `operation.rs:291` |
+| SC-004 | `5f87538` | Leave the identity out of the derived key (`core-identity-in-key`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Leave the resource kind out (`core-kind`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Leave the payload out (`core-payload`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Leave the resource ID out (`core-resource`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Leave the key out (`core-secret`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | Leave the tenant out (`core-tenant`) | `-p handfest-core --test operation_tests` | `hf207_each_bound_item_changes_the_commitment` | `operation_tests.rs:304` |
+| SC-004 | `5f87538` | The accessor names no tenant (`core-tenant-accessor`) | `-p handfest-core --test operation_tests` | `hf207_binding_names_its_tenant` | `operation_tests.rs:421` |
+| SC-004 | `5f87538` | Replay whatever the commitment (`sc004-commitment-comparison`) | `-p handfest-ledger --test operation_tests` | `hf207_each_changed_bound_item_is_a_conflict` | `operation_tests.rs:552` |
+| SC-004 | `5f87538` | Check whatever the commitment (`sc004-commitment-comparison-check`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_only_the_recorded_permit_gives_authority` | `fresh_authority_tests.rs:284` |
+| SC-005 | `5f87538` | Take 129 bytes (`core-bound`) | `-p handfest-core --test operation_tests` | `hf207_identity_has_its_form_and_bounds` | `operation_tests.rs:341` |
+| SC-005 | `5f87538` | Take any byte (`core-byte-check`) | `-p handfest-core --test operation_tests` | `hf207_identity_has_its_form_and_bounds` | `operation_tests.rs:349` |
+| SC-005 | `5f87538` | Take an empty identity (`core-empty`) | `-p handfest-core --test operation_tests` | `hf207_identity_has_its_form_and_bounds` | `operation_tests.rs:339` |
+| SC-005 | `5f87538` | Print the identity (`core-redact-id`) | `-p handfest-core --test operation_tests` | `hf207_no_printed_form_shows_a_canary` | `operation_tests.rs:369` |
+| SC-005 | `5f87538` | Print the key (`core-redact-key`) | `-p handfest-core --test operation_tests` | `hf207_no_printed_form_shows_a_canary` | `operation_tests.rs:369` |
+| SC-005 | `5f87538` | Print the payload digest (`core-redact-payload`) | `-p handfest-core --test operation_tests` | `hf207_no_printed_form_shows_a_canary` | `operation_tests.rs:369` |
+| SC-005 | `5f87538` | Look up without the actor (`sc005-actor-in-lookup`) | `-p handfest-ledger --test operation_tests` | `hf207_two_actors_use_one_identity_apart` | `operation_tests.rs:606` |
+| SC-005 | `5f87538` | Look up for another actor too (`sc005-mismatch-before-lookup`) | `-p handfest-ledger --test operation_tests` | `hf207_mismatched_actor_binds_and_finds_nothing` | `operation_tests.rs:639` |
+| SC-005 | `5f87538` | Print the receipt of a mismatch (`sc005-mismatch-redaction`) | `-p handfest-ledger --test operation_tests` | `hf207_no_printed_result_tells_a_secret` | `operation_tests.rs:688` |
+| SC-005 | `5f87538` | Print the reason of a record (`sc005-record-redaction`) | `-p handfest-ledger --test operation_tests` | `hf207_no_printed_result_tells_a_secret` | `operation_tests.rs:688` |
+| SC-006 | `5f87538` | Keep the own charge in the usage (`sc006-charge-subtraction`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_used_up_quota_leaves_authority` | `fresh_authority_tests.rs:173` |
+| SC-006 | `5f87538` | Check for another actor (`sc006-check-actor`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_only_the_recorded_permit_gives_authority` | `fresh_authority_tests.rs:284` |
+| SC-006 | `5f87538` | Authority can be cloned (`sc006-clone`) | `-p handfest-ledger --doc` | `compile_fail` example of `DispatchAuthority` | it compiled |
+| SC-006 | `5f87538` | Take any permit as the recorded one (`sc006-other-record`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_only_the_recorded_permit_gives_authority` | `fresh_authority_tests.rs:283` |
+| SC-006 | `5f87538` | A public constructor of authority (`sc006-public-constructor`) | `-p handfest-ledger --doc` | `compile_fail` example of `DispatchAuthority` | it compiled |
+| SC-006 | `5f87538` | Public fields of authority (`sc006-public-fields`) | `-p handfest-ledger --doc` | `compile_fail` example of `DispatchAuthority` | it compiled |
+| SC-006 | `5f87538` | Judge a recorded denial (`sc006-recorded-denial`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_only_the_recorded_permit_gives_authority` | `fresh_authority_tests.rs:284` |
+| SC-006 | `5f87538` | Load no stored revocation (`sc006-revocation-load`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_changed_conditions_refuse_with_their_cause` | `fresh_authority_tests.rs:235` |
+| SC-006 | `5f87538` | Skip the witness checks (`sc006-witness-check`) | `-p handfest-ledger --test fresh_authority_tests` | `hf207_witness_duty_withholds_authority` | `fresh_authority_tests.rs:321` |
+| SC-007 | `5f87538` | Claim over an earlier claim (`sc007-claim`) | `-p handfest-pep --test hf207_outbox_tests` | `hf207_two_claimants_send_once` | `hf207_outbox_tests.rs:243` |
+| SC-007 | `5f87538` | Do not look for a claim at the start (`sc007-claim-before-start`) | `-p handfest-pep --test hf207_outbox_tests` | `hf207_dead_host_hands_off_at_most_once` | `hf207_outbox_tests.rs:172` |
+| SC-007 | `5f87538` | Send other bytes (`sc007-digest`) | `-p handfest-pep --test hf207_outbox_tests` | `hf207_other_bytes_are_not_claimed` | `hf207_outbox_tests.rs:273` |
+| SC-007 | `5f87538` | Take a replay for authority (`sc007-fresh-check`) | `-p handfest-pep --test hf207_outbox_tests` | `hf207_revocation_before_the_fresh_check_stops_the_handoff` | `hf207_outbox_tests.rs:191` |
+| SC-008 | `5f87538` | Add a statement that deletes identities (`sc008-added-delete`) | `-p handfest-ledger --test operation_tests` | `hf207_no_product_source_rewrites_an_identity` | `operation_tests.rs:405` |
+| SC-009 | `5f87538` | Accept a row of another actor (`sc009-actor-match`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_audit_names_the_entry_of_each_altered_identity` | `operation_audit_tests.rs:205` |
+| SC-009 | `5f87538` | Leave the commitment out of the entry hash (`sc009-commitment-in-hash`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_audit_names_the_entry_of_each_altered_identity` | `operation_audit_tests.rs:205` |
+| SC-009 | `5f87538` | Leave the identity out of the entry hash (`sc009-digest-in-hash`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_audit_names_the_entry_of_each_altered_identity` | `operation_audit_tests.rs:205` |
+| SC-009 | `5f87538` | Accept a row without an entry (`sc009-row-without-entry`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_audit_names_the_entry_of_each_altered_identity` | `operation_audit_tests.rs:205` |
+| SC-009 | `5f87538` | Drop the unique constraint (`sc009-unique`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_second_record_of_one_identity_is_impossible` | `operation_audit_tests.rs:251` |
+| SC-010 | `5f87538` | Print a count of zero (`sc010-audit-always-counts`) | `-p handfest-cli --test upgrade_cli_tests` | `hf207_upgrade_prints_the_coverage_and_audit_counts_identities` | `upgrade_cli_tests.rs:187` |
+| SC-010 | `5f87538` | Upgrade before the audit (`sc010-audit-before-change`) | `-p handfest-ledger --test upgrade_tests` | `hf207_refused_upgrade_changes_nothing` | `upgrade_tests.rs:178` |
+| SC-010 | `5f87538` | Print no count (`sc010-audit-never-counts`) | `-p handfest-cli --test upgrade_cli_tests` | `hf207_upgrade_prints_the_coverage_and_audit_counts_identities` | `upgrade_cli_tests.rs:193` |
+| SC-010 | `5f87538` | Upgrade without authentication (`sc010-authentication`) | `-p handfest-ledger --test upgrade_tests` | `hf207_upgrade_refuses_a_revocation_that_does_not_authenticate` | `upgrade_tests.rs:246` |
+| SC-010 | `5f87538` | Authenticate only before the lock (`sc010-authentication-under-lock`) | `-p handfest-ledger --lib upgrade::` | `hf207_upgrade_authenticates_a_revocation_that_came_after_the_first_checks` | `upgrade_tests.rs:96` |
+| SC-010 | `5f87538` | Look only at the layout before leaving write-ahead-log mode (`sc010-checks-before-mode`) | `-p handfest-ledger --test upgrade_tests` | `hf207_refused_upgrade_of_a_write_ahead_log_changes_nothing` | `upgrade_tests.rs:216` |
+| SC-010 | `5f87538` | Classify only before the lock (`sc010-classify-under-lock`) | `-p handfest-ledger --lib upgrade::` | `hf207_upgrade_that_lost_a_race_is_already_upgraded` | `upgrade_tests.rs:73` |
+| SC-010 | `5f87538` | The same, by the command (`sc010-cli-authentication`) | `-p handfest-cli --test upgrade_cli_tests` | `hf207_upgrade_refuses_a_forged_revocation` | `upgrade_cli_tests.rs:264` |
+| SC-010 | `5f87538` | Another code for an upgraded ledger (`sc010-code-already`) | `-p handfest-cli --test upgrade_cli_tests` | `hf207_upgraded_ledger_is_not_changed_again` | `upgrade_cli_tests.rs:204` |
+| SC-010 | `5f87538` | Another code for a v1 ledger (`sc010-code-transition`) | `-p handfest-cli --test upgrade_cli_tests` | `hf207_every_upgrade_failure_has_its_code` | `upgrade_cli_tests.rs:223` |
+| SC-010 | `5f87538` | Leave write-ahead-log mode before the first checks (`sc010-mode-before-checks`) | `-p handfest-ledger --test upgrade_tests` | `hf207_refused_upgrade_of_a_write_ahead_log_changes_nothing` | `upgrade_tests.rs:216` |
+| SC-010 | `5f87538` | Upgrade in write-ahead-log mode (`sc010-mode-left-alone`) | `-p handfest-ledger --test upgrade_tests` | `hf207_refused_upgrade_of_a_write_ahead_log_changes_nothing` | `upgrade_tests.rs:220` |
+| SC-010 | `5f87538` | Commit the table before the second audit (`sc010-single-transaction`) | `-p handfest-ledger --lib upgrade::` | `hf207_failed_upgrade_leaves_the_old_layout` | `upgrade_tests.rs:55` |
+| SC-010 | `5f87538` | Another answer of the transition (`sc010-transition-answer`) | `-p handfest-ledger --test upgrade_tests` | `hf207_upgrade_keeps_every_row_and_checkpoint_of_a_transitioned_ledger` | `upgrade_tests.rs:96` |
+| SC-011 | `5f87538` | The identity changes the receipt (`sc011-identity-changes-receipt`) | `-p handfest-ledger --test operation_tests` | `identified_receipt_has_the_bytes_of_an_unidentified_one` | `operation_tests.rs:734` |
+| SC-011 | `5f87538` | Charge one call more (`sc011-plain-counter`) | `-p handfest-cli --test hf207_compat_tests` | `hf207_values_without_an_identity_are_those_of_the_base` | `hf207_compat_tests.rs:166` |
+| SC-011 | `5f87538` | Change the plain entry hash (`sc011-plain-hash`) | `-p handfest-cli --test hf207_compat_tests` | `hf207_values_without_an_identity_are_those_of_the_base` | `hf207_compat_tests.rs:294` |
+| SC-011 | `5f87538` | The same, on both layouts (`sc011-upgraded-hash`) | `-p handfest-cli --test hf207_compat_tests` | `hf207_values_without_an_identity_are_those_of_the_base` | `hf207_compat_tests.rs:294` |
+| SC-012 | `5f87538` | Choose without the shared step (`sc012-choose-replaced`) | `-p handfest-ledger --test operation_tests` | `hf207_mismatched_actor_binds_and_finds_nothing` | `operation_tests.rs:638` |
+| SC-012 | `5f87538` | Record without the shared step (`sc012-record-step-replaced`) | `-p handfest-ledger --test operation_tests` | `identified_receipt_has_the_bytes_of_an_unidentified_one` | `operation_tests.rs:740` |
+| SC-012 | `5f87538` | Anchor no permit (`sc012-witness-anchoring`) | `-p handfest-ledger --test operation_tests` | `hf207_witnessed_call_checkpoints_a_permit_only` | `operation_tests.rs:846` |
+| SC-012 | `5f87538` | Drop the checkpoint that is kept in memory (`sc012-witness-keeps-in-memory`) | `-p handfest-ledger --test operation_tests` | `hf207_witnessed_call_keeps_its_checkpoint_in_memory` | `operation_tests.rs:882` |
+| SC-015 | `5f87538` | Check the actor before the verification (`sc015-before-actor-check`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_lost_identity_record_refuses_every_operation` | `operation_audit_tests.rs:388` |
+| SC-015 | `5f87538` | Call without the verification (`sc015-verification-call`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_lost_identity_record_refuses_every_operation` | `operation_audit_tests.rs:388` |
+| SC-015 | `5f87538` | Check without the verification (`sc015-verification-check`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_lost_identity_record_refuses_every_operation` | `operation_audit_tests.rs:398` |
+| SC-017 | `5f87538` | Read without the verification (`sc017-read-verification`) | `-p handfest-ledger --test operation_audit_tests` | `hf207_lost_identity_record_refuses_every_operation` | `operation_audit_tests.rs:401` |
+| SC-018 | `5f87538` | Call reads before the lookup (`sc018-call-before-lookup`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:303` |
+| SC-018 | `5f87538` | Call reads the clock before the transaction (`sc018-call-before-transaction`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:173` |
+| SC-018 | `5f87538` | Call reads before the verification (`sc018-call-before-verification`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:303` |
+| SC-018 | `5f87538` | Call reads twice (`sc018-call-second-reading`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:303` |
+| SC-018 | `5f87538` | Call makes the witnessed checks after the reading (`sc018-call-witness-after-reading`) | `-p handfest-ledger --lib write::operation` | `no_judgment_reads_no_clock` | `write_operation_tests.rs:320` |
+| SC-018 | `5f87538` | Check reads before the lookup (`sc018-check-before-lookup`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:301` |
+| SC-018 | `5f87538` | Check reads before the transaction (`sc018-check-before-transaction`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:173` |
+| SC-018 | `5f87538` | Check reads before the verification (`sc018-check-before-verification`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:301` |
+| SC-018 | `5f87538` | Check reads twice (`sc018-check-second-reading`) | `-p handfest-ledger --lib write::operation` | `identified_call_reads_its_clock_after_the_lookup` | `write_operation_tests.rs:301` |
+| SC-018 | `5f87538` | Check makes the witnessed checks after the reading (`sc018-check-witness-after-reading`) | `-p handfest-ledger --lib write::operation` | `no_judgment_reads_no_clock` | `write_operation_tests.rs:320` |
+| SC-018 | `5f87538` | The call entry point reads first (`sc018-entry-call`) | `-p handfest-pep --test operation_tests` | `entry_points_leave_the_clock_to_the_ledger` | `operation_tests.rs:141` |
+| SC-018 | `5f87538` | The call entry point reads twice (`sc018-entry-call-twice`) | `-p handfest-pep --test operation_tests` | `entry_points_leave_the_clock_to_the_ledger` | `operation_tests.rs:171` |
+| SC-018 | `5f87538` | The check entry point reads first (`sc018-entry-check`) | `-p handfest-pep --test operation_tests` | `entry_points_leave_the_clock_to_the_ledger` | `operation_tests.rs:141` |
+| SC-018 | `5f87538` | Read on a replay (`sc018-reading-on-replay`) | `-p handfest-ledger --lib write::operation` | `no_judgment_reads_no_clock` | `write_operation_tests.rs:320` |
 
 ## Rechecks with other stories
 
@@ -409,7 +418,7 @@ Each block is the difference that one row applied, without context lines.
 +            Self::Digest(d) => return write!(f, "Digest({d:?})"),
 # sc005-actor-in-lookup
 +++ crates/handfest-ledger/src/operations.rs
-@@ -464 +464 @@
+@@ -465 +465 @@
 -             WHERE actor_key = ?1 AND identity_digest = ?2",
 +             WHERE ?1 = ?1 AND identity_digest = ?2",
 # sc005-mismatch-before-lookup
@@ -542,13 +551,13 @@ Each block is the difference that one row applied, without context lines.
 +    if snapshot.identified_operations < usize::MAX {
 # sc010-audit-before-change
 +++ crates/handfest-ledger/src/upgrade.rs
-@@ -80 +80 @@
--        let stored = reconcile_in_tx(source)?.revocations;
-+        let stored = crate::revocations::verify_and_load_revocations(&tx, LedgerLayout::V2)?.stored;
-@@ -85,0 +86 @@
+@@ -87,0 +88 @@
 +        tx.execute_batch("COMMIT")?;
-@@ -89 +89,0 @@
+@@ -91 +91,0 @@
 -        tx.execute_batch("COMMIT")?;
+@@ -109 +109 @@
+-    let stored = reconcile_in_tx(source)?.revocations;
++    let stored = crate::revocations::verify_and_load_revocations(source.conn, layout)?.stored;
 # sc010-audit-never-counts
 +++ crates/handfest-cli/src/witness.rs
 @@ -462 +462 @@
@@ -556,19 +565,29 @@ Each block is the difference that one row applied, without context lines.
 +    if snapshot.identified_operations > 9 {
 # sc010-authentication
 +++ crates/handfest-ledger/src/upgrade.rs
-@@ -81 +81 @@
--        authenticate_records(&stored, authenticator)?;
-+        let _ = (&stored, authenticator, authenticate_records::<A>);
+@@ -110 +110 @@
+-    authenticate_records(&stored, authenticator)?;
++    let _ = (&stored, authenticator, authenticate_records::<A>);
+# sc010-authentication-under-lock
++++ crates/handfest-ledger/src/upgrade.rs
+@@ -83 +83 @@
+-        require_upgradable(source, authenticator)?;
++        if verify_schema_integrity(&tx)? == LedgerLayout::V2Operations { return Err(UpgradeError::AlreadyUpgraded); }
+# sc010-checks-before-mode
++++ crates/handfest-ledger/src/upgrade.rs
+@@ -75 +75 @@
+-        require_upgradable(LedgerSource { conn: &tx, path }, authenticator)?;
++        if verify_schema_integrity(&tx)? == LedgerLayout::V2Operations { return Err(UpgradeError::AlreadyUpgraded); }
 # sc010-classify-under-lock
 +++ crates/handfest-ledger/src/upgrade.rs
-@@ -78 +78 @@
--        require_v2(verify_schema_integrity(&tx)?, path)?;
-+        verify_schema_integrity(&tx)?;
+@@ -83 +83 @@
+-        require_upgradable(source, authenticator)?;
++        match require_upgradable(source, authenticator) { Err(UpgradeError::AlreadyUpgraded) => {} other => other? }
 # sc010-cli-authentication
 +++ crates/handfest-ledger/src/upgrade.rs
-@@ -81 +81 @@
--        authenticate_records(&stored, authenticator)?;
-+        let _ = (&stored, authenticator, authenticate_records::<A>);
+@@ -110 +110 @@
+-    authenticate_records(&stored, authenticator)?;
++    let _ = (&stored, authenticator, authenticate_records::<A>);
 # sc010-code-already
 +++ crates/handfest-cli/src/upgrade.rs
 @@ -36 +36 @@
@@ -579,19 +598,19 @@ Each block is the difference that one row applied, without context lines.
 @@ -41 +41 @@
 -        LedgerError::TransitionRequired(_) => "transition_required",
 +        LedgerError::TransitionRequired(_) => "invalid_ledger",
-# sc010-mode-before-classification
+# sc010-mode-before-checks
 +++ crates/handfest-ledger/src/upgrade.rs
 @@ -71,0 +72 @@
 +        ledger.set_rollback_mode("delete")?;
-@@ -73 +73,0 @@
+@@ -77 +77,0 @@
 -        ledger.set_rollback_mode("delete")?;
 # sc010-mode-left-alone
 +++ crates/handfest-ledger/src/upgrade.rs
-@@ -73 +72,0 @@
+@@ -77 +76,0 @@
 -        ledger.set_rollback_mode("delete")?;
 # sc010-single-transaction
 +++ crates/handfest-ledger/src/upgrade.rs
-@@ -83,0 +84 @@
+@@ -85,0 +86 @@
 +        tx.execute_batch("COMMIT; BEGIN EXCLUSIVE")?;
 # sc010-transition-answer
 +++ crates/handfest-ledger/src/transition.rs
