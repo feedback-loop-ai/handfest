@@ -1,6 +1,6 @@
 # HF-103 requirements quality
 
-A checked item records requirement quality for the specification as corrected at `4c564b8` and the design revision `f675793`: the text is consistent with the rest of the specification, has an outcome that can be observed, and has a place in the [design](../plan.md) and the [task list](../tasks/handfest.md). Items were judged by reading the specification, design, data model, contracts and brief, and by looking up the named seams and fixtures in the tree. Nothing was built or run, and no box records implementation or proof progress.
+A checked item records requirement quality for the specification as corrected at `4c564b8` and the design revision `fa15d0d`: the text is consistent with the rest of the specification, has an outcome that can be observed, and has a place in the [design](../plan.md) and the [task list](../tasks/handfest.md). Items were judged by reading the specification, design, data model, contracts and brief, and by looking up the named seams and fixtures in the tree. Nothing was built or run, and no box records implementation or proof progress.
 
 ## Functional requirements
 
@@ -17,7 +17,7 @@ A checked item records requirement quality for the specification as corrected at
 - [X] FR-011 requires evidence for fixture or product, accepts no busy result where success is asserted and keeps the 5 s wait. The concurrent schema open has its own comparison with the revision before HF-910 and may end open. T027 to T032.
 - [X] FR-012 gives the ownership rule, the order of cleanup result and recovery, and the recorded status. T034.
 - [X] FR-013 distinguishes completed, failed and stale checks and keeps the original budget, each exercised by a control. T014 and T018.
-- [X] FR-014 names the three search classes, the repair rule and the one kept real wait. The design gives its repair rules as four conditions, tables the findings S-01 to S-21 and gives each kept wait its reason. T037.
+- [X] FR-014 names the three search classes, the repair rule and the one kept real wait. The design gives its repair rules as four conditions, tables the findings S-01 to S-23 and gives each kept wait its reason. T037.
 - [X] FR-015 gives one owner and one disposition from the closed set in the specification's terms. T037.
 - [X] FR-016 lists what a repair may not do and when a moved assertion is not a removed one. The design marks the popup and drain moves and both managed popup moves (S-21) for review; each is asserted as exactly in a test that controls its premise. T007, T024 and T038.
 - [X] FR-017 requires declaration before measurement, whole-program repetition where needed, totals, every failure and full logs. The verification keeps every log and checks the load around each run. T001 and T040.

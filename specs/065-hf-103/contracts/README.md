@@ -84,6 +84,8 @@ The existing `Clock::controlled` and `Clock::watched` and the existing `CallerFl
 
 Input: a shell stub as the upstream and a marker path. The stub writes the marker when it runs (I-18: after it has read the request), then does what its test needs: says nothing, or writes one line that is not JSON (S-18), and stays until its input ends or it is killed. Output: the time from the trigger to the end of the process, and its status and streams. Refusals: no marker within its hang bound fails as "upstream did not start"; the process still running after the step's limit fails and is killed and reaped. The product's error output stays `runtime_error` with its message (S-18).
 
+The four fixtures of S-22 keep the start file that their upstreams write already. Each waits for it with its input open and measures no time; no file within 10 s fails with the same message.
+
 ## Errors
 
 No product error changes. Fixtures assert exact variants: `ProxyError::Io` with `BrokenPipe` (S-20), the `runtime_error` code with the upstream JSON message (S-18), `ProxyError::UpstreamEof` and the typed client, daemon, prompt and ledger errors that the tests assert today. A fixture failure names the step that passed its bound.
