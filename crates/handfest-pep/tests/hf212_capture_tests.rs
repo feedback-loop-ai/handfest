@@ -10,18 +10,20 @@ use handfest_anchors::{
 };
 use handfest_core::ast::{ActorDecl, Decimal, MandateId, Scalar};
 use handfest_core::gate::{ActionRequest, RevocationSnapshot, VerifiedFacts};
+use handfest_core::operation::{CommitmentKey, OperationId, Payload};
 use handfest_core::receipt::{ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
+use handfest_core::select::CandidateSet;
 use handfest_core::trust::TrustPolicyError;
 use handfest_core::{ActorKind, Verdict};
-use handfest_ledger::{AtomicEvalRequest, AuditSnapshot, SqliteLedger};
+use handfest_ledger::{AtomicEvalRequest, AuditSnapshot, SqliteLedger, StoredRevocationReader};
 use handfest_pep::{
-    load_accepted_trust, replay_ledger, verify_mandate_chain, verify_profiled_mandate_chain,
-    verify_revocations, AcceptedTrust, Capture, CaptureFailure, CaptureFault, CaptureSources,
-    ChainEnvelopes, DecisionRecord, DirectoryRecords, EntryCause, FixedClock, GateDecision,
-    GateEngine, PepError, PolicyDocument, RecordDirError, RecordError, RecordNames, RecordStore,
-    RecordWriteError, RecordedInputs, RecordedTrust, RecordsUnreadable, Redactable,
-    TrustConfigError, MAX_RECORD_FACTS,
+    authorize_operation, load_accepted_trust, replay_ledger, verify_mandate_chain,
+    verify_profiled_mandate_chain, verify_revocations, AcceptedTrust, Authorization, Capture,
+    CaptureFailure, CaptureFault, CaptureSources, ChainEnvelopes, DecisionRecord, DirectoryRecords,
+    EntryCause, FixedClock, GateDecision, GateEngine, OperationCall, PepError, PolicyDocument,
+    RecordDirError, RecordError, RecordNames, RecordStore, RecordWriteError, RecordedInputs,
+    RecordedTrust, RecordsUnreadable, Redactable, TrustConfigError, MAX_RECORD_FACTS,
 };
 use tempfile::TempDir;
 
@@ -274,6 +276,58 @@ fn failure_of(result: Result<GateDecision, PepError>) -> CaptureFailure {
         Err(PepError::Capture(failure)) => failure,
         other => panic!("the permit was not withheld: {other:?}"),
     }
+}
+
+/// Replay reads an upgraded ledger as any other. An identified call is not captured, so it has no
+/// record, and its replay adds no entry.
+#[test]
+fn hf207_replay_reads_an_upgraded_ledger() {
+    let (site, setup, store) = (Site::new(), setup(), Memory::default());
+    drop(open(&site.ledger));
+    let authenticator = AnchorRevocationAuthenticator::default_registry();
+    SqliteLedger::upgrade(&site.ledger, &authenticator).unwrap();
+    let decide = || {
+        let (capture, _, _) = capture(store.clone(), &setup);
+        let mut engine = engine(&site.ledger, &setup).with_capture(capture);
+        engine.authorize_at_ruled(&request("ops-main"), &amount("1.0"), NOW)
+    };
+    let identified = || {
+        let chain = verify_mandate_chain(&setup.chain).unwrap();
+        let call = OperationCall {
+            operation: &OperationId::parse("order-1").unwrap(),
+            key: &CommitmentKey::new([7; 32]),
+            payload: Payload::Absent,
+            candidates: &CandidateSet::new(key(3).key_id(), vec![chain]).unwrap(),
+            request: &request("ops-main"),
+            facts: &amount("1.0"),
+            extra_revocations: &RevocationSnapshot::new(),
+            trust: None,
+        };
+        authorize_operation(&mut open(&site.ledger), call, &FixedClock::new(NOW)).unwrap()
+    };
+    decide().unwrap();
+    assert!(matches!(identified(), Authorization::Permitted(_)));
+    assert!(matches!(identified(), Authorization::Replayed(_)));
+    decide().unwrap();
+    assert_eq!(
+        site.causes(&store, &accepted(&setup)),
+        [
+            EntryCause::Reproduced,
+            EntryCause::NoRecord,
+            EntryCause::Reproduced
+        ]
+    );
+
+    let unrelated = RevocationTarget::Mandate(MandateId::sha256(b"another grant"));
+    let stored = revocation(unrelated, 4_000, 1_500);
+    let verified = handfest_anchors::verify_revocation(&stored).unwrap();
+    let mut ledger = open(&site.ledger);
+    ledger
+        .record_revocation(&verified, &stored.signature_hex)
+        .unwrap();
+    let mut expected = RevocationSnapshot::new();
+    expected.insert(verified).unwrap();
+    assert_eq!(ledger.stored_revocations().unwrap(), expected);
 }
 
 #[test]

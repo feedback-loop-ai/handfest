@@ -31,6 +31,8 @@ use crate::{
     SqliteLedger,
 };
 
+#[path = "write_operation.rs"]
+mod operation;
 #[path = "write_resource.rs"]
 mod resource;
 #[path = "write_select.rs"]
@@ -81,8 +83,8 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
 
     /// The one transaction of the `evaluate_and_record` calls: authenticates every stored
     /// revocation, rules on `eval`, under `binding` when there is one, records the receipt with its
-    /// reason and applies the receipt's own charges. A selection and a resource gate have their own.
-    /// What it read is returned with the ruling.
+    /// reason and applies the receipt's own charges. A selection, an identified call and a resource
+    /// gate have their own. What it read is returned with the ruling.
     pub(crate) fn evaluate_in_transaction<P, G, FPre, FPost, FAfter>(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -244,7 +246,8 @@ impl<A> SqliteLedger<A> {
         )
     }
 
-    /// Runs `body` in one exclusive transaction of a v2 ledger and commits it.
+    /// Runs `body` in one exclusive transaction of a ledger that a current writer may write and
+    /// commits it.
     ///
     /// Without a pending write the commit is a plain one. With one the write lock outlasts the
     /// commit, so that `after_commit` settles the pending write before anyone reads the result.
@@ -323,11 +326,21 @@ fn record_ruling(
     usage: &QuotaSnapshot,
     previous_entry: MandateId,
 ) -> Result<InsertedEntry, LedgerError> {
-    let detail = match &ruling.verdict {
+    append_and_charge(
+        tx,
+        &ruling.receipt,
+        recorded_reason(ruling),
+        previous_entry,
+        usage,
+    )
+}
+
+/// The reason that the ledger keeps beside the receipt of `ruling`.
+fn recorded_reason(ruling: &TrustRuling) -> Option<&str> {
+    match &ruling.verdict {
         Verdict::Permit => None,
-        Verdict::Deny { reason } => Some(reason.as_str()),
-    };
-    append_and_charge(tx, &ruling.receipt, detail, previous_entry, usage)
+        Verdict::Deny { reason } => Some(reason),
+    }
 }
 
 fn commit(tx: &Transaction<'_>) -> Result<(), LedgerError> {
@@ -396,8 +409,20 @@ fn append_and_charge(
     previous_entry: MandateId,
     usage: &QuotaSnapshot,
 ) -> Result<InsertedEntry, LedgerError> {
+    let entry_hash = entry_hash(previous_entry, receipt.receipt_hash(), detail);
+    append_and_charge_under(tx, receipt, detail, entry_hash, usage)
+}
+
+/// [`append_and_charge`] under an entry hash that the caller computed.
+fn append_and_charge_under(
+    tx: &Transaction<'_>,
+    receipt: &ReceiptV2,
+    detail: Option<&str>,
+    entry_hash: MandateId,
+    usage: &QuotaSnapshot,
+) -> Result<InsertedEntry, LedgerError> {
     let updates = compute_quota_updates(receipt.charges(), usage)?;
-    let entry = append_decision(tx, receipt, detail, previous_entry)?;
+    let entry = insert_entry(tx, receipt, detail, entry_hash)?;
     #[cfg(test)]
     faults::check(Step::EntryInserted)?;
     apply_quota_updates(tx, &updates)?;
@@ -414,6 +439,15 @@ pub(crate) fn append_decision(
     previous_entry: MandateId,
 ) -> Result<InsertedEntry, LedgerError> {
     let entry_hash = entry_hash(previous_entry, receipt.receipt_hash(), detail);
+    insert_entry(tx, receipt, detail, entry_hash)
+}
+
+fn insert_entry(
+    tx: &Transaction<'_>,
+    receipt: &ReceiptV2,
+    detail: Option<&str>,
+    entry_hash: MandateId,
+) -> Result<InsertedEntry, LedgerError> {
     tx.execute(
         "INSERT INTO receipts_v2 (frame, detail, entry_hash) VALUES (?1, ?2, ?3)",
         params![receipt.encode(), detail, entry_hash.to_string()],

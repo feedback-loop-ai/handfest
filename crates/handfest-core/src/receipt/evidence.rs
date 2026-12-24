@@ -519,7 +519,7 @@ fn encode_actor_kind(kind: ActorKind) -> Vec<u8> {
     alloc::vec![TAG_ACTOR_KIND, byte]
 }
 
-fn encode_scalar(scalar: &Scalar) -> Vec<u8> {
+pub(crate) fn encode_scalar(scalar: &Scalar) -> Vec<u8> {
     match scalar {
         Scalar::Str(s) => encode_str(s),
         Scalar::Int(n) => encode_i64(*n),

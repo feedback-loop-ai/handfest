@@ -43,6 +43,6 @@ It has to bound its request rate, because every refusal adds a row to the ledger
 ## What the contract leaves open
 
 * A failed or interrupted change after a committed permit stays charged. The server cannot tell a caller from the receipt whether a change took effect.
-* A repeated request is a new decision with a new charge. Operation identities are [HF-207](../../backlog/stories/HF-207.md).
+* A repeated request is a new decision with a new charge. [Identified operations](operations.md) answer a retry with the recorded decision, but the resource gate that this example uses takes no identity.
 * Following a run is a stream of reads. `run.view` decides one read. A server that lets a caller follow a run rechecks each line with a [wait gate](../guides/embedding-facts.md#10-recheck-waits-streams-and-queued-effects), which this example does not use.
 * Listing runs, enqueue, reindex and migrate have no row in the table.

@@ -33,6 +33,8 @@ use crate::{
     TransactionalLedger,
 };
 
+#[path = "anchored_operation.rs"]
+mod operation;
 #[path = "anchored_reads.rs"]
 mod reads;
 #[path = "anchored_resource.rs"]
@@ -69,7 +71,7 @@ struct Anchor<'a, W> {
 
 /// Transparent [`ReceiptLedger`] decorator that optionally anchors ledger tip digests via a
 /// [`CheckpointWitness`] without modifying the inner ledger's `receipts`, `quota_calls`,
-/// `quota_sums`, or `revocations` hash chains.
+/// `quota_sums`, identity rows, or `revocations` hash chains.
 ///
 /// When configured with [`WitnessPolicy::Disabled`] (the default), zero witness calls and zero
 /// checkpoint sidecar I/O occur.
@@ -377,7 +379,8 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReadSnapshotLedger for Anchor
 }
 
 impl<W: CheckpointWitness> Anchor<'_, W> {
-    /// Refuses a witnessed write that anchors nothing as well as one that does: first for a faulty
+    /// Refuses a witnessed write that anchors nothing as well as one that does, and likewise a
+    /// replay of an identified call and a check for fresh authority: first for a faulty
     /// retained copy, then for an unpublished checkpoint, then for the log itself.
     fn check_before_write(
         &self,

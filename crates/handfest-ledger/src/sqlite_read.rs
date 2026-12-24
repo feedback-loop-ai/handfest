@@ -23,6 +23,9 @@ use crate::schema::{verify_schema_integrity, LedgerLayout};
 use crate::writer_lock::LockSource;
 use crate::{AuditSnapshot, LedgerChainHashes, LedgerError, StoredRevocation, TrackRecord};
 
+#[path = "operation_read.rs"]
+mod operation;
+
 impl SqliteLedger<NoRevocationAuthenticator> {
     /// Opens an existing SQLite ledger in strict read-only mode.
     ///
@@ -119,8 +122,9 @@ impl<A> SqliteLedger<A> {
 
     /// Verifies receipt `seq` contiguity (`1..=count`), hash-chain continuity from genesis
     /// (`None`) to tip, every `ReceiptV2` hash, `sqlite_sequence` high-water mark,
-    /// `quota_calls` consistency, and `quota_sums` structural validity inside a single read
-    /// transaction. Structural: stored revocation signatures are not checked.
+    /// `quota_calls` consistency, `quota_sums` structural validity and, on an upgraded ledger, that
+    /// each identity record belongs to one decision, inside a single read transaction. Structural:
+    /// stored revocation signatures are not checked.
     ///
     /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
     /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).

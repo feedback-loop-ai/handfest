@@ -31,7 +31,7 @@ use crate::{
     TransactionalLedger,
 };
 
-const IN_MEMORY_PATH: &str = ":memory:";
+pub(crate) const IN_MEMORY_PATH: &str = ":memory:";
 /// Longest time a writable handle waits for another connection's lock.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// Short enough to meet the gaps between back-to-back transactions of other writers.
@@ -186,7 +186,7 @@ impl SqliteLedger<NoRevocationAuthenticator> {
     }
 
     /// Classifies the file before any statement that can write, then sets the journal mode and
-    /// checks or creates the v2 layout.
+    /// checks the v2 or the upgraded layout or creates the v2 layout.
     fn init(
         mut self,
         expected_journal_mode: &str,

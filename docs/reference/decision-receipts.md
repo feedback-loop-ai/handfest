@@ -1,6 +1,6 @@
 # Decision Receipts Reference (`v1` and `v2`)
 
-Handfest emits deterministic, hash-chained decision receipts for every recorded authorization decision.
+Handfest emits deterministic, hash-chained decision receipts for every recorded authorization decision. A [check for fresh authority](operations.md#fresh-authority) is the exception: it judges a recorded permit again, emits no receipt and records nothing.
 `handfest-core` supports two receipt formats under a single mixed-version verification boundary:
 
 - **`v1` (`HANDFEST-RECEIPT-v1\0`):** Unversioned historical projection (`gate::DecisionReceipt`) reconstructed from SQLite columns. Preserved intact without re-encoding or backfilling. A ledger holds them only from before its transition.
@@ -103,12 +103,13 @@ fn extend_and_verify_mixed_chain(
 }
 ```
 
-### Migration & Persistence Boundary (HF-110 / HF-202 / HF-212)
+### Migration & Persistence Boundary (HF-110 / HF-202 / HF-207 / HF-212)
 
 - **HF-109 (this contract):** Pure `no_std` + `alloc` evaluator, canonical binary `v2` codec, evidence commitment, and mixed-version in-memory chain verification. The SQLite writers record `v2` since HF-110.
 - **HF-110 (delivered):** Atomic `v2` persistence with its quota counters, reconciliation in audit and checkpoint coverage of the whole mixed chain. A `v1` ledger is refused by every writer until [`handfest transition-ledger`](cli.md#handfest-transition-ledger---ledger-path) has run. The transition keeps each `v1` row and hash and binds them, with the counters they led to, in one boundary entry that the first `v2` receipt follows. `v1` receipts do not record amounts, so sums carried over the boundary are reported as not reconstructed.
 - **HF-202:** Decisions on profiled grants with facts from the embedding server, codes 30 to 47, and the evidence entries for observations. No ledger write path.
 - **HF-203:** The ledger write path of the resource gate, in the same tables. It records profile-aware decisions with their charges, plain or witnessed. No new code, scope or frame.
+- **HF-207 (delivered):** [Operation identities](operations.md) in a table of their own, on a ledger that `handfest upgrade-ledger` has upgraded. No receipt field, code or frame changes, and the receipt of an identified decision has the bytes that it would have without an identity. The ledger's entry hash of such a decision commits the identity and the keyed commitment.
 - **HF-212 (delivered):** With `--capture`, the inputs of each evaluated decision are kept beside the ledger, and [`handfest replay`](decision-replay.md) repeats them offline. The receipt format is unchanged.
 
 ---
@@ -143,7 +144,7 @@ The serialized `v2` frame is `body || SHA-256(body)`, where `body` contains:
 
 ### Decisions over Several Candidate Chains
 
-`handfest check --candidate`, `handfest_pep::authorize_candidates` and the ledger's `select_and_record` decide one request over [several chains](cli.md#several-candidate-chains). They choose with the pure rule `handfest_core::select::select` and append one record. There is no new receipt field, code or frame, so a reader and an auditor from before this choice verify the ledger.
+`handfest check --candidate`, `handfest_pep::authorize_candidates`, the ledger's `select_and_record` and the [identified call](operations.md) `authorize_operation` decide one request over [several chains](cli.md#several-candidate-chains). They choose with the pure rule `handfest_core::select::select` and append one record. There is no new receipt field, code or frame, so a reader and an auditor from before this choice verify a ledger that was not [upgraded](operations.md#upgrade-a-ledger). An earlier auditor refuses an upgraded one.
 
 - **Permit.** The receipt has the bytes that the chosen chain alone would have given at that position, and only the mandates of that chain are charged. The caller gets the chosen mandate IDs. **The ledger does not show whether other candidates were offered**, and it stores no reason for a permit.
 - **No match.** When none of two or more candidates permits the request, the ledger records one denial with the code `PreGate`, an empty chain ID list, no charge and no evidence digest. It names no chain as selected, and **the receipt of a no match commits no candidate's evidence**.

@@ -23,7 +23,7 @@ const MIN_CHAIN_ID_BYTES: usize = 32;
 const MIN_GROUP_BYTES: usize = 48;
 const MIN_SUM_BYTES: usize = 24;
 
-pub(super) fn write_u64(buf: &mut Vec<u8>, value: u64) {
+pub(crate) fn write_u64(buf: &mut Vec<u8>, value: u64) {
     buf.extend_from_slice(&value.to_be_bytes());
 }
 
@@ -31,12 +31,12 @@ pub(super) fn write_i64(buf: &mut Vec<u8>, value: i64) {
     buf.extend_from_slice(&value.to_be_bytes());
 }
 
-pub(super) fn write_str(buf: &mut Vec<u8>, value: &str) {
+pub(crate) fn write_str(buf: &mut Vec<u8>, value: &str) {
     write_u64(buf, value.len() as u64);
     buf.extend_from_slice(value.as_bytes());
 }
 
-pub(super) fn write_key(buf: &mut Vec<u8>, key: &KeyId) {
+pub(crate) fn write_key(buf: &mut Vec<u8>, key: &KeyId) {
     write_str(buf, key.scheme());
     write_str(buf, key.value());
 }

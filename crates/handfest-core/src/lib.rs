@@ -16,6 +16,7 @@ mod gate_errors;
 mod gate_format;
 pub mod json_num;
 pub mod lattice;
+pub mod operation;
 pub mod policy;
 pub mod profile;
 pub mod receipt;

@@ -97,3 +97,21 @@ fn the_shipped_command_revokes_and_audits_what_the_broker_records() {
     let audited = handfest(&stand.site, &["audit", "--ledger", "ledger.sqlite"]);
     assert_eq!(audited["verified_receipts"], 4, "{audited}");
 }
+
+/// The broker works on when its ledger is upgraded, and a repeated claim still has no identity.
+#[test]
+fn hf207_the_broker_goes_on_after_the_upgrade_of_its_ledger() {
+    let mut stand = Stand::new();
+    let claim = Ask::host(CLAIM_TERMS, "queue.claim", "builds");
+    assert_eq!(stand.permitted(&claim), Reply::Claimed("job-1".into()));
+    handfest(
+        &stand.site,
+        &["upgrade-ledger", "--ledger", "ledger.sqlite"],
+    );
+
+    assert_eq!(stand.permitted(&claim), Reply::Claimed("job-2".into()));
+    let cancel = Ask::host(CLAIM_TERMS, "run.cancel", "run-1");
+    stand.refused(&cancel, 14, "profile_action_not_allowed");
+    let audited = handfest(&stand.site, &["audit", "--ledger", "ledger.sqlite"]);
+    assert_eq!(audited["verified_receipts"], 3, "{audited}");
+}

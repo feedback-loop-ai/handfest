@@ -23,6 +23,18 @@ pub(crate) fn load_window_usage<'a>(
     now: i64,
     usage: &mut QuotaSnapshot,
 ) -> Result<(), LedgerError> {
+    load_window_usage_beside(tx, chains, now, usage, None)
+}
+
+/// [`load_window_usage`] for judging the permit with the receipt hash `judged` again. That permit
+/// takes up no period.
+pub(crate) fn load_window_usage_beside<'a>(
+    tx: &Transaction<'_>,
+    chains: impl IntoIterator<Item = &'a [VerifiedMandate]>,
+    now: i64,
+    usage: &mut QuotaSnapshot,
+    judged: Option<MandateId>,
+) -> Result<(), LedgerError> {
     let mut tracked = Vec::new();
     let mut heads = BTreeSet::new();
     for chain in chains {
@@ -34,7 +46,7 @@ pub(crate) fn load_window_usage<'a>(
         return Ok(());
     }
     let mut tally = WindowTally::new(now, tracked);
-    observe_receipts(tx, &heads, &mut tally)?;
+    observe_receipts(tx, &heads, &mut tally, judged)?;
     check_counters(&tally, usage)?;
     tally.supply(usage);
     Ok(())
@@ -91,6 +103,7 @@ fn observe_receipts(
     tx: &Transaction<'_>,
     heads: &BTreeSet<MandateId>,
     tally: &mut WindowTally,
+    judged: Option<MandateId>,
 ) -> Result<(), LedgerError> {
     let filter = vec!["instr(frame, ?)"; heads.len()].join(" OR ");
     let mut stmt = tx.prepare(&format!(
@@ -107,7 +120,12 @@ fn observe_receipts(
         let receipt = ReceiptV2::decode(&frame).map_err(|err| {
             LedgerError::Integrity(format!("receipts_v2 seq {seq} does not decode: {err}"))
         })?;
-        tally.observe(&receipt).map_err(contradiction)?;
+        let observed = if judged == Some(receipt.receipt_hash()) {
+            tally.observe_judged_again(&receipt)
+        } else {
+            tally.observe(&receipt)
+        };
+        observed.map_err(contradiction)?;
     }
     Ok(())
 }
