@@ -4,11 +4,20 @@
 //! The modules of the example are included by path under the names that it gives them.
 #![cfg(unix)]
 
+#[path = "../../examples/draft_send/approval.rs"]
+mod approval;
 #[path = "../../examples/draft_send/codec.rs"]
 mod codec;
 #[path = "../../examples/draft_send/draft.rs"]
 mod draft;
+#[path = "../../examples/draft_send/outcome.rs"]
+mod outcome;
 #[path = "../../examples/draft_send/proposal.rs"]
 mod proposal;
+#[path = "../../examples/draft_send/review.rs"]
+mod review;
 
+mod approval_cases;
 mod draft_cases;
+mod review_cases;
+mod world;
