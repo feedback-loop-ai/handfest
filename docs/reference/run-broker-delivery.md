@@ -89,7 +89,7 @@ No test was ignored, and no test of this story and none in `hf903_http_tests` fa
 * First run, `audit_snapshot_stays_consistent_under_concurrent_writes` in `ledger_tests` of `handfest-ledger`: `Storage("ledger busy: ... could not be read within the 5 s wait for writers")`.
 * Second run, `tmux_caller_returns_by_cutoff_with_held_owner` in the unit tests of `handfest-approver`: `called Option::unwrap() on a None value` in the shared setup of that file (`tmux_attempt_tests.rs:72`). The test works with a budget of 120 milliseconds.
 
-Each passed in the two other default runs and with all features. This story changes nothing in either crate. An earlier default run, at `e80e215`, had two other failures in `mcp_tests` of `handfest-mcp`, `pending_request_observes_cancellation_and_client_eof_on_silent_upstream` and `tools_call_permit_forwards_verbatim_relays_response_and_persists_receipt`. Both passed in all four runs here. Whether the waits of these four tests hold under load is for HF-103 to judge.
+Each passed in the two other default runs and with all features. This story changes nothing in either crate. An earlier default run, at `e80e215`, had two other failures in `mcp_tests` of `handfest-mcp`, `pending_request_observes_cancellation_and_client_eof_on_silent_upstream` and `tools_call_permit_forwards_verbatim_relays_response_and_persists_receipt`. Both passed in all four runs here. Their output was not kept. Whether the waits of these four tests hold under load is for HF-103 to judge.
 
 The example permits two claims, refuses the third as `profile_calls_exhausted`, permits an append, and refuses a cancel as `profile_action_not_allowed` and an enqueue as `unmapped_operation`.
 
@@ -200,6 +200,10 @@ The approved plan is kept as it was. None of these changes what the broker permi
 | The broker's log holds the causes of views that did not open | `Broker::refusals` also keeps the typed cause of each refusal by the gate, for the operator only |
 | A claim cannot fail once it is permitted (T004) | `claim` returns an error for an empty queue. The broker cannot reach it, because it checks for a waiting entry under the same hold. A test calls it directly |
 
+## Joined with HF-206 and HF-212
+
+The results above are those of the story alone. The review after them left two small points and notes, which are answered here: the contract page now requires the form of names, two calls with names in other letter case are refused, and the document check lets a section gain a line. The full suite, the example and every document check passed again on the joined tree.
+
 ## Rechecks with other stories
 
 Each row is repeated on the tree that holds both changes, whichever merges first. HF-206, HF-207 and HF-212 were read at `refs/operator/`. HF-204 and HF-208 have no ref. No code of another story is copied. `run_broker` names the example directory.
@@ -211,10 +215,10 @@ Three places meet in several rows. This story restates the introduction of `docs
 | HF-103 | `crates/handfest-http/tests/hf903_http_tests.rs`, `run_broker_tests`, `docs/status.md`, `docs/guides/README.md` | It owns the load-sensitive target, which this story does not change. Repeat the two tests of concurrent calls under its changes |
 | HF-204 | `run_broker/mapping.rs`, `broker-runs-v1.json`, `store.rs`, the guide, `docs/status.md`, `docs/guides/README.md` | A list operation is a new row and a new definition revision. A claim takes the broker's pick without reading the grant, unless a later story searches the queue |
 | HF-205 | `run_broker/broker.rs` (`handle`), pep `resource.rs`, the guide, `docs/status.md` | It is on the base. If its selection later admits profiled grants, a host's claim and append grants could be chosen for it, and the one-chain statement changes |
-| HF-206 | `run_broker/fixture.rs`, `run_broker_tests`, the guide, `check-hf211-documents.py`, ledger `write_resource.rs`, `docs/status.md`, `docs/guides/README.md` | A claim grant with a limit over a period must be charged on the gate's write path, or refused there. The statement that a limit is for the lifetime of the grant changes with its required sentence |
+| HF-206 | `run_broker/fixture.rs`, `run_broker_tests`, the guide, `check-hf211-documents.py`, ledger `write_resource.rs`, `docs/status.md`, `docs/guides/README.md` | A claim grant with a limit over a period must be charged on the gate's write path, or refused there. The statement that a limit is for the lifetime of the grant changes with its required sentence. Settled: `a_limit_over_a_period_holds_for_claims`, and the guide names both kinds |
 | HF-207 | `run_broker/broker.rs`, `run_broker_tests`, `run_broker_ledger_tests`, the contract page, `docs/status.md`, `docs/guides/README.md` | A repeated claim has no identity and is charged again. Run the example, its tests and `handfest audit` on a ledger before and after its opt-in upgrade |
 | HF-208 | `run_broker/broker.rs`, `mapping.rs`, the guide, the contract page, `docs/status.md`, `docs/guides/README.md` | Following a run is a stream. `run.view` is one read decided at its time. A follow operation is a new row with its own rechecks |
-| HF-212 | `run_broker/broker.rs` and `store.rs`, core `gate/resource.rs`, ledger `write_resource.rs` and `sqlite.rs` (`record_denial`), pep `lib.rs`, `specs/architecture.md`, `docs/status.md`, `docs/guides/README.md` | A replay of a broker refusal needs to know that the view did not open. The precondition is only in the broker's log. An unmapped denial has no recorded inputs. Check both against what it says is captured |
+| HF-212 | `run_broker/broker.rs` and `store.rs`, core `gate/resource.rs`, ledger `write_resource.rs` and `sqlite.rs` (`record_denial`), pep `lib.rs`, `specs/architecture.md`, `docs/status.md`, `docs/guides/README.md` | A replay of a broker refusal needs to know that the view did not open. The precondition is only in the broker's log. An unmapped denial has no recorded inputs. Check both against what it says is captured. Settled: the gate and pre-gate denials are not captured, and [replay](decision-replay.md) reports them as `no_record` and `pre_gate_denial` |
 
 After each merge run `check-hf211-documents.py` with `--self-test`, the checks of HF-202, HF-203 and HF-205, and the document check of the other story.
 

@@ -21,7 +21,8 @@ use crate::clock::Clock;
 /// - Verify every chain, for example with
 ///   [`verify_mandate_chain_with`](crate::verify_mandate_chain_with), before it builds the set.
 /// - Supply `extra_revocations`, `facts` and `clock` itself. Whoever controls one of them can make
-///   an earlier chain ineligible, and the next one is then charged.
+///   an earlier chain ineligible, and the next one is then charged. Whoever controls the clock can
+///   also make a full limit over a period free again.
 ///
 /// `None` for `trust` establishes no owner binding and no evidence requirement.
 pub fn authorize_candidates<L: SelectionLedger, C: Clock + ?Sized>(

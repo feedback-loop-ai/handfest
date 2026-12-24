@@ -57,9 +57,11 @@ impl std::error::Error for SelectError {
 /// Every implementation must uphold the same fail-closed contract:
 /// - Rule only through [`handfest_core::select::select`].
 /// - In one exclusive write transaction: authenticate every stored revocation as [`ReceiptLedger`]
-///   requires, read the usage of every mandate of every candidate, choose, record one receipt with
-///   its reason and apply that receipt's own charges. Usage read before the transaction is stale:
-///   two requests could then spend one last call, or one be denied beside an eligible chain.
+///   requires, read the lifetime usage of every mandate of every candidate, derive the usage of
+///   each limit over a period from the recorded charges or supply none (the gate then refuses),
+///   choose, record one receipt with its reason and apply that receipt's own charges. Usage read
+///   before the transaction is stale: two requests could then spend one last call, or one be denied
+///   beside an eligible chain.
 /// - Read no usage for a request of another actor than the set was built for, and with one
 ///   candidate record the reason that [`crate::resolve_pre_gate_denial_reason`] gives.
 /// - Record nothing on an error, and never try another candidate after a failed record.

@@ -16,6 +16,7 @@ A **realm** is the server's unit of isolation and the tenant of its [trust polic
 ## What it would have to hold
 
 * **The runs, queues, assignments, heads, cancellations and platform labels,** each read from its own store under the hold. A label is only as good as whoever set it there.
+* **Names of one form.** It accepts a realm, queue or run name only as an ASCII letter or digit and then at most 127 letters, digits, `.`, `_` or `-`. With `/` or `*` in a name, a pattern in a grant could cover what its issuer did not mean.
 * **Names that it never uses again for something else.** A grant names a resource by its ID alone, so a run, queue or realm that took an old name would inherit every grant for it. Names are compared byte for byte.
 * **The trust policy,** bound to the caller's realm, with rules for a realm that name only the resources of that realm.
 * **For each definition revision it serves, one table, that definition and their gates as one unit** behind its own endpoint or deployment.

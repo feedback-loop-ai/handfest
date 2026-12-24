@@ -1,6 +1,6 @@
 # HF-211 requirements quality
 
-Checked again in the tasks phase at `69db5ab`, after the analysis of `91411c5` returned to the design, by reading the specification, the design artifacts and the named sources. `cargo` and `rustc` were not found, so nothing here is a build or test result. On the planning tree `scripts/check-hf202-documents.py`, `scripts/check-hf203-documents.py` and `scripts/check-hf205-documents.py` pass, and `scripts/check-review-packet.py` and `scripts/check-retrospec.py` fail; this story has changed only its own directory under specs. A checked item says that the requirement is clear, testable and reachable from the present source. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
+Checked again in the tasks phase at `69db5ab`, after the analysis of `91411c5` returned to the design, by reading the specification, the design artifacts and the named sources. `cargo` and `rustc` were not found, so nothing here is a build or test result. On the planning tree `scripts/check-hf202-documents.py`, `scripts/check-hf203-documents.py` and `scripts/check-hf205-documents.py` pass, and `scripts/check-review-packet.py` and `scripts/check-retrospec.py` fail; this story has changed only its own directory under specs. A checked item says that the requirement is clear, testable and reachable from the present source. Implementation and proof followed later, as the [task list](../tasks/handfest.md) says. [Specification](../spec.md)
 
 ## Act on the run store only after a recorded, charged permit
 

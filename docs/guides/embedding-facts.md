@@ -87,7 +87,7 @@ These hold for `decide_profiled`. With the resource gate, those about the source
 * **Ask every source you rely on,** not only the one whose answer you prefer.
 * **Treat identifiers in the request as untrusted** when you look them up.
 * **Let a lookup change nothing and reveal nothing to the caller.** `decide_profiled` judges the signed `ALLOW` and `ON` terms after the observations, so your source can be asked about a request that the grant does not allow. The resource gate judges them first.
-* **Pass current, authenticated revocations and true prior usage.** The call uses the ones you passed in before the lookup. A revocation that arrives during the lookup is not seen.
+* **Pass current, authenticated revocations and true prior usage.** The call uses the ones you passed in before the lookup. A revocation that arrives during the lookup is not seen. A grant with a [limit over a period](../reference/windowed-limits.md#library-use) also needs the usage of that period, or the call refuses it. Build it for a time no later than the decision, such as your clock's reading before the call.
 * **Accept only chains whose root signers you trust.** The loader and the decision do not check who may own the resource.
 * **Do not treat a permit as enforced.** Two decisions on the same prior usage can both permit.
 * **Check what a value depends on.** An observation names only the resource. If its value depends on the actor or the action, read it for the actor and the action of this request.
@@ -120,7 +120,7 @@ For a grant without a profile, facts travel as `VerifiedFacts`. **No type separa
 
 ## 8. Reproduce a decision later
 
-Keep the inputs listed in the [receipt reference](../reference/decision-receipts.md#recorded-inputs-of-a-profiled-decision). For a decision of `decide_profiled` they reproduce the receipt byte for byte, with no clock, source or network. A decision of the resource gate needs the further inputs that the same section lists. They hold confidential values, so protect them as such. Handfest does not store them for you.
+Keep the inputs listed in the [receipt reference](../reference/decision-receipts.md#recorded-inputs-of-a-profiled-decision). For a decision of `decide_profiled` they reproduce the receipt byte for byte, with no clock, source or network. A decision of the resource gate needs the further inputs that the same section lists. They hold confidential values, so protect them as such. Handfest does not store them for you. [`profiled_record`](../reference/decision-replay.md) builds a record of a `decide_profiled` decision for your own store. There is none for the gate.
 
 The proof runs offline with disposable keys:
 
@@ -196,7 +196,7 @@ The gate cannot check any of these.
 * **Do exactly what was decided.** Perform the action of the permit on the resource of the permit, and return only what that action covers.
 * **Take the actor's key and the tenant from your own authentication,** through a mapping that you control, and never from the request.
 * **Draw a fresh blinding value for each call.**
-* **Keep one ledger for all writers of a grant.** Limits count only what that ledger holds.
+* **Keep one ledger for all writers of a grant.** Limits count only what that ledger holds. Under a [limit over a period](../reference/windowed-limits.md#what-a-decision-costs) each call reads the receipts of the whole ledger, while you hold the view and the ledger is locked.
 * **Control every other path to the resource.** The gate cannot see a read that does not go through it.
 * **Register only a definition whose meanings your code implements.** One gate enforces one definition. A new revision needs a second gate.
 

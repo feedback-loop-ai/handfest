@@ -9,6 +9,8 @@ use handfest_core::trust::{
     TenantId, TrustBinding, TrustPolicy, TrustPolicyError, MAX_TRUST_POLICY_BYTES,
 };
 
+use crate::replay::AcceptedTrust;
+
 /// The three operator flags as given, before any check.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrustFlags {
@@ -27,6 +29,35 @@ pub enum TrustMode {
     Unpinned,
     /// Every decision is also ruled on by this policy.
     Pinned(TrustBinding),
+}
+
+/// A trust policy as the operator gave it: its exact bytes and the tenant it is applied for.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PolicyDocument {
+    pub bytes: Vec<u8>,
+    pub tenant: Option<String>,
+}
+
+impl PolicyDocument {
+    /// Decodes the bytes and binds the tenant.
+    pub fn bind(&self) -> Result<TrustBinding, TrustPolicyError> {
+        let tenant = self.tenant.as_deref().map(TenantId::parse).transpose()?;
+        TrustPolicy::from_json_bytes(&self.bytes)?.bind(tenant)
+    }
+}
+
+impl fmt::Debug for PolicyDocument {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PolicyDocument").finish_non_exhaustive()
+    }
+}
+
+/// The operator's choice with the document it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustInputs {
+    pub mode: TrustMode,
+    /// Present exactly under [`TrustMode::Pinned`].
+    pub policy: Option<PolicyDocument>,
 }
 
 /// Refusal of the trust flags, before any ledger, listener, upstream or credential is touched.
@@ -113,11 +144,21 @@ impl std::error::Error for TrustConfigError {
 ///
 /// Call it before opening a ledger, so that a refusal leaves nothing behind.
 pub fn resolve_trust_mode(flags: &TrustFlags) -> Result<TrustMode, TrustConfigError> {
+    resolve_trust_inputs(flags).map(|inputs| inputs.mode)
+}
+
+/// [`resolve_trust_mode`] with the bytes and tenant that it bound. The file is read once.
+pub fn resolve_trust_inputs(flags: &TrustFlags) -> Result<TrustInputs, TrustConfigError> {
     let path = match (&flags.trust_policy, flags.unpinned) {
         (None, false) => return Err(TrustConfigError::ChoiceMissing),
         (Some(_), true) => return Err(TrustConfigError::ChoiceConflict),
         (None, true) if flags.tenant.is_some() => return Err(TrustConfigError::TenantWithUnpinned),
-        (None, true) => return Ok(TrustMode::Unpinned),
+        (None, true) => {
+            return Ok(TrustInputs {
+                mode: TrustMode::Unpinned,
+                policy: None,
+            })
+        }
         (Some(path), false) => path,
     };
     let tenant = flags
@@ -130,10 +171,113 @@ pub fn resolve_trust_mode(flags: &TrustFlags) -> Result<TrustMode, TrustConfigEr
         path: path.clone(),
         source,
     })?;
-    TrustPolicy::from_json_bytes(&bytes)
+    let binding = TrustPolicy::from_json_bytes(&bytes)
         .and_then(|policy| policy.bind(tenant))
-        .map(TrustMode::Pinned)
-        .map_err(TrustConfigError::Policy)
+        .map_err(TrustConfigError::Policy)?;
+    Ok(TrustInputs {
+        mode: TrustMode::Pinned(binding),
+        policy: Some(PolicyDocument {
+            bytes,
+            tenant: flags.tenant.clone(),
+        }),
+    })
+}
+
+/// Refusal of the trust choices that an auditor accepts.
+#[derive(Debug)]
+pub struct AcceptedTrustError {
+    source: TrustConfigError,
+    path: Option<PathBuf>,
+}
+
+impl AcceptedTrustError {
+    /// Stable machine-readable code, which is that of the [`TrustConfigError`].
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        self.source.code()
+    }
+
+    /// The policy file as it was named. Absent where no one file is at fault.
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+}
+
+impl fmt::Display for AcceptedTrustError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.source)
+    }
+}
+
+impl std::error::Error for AcceptedTrustError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// Loads the trust choices that a replay accepts, from the flags of `handfest replay`.
+///
+/// Every tenant is checked first. Each policy is then read once, in the order given, and bound: a
+/// multi-tenant one under every named tenant and a single-tenant one without a tenant. At last a
+/// tenant that no policy could use is refused. The first refusal ends it.
+pub fn load_accepted_trust(
+    policies: &[PathBuf],
+    tenants: &[String],
+    unpinned: bool,
+) -> Result<AcceptedTrust, AcceptedTrustError> {
+    let refused = |source, path: Option<&PathBuf>| AcceptedTrustError {
+        source,
+        path: path.cloned(),
+    };
+    let tenants = tenants
+        .iter()
+        .map(|tenant| TenantId::parse(tenant))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| refused(TrustConfigError::TenantFlag(err), None))?;
+    let mut bindings = Vec::new();
+    let mut tenants_used = tenants.is_empty();
+    for path in policies {
+        let bytes = load_policy_bytes(path).map_err(|source| {
+            let path_of_error = path.clone();
+            let source = TrustConfigError::Unreadable {
+                path: path_of_error,
+                source,
+            };
+            refused(source, Some(path))
+        })?;
+        let (bound, is_multi_tenant) = bind_for_each(&bytes, &tenants)
+            .map_err(|err| refused(TrustConfigError::Policy(err), Some(path)))?;
+        tenants_used |= is_multi_tenant;
+        for binding in bound {
+            if !bindings.contains(&binding) {
+                bindings.push(binding);
+            }
+        }
+    }
+    if !tenants_used {
+        let forbidden = TrustConfigError::Policy(TrustPolicyError::TenantForbidden);
+        return Err(refused(forbidden, None));
+    }
+    Ok(AcceptedTrust::new(unpinned, bindings))
+}
+
+/// The bindings of one policy, and whether it is a multi-tenant one.
+fn bind_for_each(
+    bytes: &[u8],
+    tenants: &[TenantId],
+) -> Result<(Vec<TrustBinding>, bool), TrustPolicyError> {
+    let policy = TrustPolicy::from_json_bytes(bytes)?;
+    match policy.clone().bind(None) {
+        Ok(binding) => Ok((vec![binding], false)),
+        Err(TrustPolicyError::TenantRequired) if !tenants.is_empty() => {
+            let bound = tenants
+                .iter()
+                .map(|tenant| policy.clone().bind(Some(tenant.clone())));
+            Ok((bound.collect::<Result<_, _>>()?, true))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn load_policy_bytes(path: &Path) -> io::Result<Vec<u8>> {
@@ -149,7 +293,7 @@ fn load_policy_bytes(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Opens `path` without waiting, so that a FIFO with no writer cannot stall the start.
-fn open_nonblocking(path: &Path) -> io::Result<File> {
+pub(crate) fn open_nonblocking(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

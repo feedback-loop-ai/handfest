@@ -1,6 +1,6 @@
 # HF-211 tasks · A run broker decided by the resource gate
 
-Work and proof are all open. Order and prerequisites are under [Dependencies](#dependencies). [Specification](../spec.md) · [Plan](../plan.md) · [Contracts](../contracts/README.md) · [Proof](../quickstart.md)
+Work and proof are done and recorded in the [delivery record](../../../docs/reference/run-broker-delivery.md). Order and prerequisites are under [Dependencies](#dependencies). [Specification](../spec.md) · [Plan](../plan.md) · [Contracts](../contracts/README.md) · [Proof](../quickstart.md)
 
 The broker server does not exist and Brokkr supports nothing described here. Every task builds, proves or documents the Handfest side against a synthetic example.
 

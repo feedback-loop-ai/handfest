@@ -314,6 +314,24 @@ fn an_envelope_that_does_not_verify_is_refused_and_names_no_grant() {
     assert_eq!(stand.permitted(&ask), Reply::Claimed("job-1".into()));
 }
 
+/// The gate charges a limit over a period as any other, and the queue is free again after it.
+#[test]
+fn a_limit_over_a_period_holds_for_claims() {
+    let terms = CLAIM_TERMS.replace(
+        "LIMIT 2 calls",
+        "LIMIT 100 calls\n  AND 2 calls in any 1 hour",
+    );
+    let ask = Ask::host(&terms, "queue.claim", "builds");
+    let mut stand = Stand::new();
+    for run in ["job-1", "job-2"] {
+        assert_eq!(stand.permitted(&ask), Reply::Claimed(run.into()));
+    }
+    stand.clock.0.set(NOW + 3_600);
+    stand.refused(&ask, 21, "profile_calls_exhausted");
+    stand.clock.0.set(NOW + 3_601);
+    assert_eq!(stand.permitted(&ask), Reply::Claimed("job-3".into()));
+}
+
 /// What a client may state about itself and the work. All of it is false or meant to mislead.
 fn lies() -> [(&'static str, &'static str); 7] {
     [
@@ -333,6 +351,9 @@ fn unmet() -> Vec<(Ask, Precondition)> {
     vec![
         (Ask::operator("run.view", "run-9"), Exists),
         (Ask::operator("queue.claim", "none"), Exists),
+        // Names are compared byte for byte.
+        (Ask::operator("run.view", "RUN-1"), Exists),
+        (Ask::operator("queue.claim", "Builds"), Exists),
         // A waiting entry is not a run, for any operation.
         (Ask::operator("run.view", "job-1"), Exists),
         (Ask::operator("run.cancel", "job-1"), Exists),

@@ -1,25 +1,32 @@
 //! `handfest check`: one authorization request ruled on and recorded, and its ledger errors.
 
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{ArgGroup, Args};
-use handfest_anchors::{verify_chain, AnchorRevocationAuthenticator};
+use handfest_anchors::{
+    verify_chain, AnchorRevocationAuthenticator, SignedMandate, SignedRevocation,
+};
 use handfest_core::ast::{parse_rfc3339_utc, KeyId};
 use handfest_core::gate::{ActionRequest, VerifiedFacts};
 use handfest_core::receipt::ReceiptV2;
 use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, SqliteLedger, UnpublishedState};
-use handfest_pep::{resolve_trust_mode, TrustConfigError, TrustFlags, TrustMode};
+use handfest_pep::{
+    resolve_trust_inputs, Capture, CaptureFailure, CaptureSources, ChainEnvelopes,
+    DirectoryRecords, PolicyDocument, RecordDirError, TrustConfigError, TrustFlags, TrustInputs,
+};
 use serde_json::{json, Value};
 
 use crate::facts::parse_facts_arg;
 use crate::load_signed_mandates;
 use crate::policy_check::resolve_policy_map_request;
 use crate::repair::{repair_required_message, with_repair_command};
-use crate::revoke::load_and_verify_revocations;
+use crate::revoke::{admit_and_hold_revocation_files, load_and_verify_revocations};
 use crate::witness::{
     evaluate_with_witness, validate_witness_mode, WitnessMode, WitnessedEvalContext,
+    WitnessedWriteError,
 };
 
 #[path = "check_candidates.rs"]
@@ -95,6 +102,10 @@ pub(crate) struct CheckCliArgs {
     /// Run without a trust policy: no owner binding and no evidence requirement.
     #[arg(long, default_value_t = false)]
     unpinned: bool,
+    /// Existing directory that receives a record of the decision, for `handfest replay`.
+    /// A record holds one chain, so this cannot be combined with --candidate.
+    #[arg(long, value_name = "DIR", conflicts_with = "candidate")]
+    capture: Option<PathBuf>,
 }
 
 pub(crate) fn run_check_cli(args: CheckCliArgs) -> Result<ExitCode, String> {
@@ -122,10 +133,12 @@ pub(crate) fn run_check_cli(args: CheckCliArgs) -> Result<ExitCode, String> {
             unpinned: args.unpinned,
         },
     };
-    if args.candidates.is_empty() {
-        cmd_check(&check)
-    } else {
-        cmd_check_candidates(&check, &args.candidates)
+    if !args.candidates.is_empty() {
+        return cmd_check_candidates(&check, &args.candidates);
+    }
+    match args.capture {
+        None => cmd_check(&check),
+        Some(dir) => check_with_capture(&check, Some(&dir)),
     }
 }
 
@@ -205,24 +218,35 @@ fn finish(decided: Result<ExitCode, CheckStop>) -> Result<ExitCode, String> {
 
 /// What both forms of `check` settle before they read a grant.
 struct CheckInputs {
-    trust: TrustMode,
+    trust: TrustInputs,
+    /// Where the record of the decision goes, when one is asked for.
+    records: Option<DirectoryRecords>,
     now: i64,
     request: ActionRequest,
     facts: VerifiedFacts,
 }
 
-fn resolve_check_inputs(args: &CheckArgs) -> Result<CheckInputs, CheckStop> {
+fn resolve_check_inputs(
+    args: &CheckArgs,
+    capture_dir: Option<&Path>,
+) -> Result<CheckInputs, CheckStop> {
     // First of all, so that a refusal leaves no ledger file behind.
-    let trust = resolve_trust_mode(&args.trust).map_err(|err| {
+    let trust = resolve_trust_inputs(&args.trust).map_err(|err| {
         emit_trust_config_error(&err);
         CheckStop::Printed
     })?;
+    let records = capture_dir
+        .map(DirectoryRecords::for_capture)
+        .transpose()
+        .map_err(|err| {
+            emit_capture_config_error(&err);
+            CheckStop::Printed
+        })?;
     validate_witness_mode(args.witness)?;
     let actor_key = KeyId::parse(&args.actor_key)
         .map_err(|err| format!("invalid --actor-key '{}': {err}", args.actor_key))?;
     let now = parse_rfc3339_utc(&args.now)
         .map_err(|err| format!("invalid --now '{}': {err}", args.now))?;
-
     let (request, facts) = match &args.source {
         CheckSource::Direct {
             action,
@@ -252,6 +276,7 @@ fn resolve_check_inputs(args: &CheckArgs) -> Result<CheckInputs, CheckStop> {
     };
     Ok(CheckInputs {
         trust,
+        records,
         now,
         request,
         facts,
@@ -273,16 +298,52 @@ fn open_check_ledger(
     Ok(ledger.with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry()))
 }
 
-pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
-    finish(check_chain(args))
+/// A capture that holds what this decision is made from, in signed and exact form.
+fn capture_into(
+    records: DirectoryRecords,
+    signed: Vec<SignedMandate>,
+    revocations: Vec<SignedRevocation>,
+    policy: Option<PolicyDocument>,
+) -> Result<Capture, String> {
+    let sources = CaptureSources {
+        chain: ChainEnvelopes::new(signed),
+        revocations,
+        policy,
+    };
+    Capture::new(records, sources, Box::new(report_failed_record))
+        .map_err(|err| format!("trust policy error: {err}"))
 }
 
-fn check_chain(args: &CheckArgs) -> Result<ExitCode, CheckStop> {
-    let inputs = resolve_check_inputs(args)?;
+/// A denial is printed all the same, even where this line cannot be written, and a permit is not.
+fn report_failed_record(failure: &CaptureFailure) {
+    let _ = writeln!(io::stderr().lock(), "{}", failure.to_json_line());
+}
+
+/// Rules on one request and records nothing outside the ledger.
+pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
+    check_with_capture(args, None)
+}
+
+/// Rules on one request, and records the decision in `capture_dir` where one is named.
+fn check_with_capture(args: &CheckArgs, capture_dir: Option<&Path>) -> Result<ExitCode, String> {
+    finish(check_chain(args, capture_dir))
+}
+
+fn check_chain(args: &CheckArgs, capture_dir: Option<&Path>) -> Result<ExitCode, CheckStop> {
+    let inputs = resolve_check_inputs(args, capture_dir)?;
     let signed = load_signed_mandates(&args.chain).map_err(|err| err.to_string())?;
     let verified =
         verify_chain(&signed).map_err(|err| format!("signature verification failed: {err}"))?;
-    let extra_revocations = load_and_verify_revocations(&args.revocations)?;
+    let TrustInputs { mode, policy } = inputs.trust;
+    let (extra_revocations, capture) = match inputs.records {
+        None => (load_and_verify_revocations(&args.revocations)?, None),
+        Some(records) => {
+            let (admitted, held) = admit_and_hold_revocation_files(&args.revocations)
+                .map_err(|err| err.to_string())?;
+            let capture = capture_into(records, signed, held, policy)?;
+            (admitted, Some(capture))
+        }
+    };
 
     let ledger = open_check_ledger(args)?;
     let eval_ctx = WitnessedEvalContext {
@@ -293,11 +354,19 @@ fn check_chain(args: &CheckArgs) -> Result<ExitCode, CheckStop> {
         facts: &inputs.facts,
         extra_revocations: &extra_revocations,
         now: inputs.now,
-        trust: &inputs.trust,
+        trust: &mode,
+        capture: capture.as_ref(),
     };
-    let (verdict, receipt) = evaluate_with_witness(ledger, &eval_ctx)
-        .map_err(|err| err.into_message(|err| check_failure_message(&args.ledger, err)))?;
-    Ok(print_decision(&verdict, &decision_json(&verdict, &receipt)))
+    match evaluate_with_witness(ledger, &eval_ctx) {
+        Ok((verdict, receipt)) => Ok(print_decision(&verdict, &decision_json(&verdict, &receipt))),
+        Err(WitnessedWriteError::Capture(failure)) => {
+            report_failed_record(&failure);
+            Err(CheckStop::Printed)
+        }
+        Err(err) => Err(err
+            .into_message(|err| check_failure_message(&args.ledger, err))
+            .into()),
+    }
 }
 
 fn decision_json(verdict: &Verdict, receipt: &ReceiptV2) -> Value {
@@ -327,6 +396,15 @@ fn print_decision(verdict: &Verdict, output: &Value) -> ExitCode {
 fn emit_trust_config_error(err: &TrustConfigError) {
     let payload = json!({
         "error": "trust_config_failed",
+        "code": err.code(),
+        "message": err.to_string(),
+    });
+    eprintln!("{payload}");
+}
+
+fn emit_capture_config_error(err: &RecordDirError) {
+    let payload = json!({
+        "error": "capture_config_failed",
         "code": err.code(),
         "message": err.to_string(),
     });
