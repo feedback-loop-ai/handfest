@@ -51,12 +51,12 @@ One new definition, `mail.access.v1`, named by ID and SHA-256. The names, meanin
 | `folder` | `mailbox/<mailbox ID>/<folder>` |
 | `message` | `mailbox/<mailbox ID>/<folder>/<message ID>` |
 
-| Fact | Meaning | Producer | Oldest accepted |
+| Fact | Meaning | Producer | Refused from this age |
 | --- | --- | --- | --- |
 | `message.from.domain` | Domain of the sender address that the store recorded | `mail.store` | 30 seconds |
 | `message.auth.dmarc` | Result of the DMARC check that the server recorded when the message arrived | `mail.authenticator` | 30 seconds |
 
-The age is that of the read from the server's state, not of the check the value records. No grant may name a fact outside this table. A grant without a condition reads no fact, so producer evidence protects nothing for it.
+A fact that is 30 seconds old or older is refused, so the oldest accepted one is 29 seconds old in the whole seconds of the gate's clock. The age is that of the read from the server's state, not of the check the value records. No grant may name a fact outside this table. A grant without a condition reads no fact, so producer evidence protects nothing for it.
 
 This profile is proposed. No mail project has agreed it. It edits no existing definition: `mailbox.read.v1`, `mailbox.list.v1` and `mail.delivery.v1` stay as they are.
 
@@ -284,7 +284,7 @@ Every criterion is shown by a deterministic test or a reproducible check that fa
 - **SC-003** (US2) On the paired mailboxes, every reply of every read, list, search, page, wait and push is byte for byte equal, and no hidden marker, whole or in part, occurs in any reply, decoded cursors included, or in the ledger file. Letting the fixture offer, search, order or serve one hidden value makes the check fail.
 - **SC-004** (US2) A code reader gets one reply and one uncharged record for an unknown message and for a message without a code. A link and a stretch of text stored as codes are served on no path. Codes of 4 and 12 characters are served, and of 3 and 13 are not.
 - **SC-005** (US3) Each accepted spelling of one mailbox gives the same request, receipt members and reply. Each refused form of rule 3, an alias, an unknown address and another tenant's address open no message and charge nothing, on both adapters. Each ambiguous directory, and one with an entry outside the accepted forms, is refused at loading. A grant that writes an address permits nothing.
-- **SC-006** (US4) Each of the six fact faults gives its own recorded code on a direct read, leaves the row out of a list with its cause in the operator's record, and shows nothing on a wait that then serves a later good event. A request that claims a passing result, another actor or another tenant changes no outcome.
+- **SC-006** (US4) Each of the six fact faults gives its own recorded code on a direct read, leaves the row out of a list with its cause in the operator's record, and shows nothing on a wait that then serves a later good event. A fact 29 seconds old is accepted, and one 30 seconds old is refused as stale. A request that claims a passing result, another actor or another tenant changes no outcome.
 - **SC-007** (US5) Each row of the table of waits and pushes is produced on both adapters with its record, charge, reply and registration state. The revocation age is shown at exactly one second and just over it with a controlled clock. With a used-up limit, and with a revocation and with a passed window, a run with further matching events and a run without them give equal bytes to the caller at the same steps, and no notice comes before the lifetime has passed.
 - **SC-008** (US6) Removing one step from one adapter's run, marking one operation unsupported, deleting a case that a page names, changing a fixture without a version and adding an unknown member to the table each fail the suite.
 - **SC-009** (US6) A check reads the published files without the Rust types of the fixture and verifies that every grant and revocation verifies with its stated public key, that every name a case uses is defined and that the pages state each required item of FR-019.
