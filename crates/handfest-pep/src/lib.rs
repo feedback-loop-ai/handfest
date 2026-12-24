@@ -18,16 +18,23 @@
 //! - [`CredentialSource`] and [`SecretString`] for fail-closed, redacted secret loading outside
 //!   agent-writable workspaces
 
+mod capture;
 mod chain;
 mod clock;
 mod engine;
 mod error;
 mod facts;
+mod record;
+mod replay;
 mod resource;
 mod secret;
 mod select;
 mod trust;
 
+pub use capture::{
+    profiled_record, Capture, CaptureFailure, CaptureFault, CaptureSources, ChainEnvelopes,
+    DenialReporter, ProfiledDecisionSources,
+};
 pub use chain::{
     load_signed_mandates_files, load_signed_revocations_files, parse_signed_mandate_json,
     validate_verified_chain, verify_mandate_chain, verify_mandate_chain_with,
@@ -42,6 +49,18 @@ pub use facts::{
 };
 pub use handfest_core::Verdict;
 pub use handfest_ledger::{ReceiptLedger, SelectError, SelectionLedger};
+pub use record::{
+    DecisionRecord, DirectoryRecords, GrantInputs, ProfiledRecordInputs, RecordDirError,
+    RecordError, RecordNames, RecordStore, RecordWriteError, RecordedInputs, RecordedItem,
+    RecordedObservation, RecordedState, RecordedTrust, RecordsUnreadable, Redactable,
+    MAX_RECORD_BYTES, MAX_RECORD_CHAIN, MAX_RECORD_FACTS, MAX_RECORD_REVOCATIONS, MAX_RECORD_SUMS,
+    MAX_RECORD_USAGE,
+};
+pub use replay::{
+    replay_ledger, replay_receipt, AcceptedTrust, CheckState, EntryCause, ReplayFailure,
+    ReplayReport, ReplayResult, ReplayScope, ReplayedEntry, ReproducedReceipt, RunCause,
+    StatedTrust,
+};
 pub use resource::{
     Caller, GateCall, GateOutcome, GateRecord, Operation, Permit, RefusedCall, ResourceGate,
     ViewUnavailable,
@@ -53,4 +72,7 @@ pub use secret::{
     CredentialSource, SecretError, SecretString,
 };
 pub use select::authorize_candidates;
-pub use trust::{resolve_trust_mode, TrustConfigError, TrustFlags, TrustMode};
+pub use trust::{
+    load_accepted_trust, resolve_trust_inputs, resolve_trust_mode, AcceptedTrustError,
+    PolicyDocument, TrustConfigError, TrustFlags, TrustInputs, TrustMode,
+};

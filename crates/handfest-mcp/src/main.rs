@@ -1,7 +1,7 @@
 //! `handfest-mcp` binary: fail-closed MCP stdio JSON-RPC 2.0 mandate proxy.
 
 use std::fmt;
-use std::io::{self, BufReader, BufWriter};
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::thread;
@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use clap::error::ErrorKind;
 use clap::Parser;
-use handfest_anchors::{AnchorRegistry, AnchorRevocationAuthenticator};
+use handfest_anchors::{AnchorRegistry, AnchorRevocationAuthenticator, SignedRevocation};
 use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
 use handfest_ledger::SqliteLedger;
 use handfest_mcp::{verify_revocations_with, MappingError, McpProxy, ProxyError};
 use handfest_pep::{
-    load_signed_revocations_files, resolve_trust_mode, PepError, RuntimeClock, TrustConfigError,
+    load_signed_revocations_files, resolve_trust_inputs, Capture, CaptureFailure, CaptureSources,
+    DirectoryRecords, PepError, PolicyDocument, RecordDirError, RuntimeClock, TrustConfigError,
     TrustFlags, TrustMode,
 };
 
@@ -65,6 +66,10 @@ struct Cli {
     #[arg(long, default_value_t = false)]
     unpinned: bool,
 
+    /// Existing directory that receives a record of each decision, for `handfest replay`.
+    #[arg(long, value_name = "DIR")]
+    capture: Option<PathBuf>,
+
     /// Upstream MCP server command and arguments (passed after `--`).
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     upstream: Vec<String>,
@@ -82,6 +87,7 @@ enum StartupError {
     UpstreamSpawn(String),
     RuntimeError(String),
     TrustConfig { code: &'static str, message: String },
+    CaptureConfig { code: &'static str, message: String },
 }
 
 impl StartupError {
@@ -95,7 +101,7 @@ impl StartupError {
             Self::LedgerOpen(_) => "ledger_open",
             Self::UpstreamSpawn(_) => "upstream_spawn",
             Self::RuntimeError(_) => "runtime_error",
-            Self::TrustConfig { code, .. } => code,
+            Self::TrustConfig { code, .. } | Self::CaptureConfig { code, .. } => code,
         }
     }
 
@@ -109,7 +115,8 @@ impl StartupError {
             | Self::LedgerOpen(msg)
             | Self::UpstreamSpawn(msg)
             | Self::RuntimeError(msg)
-            | Self::TrustConfig { message: msg, .. } => msg,
+            | Self::TrustConfig { message: msg, .. }
+            | Self::CaptureConfig { message: msg, .. } => msg,
         }
     }
 
@@ -134,6 +141,15 @@ impl std::error::Error for StartupError {}
 impl From<TrustConfigError> for StartupError {
     fn from(err: TrustConfigError) -> Self {
         Self::TrustConfig {
+            code: err.code(),
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<RecordDirError> for StartupError {
+    fn from(err: RecordDirError) -> Self {
+        Self::CaptureConfig {
             code: err.code(),
             message: err.to_string(),
         }
@@ -255,13 +271,20 @@ fn parse_upstream_command(upstream: &[String]) -> Result<(&str, &[String]), Star
 /// registry, the same selection that verifies the startup files; there is no flag to change it.
 type HostLedger = SqliteLedger<AnchorRevocationAuthenticator>;
 
-fn build_proxy(cli: &Cli) -> Result<McpProxy<RuntimeClock, HostLedger>, StartupError> {
+type HostProxy = McpProxy<RuntimeClock, HostLedger>;
+
+fn build_proxy(cli: &Cli) -> Result<HostProxy, StartupError> {
     // First of all, so that a refusal opens no ledger and starts no upstream.
-    let trust = resolve_trust_mode(&TrustFlags {
+    let trust = resolve_trust_inputs(&TrustFlags {
         trust_policy: cli.trust_policy.clone(),
         tenant: cli.tenant.clone(),
         unpinned: cli.unpinned,
     })?;
+    let records = cli
+        .capture
+        .as_deref()
+        .map(DirectoryRecords::for_capture)
+        .transpose()?;
     let actor_key = KeyId::parse(&cli.actor_key).map_err(|err| {
         StartupError::CliArgs(format!("invalid --actor-key '{}': {err}", cli.actor_key))
     })?;
@@ -291,9 +314,9 @@ fn build_proxy(cli: &Cli) -> Result<McpProxy<RuntimeClock, HostLedger>, StartupE
         })?
         .with_revocation_authenticator(AnchorRevocationAuthenticator::new(verifier));
 
-    McpProxy::from_chain_files(cli.chain.clone(), actor_key, policy_map, ledger, clock)
+    let proxy = McpProxy::from_chain_files(cli.chain.clone(), actor_key, policy_map, ledger, clock)
         .map(|proxy| proxy.with_revocations(verified_revocations))
-        .map(|proxy| match trust {
+        .map(|proxy| match trust.mode {
             TrustMode::Unpinned => proxy,
             TrustMode::Pinned(binding) => proxy.with_trust_policy(binding),
         })
@@ -308,7 +331,37 @@ fn build_proxy(cli: &Cli) -> Result<McpProxy<RuntimeClock, HostLedger>, StartupE
                 ))
             }
             other => StartupError::RuntimeError(format!("failed to initialize MCP proxy: {other}")),
-        })
+        })?;
+    match records {
+        None => Ok(proxy),
+        Some(records) => capture_into(records, proxy, signed_revocations, trust.policy),
+    }
+}
+
+/// Installs the capture that was asked for, or refuses the start.
+fn capture_into(
+    records: DirectoryRecords,
+    proxy: HostProxy,
+    revocations: Vec<SignedRevocation>,
+    policy: Option<PolicyDocument>,
+) -> Result<HostProxy, StartupError> {
+    // The envelopes are those that the proxy itself loaded, so that a reload replaces them too.
+    let chain = proxy.chain_envelopes().ok_or_else(|| {
+        StartupError::RuntimeError("--capture needs the signed grants of the proxy".to_string())
+    })?;
+    let sources = CaptureSources {
+        chain,
+        revocations,
+        policy,
+    };
+    let capture = Capture::new(records, sources, Box::new(report_failed_denial))
+        .map_err(TrustConfigError::Policy)?;
+    Ok(proxy.with_capture(capture))
+}
+
+/// The denial itself is answered as without capture.
+fn report_failed_denial(failure: &CaptureFailure) {
+    let _ = writeln!(io::stderr().lock(), "{}", failure.to_json_line());
 }
 
 fn map_envelope_load_error(err: PepError) -> StartupError {
@@ -321,7 +374,10 @@ fn map_envelope_load_error(err: PepError) -> StartupError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use handfest_anchors::{verify_chain, Ed25519Keypair};
     use handfest_core::exact_json::{parse_exact_json, ExactJson};
+    use handfest_mcp::ToolPolicyMap;
+    use std::path::Path;
 
     #[test]
     fn startup_error_emits_distinct_codes_and_valid_escaped_json() {
@@ -375,6 +431,28 @@ mod tests {
                 Some(&ExactJson::Str(err.message().to_string()))
             );
         }
+    }
+
+    #[test]
+    fn hf212_a_proxy_without_signed_grants_does_not_start_with_capture() {
+        let issuer = Ed25519Keypair::from_secret_bytes([1; 32]);
+        let actor = issuer.key_id();
+        let text = format!(
+            "HANDFEST v1\nFROM org \"A\" (key: {actor})\nTO org \"B\" (key: {actor})\nDELEGATION max 0 hops\nALLOW pay.transfer\nON account \"ops-*\"\n"
+        );
+        let grant = issuer.sign_mandate(&text, "local-ed25519", 1_000, 9_000);
+        let chain = verify_chain(&[grant.unwrap()]).unwrap();
+        let ledger = SqliteLedger::open_in_memory().unwrap();
+        let ledger =
+            ledger.with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry());
+        let map = ToolPolicyMap::from_json_str(r#"{"tools":{}}"#).unwrap();
+        let clock = RuntimeClock::from_optional_rfc3339(None).unwrap();
+        // A proxy over a chain that was verified elsewhere holds no envelopes.
+        let proxy = McpProxy::new(chain, actor, map, ledger, clock).unwrap();
+        let records = DirectoryRecords::for_replay(Path::new("unused"));
+        let refused = capture_into(records, proxy, Vec::new(), None).map(|_| ());
+        let message = "--capture needs the signed grants of the proxy".to_string();
+        assert_eq!(refused, Err(StartupError::RuntimeError(message)));
     }
 
     #[test]

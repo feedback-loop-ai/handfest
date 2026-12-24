@@ -53,5 +53,6 @@ impl<A: RevocationAuthenticator> TransactionalTrustPolicyLedger for SqliteLedger
             before_commit,
             after_commit,
         )
+        .map(|(ruling, _)| ruling)
     }
 }

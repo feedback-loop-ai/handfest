@@ -10,8 +10,10 @@ use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
 use handfest_core::gate::{ActionRequest, RevocationSnapshot, VerifiedMandate};
 use handfest_core::trust::TrustBinding;
-use handfest_ledger::{ReceiptLedger, SqliteLedger, TrustPolicyLedger};
-use handfest_pep::{Clock, GateDecision, GateEngine, PepError, SecretError};
+use handfest_ledger::{DecisionReadsLedger, ReceiptLedger, SqliteLedger, TrustPolicyLedger};
+use handfest_pep::{
+    Capture, CaptureFailure, Clock, GateDecision, GateEngine, PepError, SecretError,
+};
 
 use crate::http1::{
     is_valid_header_name, is_valid_header_value, parse_request_target, read_http_request,
@@ -160,6 +162,18 @@ impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> HttpProxy<C, L, T> {
         L: TrustPolicyLedger,
     {
         self.engine = self.engine.with_trust_policy(binding);
+        self
+    }
+
+    /// Installs a capture, which then writes a record of every decision on a request that reaches
+    /// the evaluation. A permit without its record is answered with status 500 and is not
+    /// forwarded. See [`GateEngine::with_capture`].
+    #[must_use]
+    pub fn with_capture(mut self, capture: Capture) -> Self
+    where
+        L: DecisionReadsLedger,
+    {
+        self.engine = self.engine.with_capture(capture);
         self
     }
 
@@ -316,7 +330,8 @@ impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> HttpProxy<C, L, T> {
 
     /// Handles a single incoming HTTP/1.1 connection on `stream`.
     ///
-    /// Returns `Err` only on fatal ledger integrity failures; client framing errors, credential
+    /// Returns `Err` only on fatal ledger integrity failures and where no further decision could
+    /// be captured; a record that is only too large ends nothing. Client framing errors, credential
     /// errors, and upstream transport errors are converted into structured JSON HTTP responses.
     pub fn serve_connection(&mut self, mut stream: TcpStream) -> Result<(), HttpProxyError> {
         let _ = stream.set_read_timeout(Some(self.client_io_timeout));
@@ -359,6 +374,14 @@ impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> HttpProxy<C, L, T> {
                 let resp = build_error_response(500, "ledger_error", &err.to_string());
                 let _ = write_and_flush(&mut stream, &resp);
                 Err(HttpProxyError::Pep(PepError::Ledger(err)))
+            }
+            Err(HttpProxyError::Pep(PepError::Capture(failure))) => {
+                let resp = build_capture_failure_response(&failure);
+                let _ = write_and_flush(&mut stream, &resp);
+                if failure.fault().stops_the_program() {
+                    return Err(HttpProxyError::Pep(PepError::Capture(failure)));
+                }
+                Ok(())
             }
             Err(other) => {
                 let resp = build_error_response(500, "proxy_error", &other.to_string());
@@ -565,4 +588,15 @@ fn build_error_response(status: u16, code: &str, message: &str) -> HttpResponse 
     write_json_string(message, &mut json);
     json.push('}');
     HttpResponse::json(status, json.into_bytes())
+}
+
+fn build_capture_failure_response(failure: &CaptureFailure) -> HttpResponse {
+    let mut json = String::from(r#"{"error":"#);
+    write_json_string(failure.fault().code(), &mut json);
+    json.push_str(r#","message":"#);
+    write_json_string(failure.message(), &mut json);
+    json.push_str(r#","receipt_hash":"#);
+    write_json_string(&failure.receipt_hash().to_string(), &mut json);
+    json.push('}');
+    HttpResponse::json(500, json.into_bytes())
 }

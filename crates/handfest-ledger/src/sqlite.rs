@@ -602,6 +602,10 @@ fn wait_for_lock(earlier_attempts: i32) -> bool {
 
 #[path = "sqlite_read.rs"]
 mod read;
+#[path = "replay_read.rs"]
+mod replay_read;
+
+pub use replay_read::{ReplayEntry, ReplayReadError, ReplaySnapshot};
 
 #[cfg(test)]
 #[path = "sqlite_tests.rs"]

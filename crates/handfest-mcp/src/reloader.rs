@@ -12,7 +12,7 @@ use handfest_core::ast::KeyId;
 #[cfg(any(not(unix), test))]
 use handfest_core::ast::MandateId;
 use handfest_core::gate::VerifiedMandate;
-use handfest_pep::parse_signed_mandate_json;
+use handfest_pep::{parse_signed_mandate_json, ChainEnvelopes};
 
 use crate::adapters::{verify_mandate_chain_with, ProxyError};
 
@@ -270,11 +270,18 @@ fn read_and_fingerprint_chain_file(
     read_and_fingerprint_chain_file_with_hook(path, || {})
 }
 
+/// One good load: the verified chain, the envelopes that it was verified from and their files.
+struct LoadedChain {
+    verified: Vec<VerifiedMandate>,
+    signed: Vec<SignedMandate>,
+    fingerprints: Vec<FileFingerprint>,
+}
+
 fn load_and_verify_chain_atomic(
     paths: &[PathBuf],
     verifier: &dyn AnchorVerifier,
     expected_actor_key: &KeyId,
-) -> Result<(Vec<VerifiedMandate>, Vec<FileFingerprint>), ProxyError> {
+) -> Result<LoadedChain, ProxyError> {
     let mut signed = Vec::with_capacity(paths.len());
     let mut fingerprints = Vec::with_capacity(paths.len());
     for path in paths {
@@ -306,7 +313,11 @@ fn load_and_verify_chain_atomic(
         ));
     }
 
-    Ok((verified, fingerprints))
+    Ok(LoadedChain {
+        verified,
+        signed,
+        fingerprints,
+    })
 }
 
 /// Fail-closed hot-reloader watching on-disk `--chain` mandate files by fd-bound metadata
@@ -325,6 +336,8 @@ pub struct ChainReloader {
     paths: Vec<PathBuf>,
     verifier: Box<dyn AnchorVerifier + Send>,
     last_fingerprint: Option<Vec<FileFingerprint>>,
+    /// Envelopes of the last good load, shared with a capture.
+    envelopes: ChainEnvelopes,
 }
 
 impl std::fmt::Debug for ChainReloader {
@@ -354,16 +367,21 @@ impl ChainReloader {
         expected_actor_key
             .validate()
             .map_err(|err| ProxyError::InvalidChain(format!("invalid actor_key: {err}")))?;
-        let (verified, fingerprints) =
-            load_and_verify_chain_atomic(&paths, &verifier, expected_actor_key)?;
+        let loaded = load_and_verify_chain_atomic(&paths, &verifier, expected_actor_key)?;
         Ok((
-            verified,
+            loaded.verified,
             Self {
                 paths,
                 verifier: Box::new(verifier),
-                last_fingerprint: Some(fingerprints),
+                last_fingerprint: Some(loaded.fingerprints),
+                envelopes: ChainEnvelopes::new(loaded.signed),
             },
         ))
+    }
+
+    /// The envelopes of the last good load. The handle follows every later one.
+    pub(crate) const fn envelopes(&self) -> &ChainEnvelopes {
+        &self.envelopes
     }
 
     /// Checks whether any watched chain file changed on disk and atomically reloads + verifies
@@ -392,9 +410,10 @@ impl ChainReloader {
         }
         match load_and_verify_chain_atomic(&self.paths, self.verifier.as_ref(), expected_actor_key)
         {
-            Ok((verified, fingerprints)) => {
-                self.last_fingerprint = Some(fingerprints);
-                Ok(Some(verified))
+            Ok(loaded) => {
+                self.last_fingerprint = Some(loaded.fingerprints);
+                self.envelopes.replace(loaded.signed);
+                Ok(Some(loaded.verified))
             }
             Err(err) => {
                 self.last_fingerprint = None;

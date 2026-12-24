@@ -7,8 +7,10 @@ mod init;
 mod keyid;
 mod policy_check;
 mod repair;
+mod replay;
 mod request;
 mod revoke;
+mod revoke_out;
 mod revoke_preview;
 mod secret_file;
 mod sign;
@@ -32,6 +34,7 @@ use crate::domain_profiles::{
 use crate::init::{run_init_cli, InitCliArgs};
 use crate::keyid::{run_keyid_cli, PrincipalKeyArgs};
 use crate::repair::{run_repair_cli, RepairCheckpointCliArgs};
+use crate::replay::{run_replay_cli, ReplayCliArgs};
 use crate::request::{run_request_cli, RequestCliArgs};
 use crate::revoke::{load_envelope, run_revoke_cli, EnvelopeError, RevokeCliArgs};
 use crate::revoke_preview::{run_preview_revocation_cli, PreviewRevocationArgs};
@@ -199,6 +202,8 @@ enum Commands {
     TransitionLedger(TransitionLedgerCliArgs),
     /// Publishes or sets aside the checkpoint that an interrupted witnessed write left behind.
     RepairCheckpoint(RepairCheckpointCliArgs),
+    /// Replays recorded decisions offline against a ledger and reports what each one reproduces.
+    Replay(ReplayCliArgs),
 }
 
 fn main() -> ExitCode {
@@ -285,6 +290,7 @@ fn run_with(cli: Cli, env: &Environment) -> Result<ExitCode, CommandError> {
         )?),
         Commands::TransitionLedger(args) => Ok(run_transition_cli(&args)),
         Commands::RepairCheckpoint(args) => Ok(run_repair_cli(&args)),
+        Commands::Replay(args) => Ok(run_replay_cli(&args)),
     }
 }
 

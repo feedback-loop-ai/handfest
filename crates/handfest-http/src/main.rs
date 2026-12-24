@@ -2,12 +2,13 @@
 //! `HANDFEST v1` mandate chains, typed facts, tamper-evident receipts, and credential injection.
 
 use std::fmt;
+use std::io::{self, Write};
 use std::net::{SocketAddr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
-use clap::Parser;
+use clap::{Args, Parser};
 use handfest_anchors::{AnchorRegistry, AnchorRevocationAuthenticator};
 use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
@@ -17,7 +18,8 @@ use handfest_http::{
 };
 use handfest_ledger::SqliteLedger;
 use handfest_pep::{
-    load_signed_mandates_files, load_signed_revocations_files, resolve_trust_mode, PepError,
+    load_signed_mandates_files, load_signed_revocations_files, resolve_trust_inputs, Capture,
+    CaptureFailure, CaptureSources, ChainEnvelopes, DirectoryRecords, PepError, RecordDirError,
     RuntimeClock, TrustConfigError, TrustFlags, TrustMode,
 };
 
@@ -27,6 +29,16 @@ use handfest_pep::{
     version,
     about = "Fail-closed loopback HTTP/REST proxy enforcing HANDFEST v1 mandate chains"
 )]
+struct ProgramArgs {
+    #[command(flatten)]
+    cli: Cli,
+
+    /// Existing directory that receives a record of each decision, for `handfest replay`.
+    #[arg(long, value_name = "DIR")]
+    capture: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
 struct Cli {
     /// Loopback socket address to listen on (e.g. 127.0.0.1:8080).
     #[arg(long, default_value = "127.0.0.1:8080")]
@@ -85,6 +97,7 @@ enum StartupError {
     BindFailed(String),
     RuntimeError(String),
     TrustConfig { code: &'static str, message: String },
+    CaptureConfig { code: &'static str, message: String },
 }
 
 impl StartupError {
@@ -98,7 +111,7 @@ impl StartupError {
             Self::LedgerOpen(_) => "ledger_open",
             Self::BindFailed(_) => "bind_failed",
             Self::RuntimeError(_) => "runtime_error",
-            Self::TrustConfig { code, .. } => code,
+            Self::TrustConfig { code, .. } | Self::CaptureConfig { code, .. } => code,
         }
     }
 
@@ -112,7 +125,8 @@ impl StartupError {
             | Self::LedgerOpen(msg)
             | Self::BindFailed(msg)
             | Self::RuntimeError(msg)
-            | Self::TrustConfig { message: msg, .. } => msg,
+            | Self::TrustConfig { message: msg, .. }
+            | Self::CaptureConfig { message: msg, .. } => msg,
         }
     }
 
@@ -143,9 +157,18 @@ impl From<TrustConfigError> for StartupError {
     }
 }
 
+impl From<RecordDirError> for StartupError {
+    fn from(err: RecordDirError) -> Self {
+        Self::CaptureConfig {
+            code: err.code(),
+            message: err.to_string(),
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
+    let args = match ProgramArgs::try_parse() {
+        Ok(args) => args,
         Err(err) => {
             if matches!(
                 err.kind(),
@@ -159,7 +182,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match run(cli) {
+    let ended = match args.capture {
+        None => run(args.cli),
+        Some(dir) => run_with_capture(&args.cli, &dir),
+    };
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("{}", err.to_json_line());
@@ -170,7 +197,17 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<(), StartupError> {
     let bind_addr = parse_loopback_bind(&cli.bind)?;
-    let mut proxy = build_proxy(&cli)?;
+    let proxy = build_proxy(&cli)?;
+    listen_and_serve(bind_addr, proxy)
+}
+
+fn run_with_capture(cli: &Cli, capture_dir: &Path) -> Result<(), StartupError> {
+    let bind_addr = parse_loopback_bind(&cli.bind)?;
+    let proxy = build_proxy_with(cli, Some(capture_dir))?;
+    listen_and_serve(bind_addr, proxy)
+}
+
+fn listen_and_serve(bind_addr: SocketAddr, mut proxy: HostProxy) -> Result<(), StartupError> {
     let listener = TcpListener::bind(bind_addr).map_err(|err| {
         StartupError::BindFailed(format!(
             "failed to bind loopback address {bind_addr}: {err}"
@@ -197,15 +234,20 @@ fn parse_loopback_bind(raw: &str) -> Result<SocketAddr, StartupError> {
 /// registry, the same selection that verifies the startup files; there is no flag to change it.
 type HostLedger = SqliteLedger<AnchorRevocationAuthenticator>;
 
-fn build_proxy(
-    cli: &Cli,
-) -> Result<HttpProxy<RuntimeClock, HostLedger, AutoUpstreamTransport>, StartupError> {
+type HostProxy = HttpProxy<RuntimeClock, HostLedger, AutoUpstreamTransport>;
+
+fn build_proxy(cli: &Cli) -> Result<HostProxy, StartupError> {
+    build_proxy_with(cli, None)
+}
+
+fn build_proxy_with(cli: &Cli, capture_dir: Option<&Path>) -> Result<HostProxy, StartupError> {
     // First of all, so that a refusal opens no ledger, starts no listener and loads no credential.
-    let trust = resolve_trust_mode(&TrustFlags {
+    let trust = resolve_trust_inputs(&TrustFlags {
         trust_policy: cli.trust_policy.clone(),
         tenant: cli.tenant.clone(),
         unpinned: cli.unpinned,
     })?;
+    let records = capture_dir.map(DirectoryRecords::for_capture).transpose()?;
 
     if cli.timeout_secs == 0 {
         return Err(StartupError::CliArgs(
@@ -252,7 +294,7 @@ fn build_proxy(
     let transport = AutoUpstreamTransport::with_timeout_secs(cli.timeout_secs)
         .map_err(|err| StartupError::CliArgs(err.to_string()))?;
 
-    HttpProxy::new(
+    let proxy = HttpProxy::new(
         verified_chain,
         actor_key,
         policy_map,
@@ -261,7 +303,7 @@ fn build_proxy(
         transport,
     )
     .map(|proxy| proxy.with_revocations(verified_revocations))
-    .map(|proxy| match trust {
+    .map(|proxy| match trust.mode {
         TrustMode::Unpinned => proxy,
         TrustMode::Pinned(binding) => proxy.with_trust_policy(binding),
     })
@@ -273,7 +315,23 @@ fn build_proxy(
             StartupError::ChainInvalid(format!("failed to initialize HTTP proxy: {pep_err}"))
         }
         other => StartupError::RuntimeError(format!("failed to initialize HTTP proxy: {other}")),
-    })
+    })?;
+    let Some(records) = records else {
+        return Ok(proxy);
+    };
+    let sources = CaptureSources {
+        chain: ChainEnvelopes::new(signed_chain),
+        revocations: signed_revocations,
+        policy: trust.policy,
+    };
+    let capture = Capture::new(records, sources, Box::new(report_failed_denial))
+        .map_err(TrustConfigError::Policy)?;
+    Ok(proxy.with_capture(capture))
+}
+
+/// The denial itself is answered as without capture.
+fn report_failed_denial(failure: &CaptureFailure) {
+    let _ = writeln!(io::stderr().lock(), "{}", failure.to_json_line());
 }
 
 fn map_envelope_load_error(err: PepError) -> StartupError {
