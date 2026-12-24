@@ -28,9 +28,21 @@ git diff --exit-code 1aa0cb7d273bb5d7e416e6f4efdb95a5c234e435 -- Cargo.toml Carg
   crates/handfest-pep/examples/resource_server crates/handfest-pep/examples/list_server \
   crates/handfest-pep/examples/wait_server crates/handfest-pep/examples/run_broker
 
-cargo +nightly-2026-10-22 llvm-cov --branch -p handfest-pep --all-targets
-cargo +nightly-2026-10-22 llvm-cov --branch -p handfest-pep --all-targets --all-features
+
+proof=$(mktemp -d)
+for features in default all; do
+  flags=(); [ "$features" = all ] && flags=(--all-features)
+  export CARGO_TARGET_DIR="$proof/$features"
+  cargo +nightly-2026-10-22 llvm-cov --branch --no-report --offline --locked -p handfest-pep --all-targets "${flags[@]}" || exit 1
+  cargo +nightly-2026-10-22 llvm-cov run --branch --no-report --offline --locked -p handfest-pep --example mail_conformance "${flags[@]}" || exit 1
+  cargo +nightly-2026-10-22 llvm-cov report --no-default-ignore-filename-regex --lcov --output-path ".brokkr/state/hf209/$features.lcov" || exit 1
+done
+unset CARGO_TARGET_DIR
+grep -h "^SF:.*examples/mail_conformance/" .brokkr/state/hf209/*.lcov | sort | uniq -c
+rm -rf "$proof"
 ```
+
+Each feature set has a target directory of its own. The run of the example adds to the counts of its tests, and the report leaves out no directory, because `llvm-cov` leaves out examples and tests by default. The last list must name every code file of the example twice.
 
 For each row of the [verification table](plan.md#verification), run a guard trial on a copy outside this checkout with its own `CARGO_TARGET_DIR`, remove one guard so that the copy still compiles, require a failure, and delete both.
 
