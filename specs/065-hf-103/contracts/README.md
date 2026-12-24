@@ -44,19 +44,32 @@ Input: a response script. Output: the received requests after stop. Accept is no
 
 Included by `#[path]` only where used, so no target carries unused items.
 
-### Ledger reader clock: `crates/handfest-ledger/src/read_gate.rs`, `cfg(test)` only
+### Read gate test override: `crates/handfest-ledger/src/read_gate.rs`, `cfg(test)` only
 
-A thread-local `Timing` that `ReadGate::begin` uses when a test installed one on the calling thread, else the system timing. It is absent from every non-test build and changes no constant, decision or error. It also counts pauses.
+| Item | Contract |
+| --- | --- |
+| Input | Installed by a test for its own thread, and removed when its guard drops |
+| Behavior | `ReadGate::begin` reports each entry with its `ReadCaller`, then runs on the override's `Timing`. Each pause is counted and can run a fixture action before it returns |
+| Without one | The system timing, as today |
+| Limits | Absent from every non-test build. It changes no constant, decision or error |
+
+### Contention rounds: `crates/handfest-ledger/src/read_rounds_tests.rs`
+
+Input: a ledger, a writer and a reader operation. Behavior: the round of the [plan](../plan.md#ledger-fixtures). Output: per round the pause seen, the counts read and both results. Refusals: a reader that returns without a pause, a writer error, or a side that passes the hang bound fails the round with its step. Cleanup: the hold is released and both threads are joined on every path. Shared builders are in `crates/handfest-ledger/tests/support/contention.rs`.
+
+### Approver clock seam: `crates/handfest-approver/src/tmux.rs`
+
+`AutoPrompt::run_on(clock, view, timeout)`, private and Unix only, holds the former body of `run_with_timeout`, which calls it with `Clock::default()`. Same order, errors and outcomes.
 
 ### Controlled approver clock
 
-The existing `Clock::controlled` and `Clock::watched` and the existing `CallerFlow`, `DirectRun` and `StreamTask` fields. No new production item.
+The existing `Clock::controlled` and `Clock::watched` and the existing `CallerFlow`, `DirectRun` and `StreamTask` fields. The one new production item is `run_on` above.
 
 ## Compatibility
 
 - Public API, CLI, protocol, error text, deadlines and order: unchanged. No migration.
 - Existing `tests/common` helpers keep their names and signatures; the new helpers are separate files.
-- Moved cases keep their test names, under `tmux::outcome_tests` or the ledger's `read_gate` test modules. One test is renamed (I-01); the record maps the old name to the new.
+- Moved cases keep their test names, under `tmux::outcome_tests` or the ledger's `read_gate` test modules, and run once. I-22, I-23 and possibly I-25 move from integration targets to the ledger library tests. One test is renamed (I-01); the record maps the old name to the new.
 - Platforms: the `/proc` address is Linux; other hosts are unverified.
 
 ## Trust boundaries

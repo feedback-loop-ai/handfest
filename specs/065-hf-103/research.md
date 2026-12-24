@@ -39,7 +39,14 @@ Raise each budget and limit and run the workspace with `--test-threads=1`. It is
 
 ### Approver budgets (I-02, I-09, I-10)
 
-A controlled clock already reaches `CallerFlow`, `DirectRun`, `Attempt` and `StreamTask`. Tradeoff: assertions move from the integration target to unit tests and no longer pass through the public constructor. One public case (`prompt_with_timeout(Duration::ZERO)`) keeps the per-call override visible there. A clock parameter for `AutoPrompt` was not added: its one test has not failed.
+A controlled clock already reaches `CallerFlow`, `DirectRun`, `Attempt` and `StreamTask`. Tradeoff: assertions move from the integration target to unit tests and no longer pass through the public constructor. One public case (`prompt_with_timeout(Duration::ZERO)`) keeps the per-call override visible there. `AutoPrompt` builds its own clock and fixes its limit before detection, which `CallerFlow` cannot show.
+
+| Option for `AutoPrompt` | Tradeoff |
+| --- | --- |
+| Keep the real 500 ms, since it has not failed | Same cause as I-02; FR-014 repairs it |
+| A larger budget | A longer timeout as the cure |
+| Assert the remainder through `CallerFlow` only | Never catches a limit taken after detection |
+| **Chosen:** a private `run_on(clock, …)` | One production function is split. No public change and no new branch |
 
 ### HTTP addresses
 
@@ -69,10 +76,13 @@ Schedule E (window zero, upstream lines delayed) was chosen over delaying each f
 | Retry on busy, or accept busy | Excluded |
 | A writer clock override, with writer tests moved into the crate | Independent of the disk; a second seam and a copied integration rig |
 | Barriers only at the ends of each round | Simple, but whether a read overlaps a write is left to scheduling |
-| **Chosen:** reader clock override in the crate; held first commit and two-write rounds through the public API | Overlap holds by construction. Public-API tests still need two transactions to finish within 5 s, which the product documents as busy on a slower disk. They stop asking a reader to get in during an unbroken run of 30 or 40 writes |
+| Release the pending write when the reader announces its call (earlier draft) | The same fault: a reader descheduled there can first try after both writes, and removal of the wait then passes |
+| **Chosen:** release it only after the read gate's override saw the reader refused; rounds move into the crate | Overlap is observed in every round. I-22, I-23 and I-25 leave the integration targets, but call the same public functions. They still need a transaction or two to finish within 5 s, which the product documents as busy on a slower disk. They stop asking a reader to get in during an unbroken run of 30 or 40 writes |
+
+For the snapshot subject (I-22, I-23) the second write is made at the reader's next gate entry rather than back to back. Back to back, a split snapshot is caught only if the write falls between the two halves by chance.
 
 The override is not a longer timeout: the wait stays 5 s, and the fixture states when the writer releases.
 
 ### Source of a lost MCP reply
 
-A product defect would be a reply missing while the client still listens. Reading `session.rs` shows none behind the recorded failures; the plan requires a trace before any fixture changes and names the stop rule.
+A product defect would be a reply missing while the client still listens. Reading `session.rs` shows none behind the recorded failures, which all took an `Ok` end. It does show error ends that leave a permitted and charged call unanswered while input is open. They are documented (paper, Gates) and are reported, not repaired; the [plan](plan.md#cause-of-the-missing-mcp-replies) lists them with the stop rule, and requires a trace before any fixture changes.

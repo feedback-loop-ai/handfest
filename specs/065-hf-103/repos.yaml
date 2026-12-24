@@ -8,6 +8,7 @@
       "paths": [
         "crates/handfest-approver/src/client.rs",
         "crates/handfest-approver/src/socket_tests.rs",
+        "crates/handfest-approver/src/tmux.rs",
         "crates/handfest-approver/src/tmux_attempt_tests.rs",
         "crates/handfest-approver/src/tmux_outcome_tests.rs",
         "crates/handfest-approver/src/tmux_ownership_tests.rs",
@@ -26,6 +27,8 @@
         "crates/handfest-ledger/src/read_gate.rs",
         "crates/handfest-ledger/src/read_gate_tests.rs",
         "crates/handfest-ledger/src/read_gate_v2_tests.rs",
+        "crates/handfest-ledger/src/read_rounds_tests.rs",
+        "crates/handfest-ledger/tests/support/contention.rs",
         "crates/handfest-ledger/tests/hardening_and_denial_tests.rs",
         "crates/handfest-ledger/tests/ledger_tests.rs",
         "crates/handfest-ledger/tests/read_beside_writer_tests.rs",

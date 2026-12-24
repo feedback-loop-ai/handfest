@@ -13,9 +13,14 @@ One rule for every item: the fixture states its premise as something it observes
 | Test-controlled `Clock` (exists: `Clock::controlled`, `watched`) | approver deadlines | No product value changes. Bounds are asserted exactly on the clock the product reads |
 | Observed peer, process, pipe or channel state | popup, sockets, HTTP, MCP | The fixture acts after the event, not after a delay |
 | Reader clock that the fixture controls while it holds the writer (new `cfg(test)` override) | in-crate ledger readers | The 5 s wait is unchanged |
-| Held first commit and bounded rounds | ledger tests through the public API | A reader call overlaps a write by construction and waits behind at most two transactions |
+| Rounds that release a pending write only after the reader was refused (the same override) | ledger tests beside writers | Overlap is observed in every round, and a call waits behind at most two transactions |
+| Private split of one function, so that a test hands in the clock | `AutoPrompt` | The real budget becomes a controlled one; the public call is unchanged |
 
-No production behavior, deadline, message, order or public interface changes. The edits to production files outside test modules are one `cfg(test)` override in `handfest-ledger/src/read_gate.rs` and the FR-021 sentence in `docs/security-model.md`.
+No production behavior, deadline, message, order or public interface changes. The edits to production files outside test modules are:
+
+- `handfest-ledger/src/read_gate.rs`: one `cfg(test)` override and one `cfg(test)` module declaration.
+- `handfest-approver/src/tmux.rs`: the body of `AutoPrompt::run_with_timeout` moves to a private `run_on(clock, view, timeout)`, which `run_with_timeout` calls with `Clock::default()`.
+- `docs/security-model.md`: the FR-021 sentence.
 
 A bound that only stops a hung test is a **hang bound**. The product does not judge it, and it is at least 10 s where it covers a process or a disk.
 
@@ -39,7 +44,7 @@ One owner per item: P1 approver on a controlled clock, P2 approver sockets and p
 | I-08 `tmux_internal_popup_binary_rejects_nul_and_missing_display`, P2, already repaired | Write to a child that had ended. `0451828` fills the pipe before the child exists | Already observed: `preloaded()`. No change | Child ends before the write, on the parent of `0451828` | Missing-display refusal |
 | I-09 `tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup`, P1, repaired (move) | 800 ms upper limit; 1.84 s recorded. A 120 ms budget must also survive until the popup call | Same name in `tmux_outcome_tests.rs`: the runner records the timeout it receives (exactly 120 ms on a frozen clock), moves the clock past the limit and reports `TimedOut`; exact errors and call counts for both hung steps. The public override keeps a case in the integration file: `prompt_with_timeout(Duration::ZERO)` refuses with `tmux list-clients timed out` and no runner call | 1 s sleep in the hung step | Per-call timeout replaced by the default |
 | I-10 `tmux_caller_returns_by_cutoff_with_held_owner` (`tmux_attempt_tests.rs`), P1, repaired | Shared setup unwraps `prepare` under a real 120 ms budget (`Option::unwrap()` on `None`); 100 ms allowance on the bound | Clock frozen during setup, armed after `hold_owner`: each later caller sample advances 5 ms. Asserts the clock at return is at most limit + `CLEANUP_GRACE` + one step while the owner is still held; a hang bound releases it | 200 ms sleep in `prepare` | Cutoff on the wait |
-| I-11 `cli_binary_rejects_non_loopback_and_serves_loopback_requests`, P3, repaired | Probe port dropped before the child binds; 50 polls of 20 ms; child killed only on success | [Child server helper](contracts/README.md#child-server-helper-cratesandfest-httptestssupportserverrs): `--bind=127.0.0.1:0`, address read from the child's own listening socket; `cli_args` refusal kept; one payment, sent only on `Listening` | Child start delayed 2 s | Loopback listen (child refuses to bind) |
+| I-11 `cli_binary_rejects_non_loopback_and_serves_loopback_requests`, P3, repaired | Probe port dropped before the child binds; 50 polls of 20 ms; child killed only on success | [Child server helper](contracts/README.md#child-server-helper-crateshandfest-httptestssupportserverrs): `--bind=127.0.0.1:0`, address read from the child's own listening socket; `cli_args` refusal kept; one payment, sent only on `Listening` | Child start delayed 2 s | Loopback listen (child refuses to bind) |
 | I-12 `hf903_http_tests`, P3, repaired | Probe, drop, bind: another program or another test takes the port, so the client meets it (reset at line 251, unexpected answer at line 456), and a connect before the listen can meet itself | Same helper; bounded upstream with a final nonblocking accept after shutdown | Another listener takes the probed port before the child binds | Each case's refusal or charge, one at a time |
 | I-13 `free_address` in `hf212_capture_tests`, `trust_http_tests`, P3, repaired | Port derived from the process ID; two copies choose one (refused at `hf212_capture_tests.rs:180` with eight copies) | Same helper; `free_address` removed. `domain_profile_refusal_tests` has the same probe and changes too | Two copies with equal port bases | Each file's refusal guard |
 | I-14 `poll_upstream_eof_detects_write_failure_…_in_fifo_order`, P4, already repaired | Signal before the queueing. `bf5bb3f` waits for `buffered_events` | Already observed. No change | Sleep before the queueing on the parent of `bf5bb3f` | Error on a failed write behind a notification |
@@ -50,10 +55,10 @@ One owner per item: P1 approver on a controlled clock, P2 approver sockets and p
 | I-19 `round8_eof_behind_64_notifications_…`, P4, already repaired | `6aa4083` publishes upstream end of input before the reader is released | Already observed. No change | Sleep between signal and publication on the parent of `6aa4083` | Abort of the queued `tools/call` |
 | I-20 `hot_reload_fifo_at_startup_and_live_replacement_…`, P4, repaired | The 2 s startup watchdog also covers `SqliteLedger::open`; the live watchdog covers two receipt syncs | Ledger opened before the startup watchdog starts; the live harness uses an in-memory ledger. Both bounds stay 2 s and cover the FIFO step | Each `fdatasync` delayed (`strace -e inject`) until the old form fails | Regular-file check on the chain file |
 | I-21 `readers_beside_an_upgrade_wait_and_see_one_whole_format`, P5, repaired | The readers' real 5 s covers a 400 ms sleep and the whole upgrade: reconcile, retained copies, commit syncs | [Reader clock](#ledger-fixtures): each reader's first pause replaces the sleep; same `HOLD <= waited < WRITER_WAIT`, on that clock | `fdatasync` delayed until the old form is busy | Read gate (reader does not wait) |
-| I-22 `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_…`, P5, repaired | Two causes. Readers must win a gap in 40 unbroken transactions; the journal helper clears after a 30 ms sleep against a 500 ms grace | Rounds. The journal helper moves to `read_gate_v2_tests.rs`: journal removed after the reader's first pause, retry asserted as observed | `fdatasync` delayed 200 ms (10 of 10 failed, `p256-conformance.md`); 600 ms delay before the removal | Single-transaction snapshot; recovery grace (refuse at once) |
-| I-23 `audit_snapshot_stays_consistent_under_concurrent_writes`, P5, repaired | Same burst, 30 transactions, 10 s limit on the loop | Rounds; hang bound per round | 200 ms sync delay | Single-transaction snapshot |
+| I-22 `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_…`, P5, repaired | Two causes. Readers must win a gap in 40 unbroken transactions; the journal helper clears after a 30 ms sleep against a 500 ms grace | [Rounds](#ledger-fixtures), moved into the crate. The journal helper moves with them: the journal is removed at the reader's first pause, and the pause is asserted | `fdatasync` delayed 200 ms (10 of 10 failed, `p256-conformance.md`); 600 ms delay before the removal | `audit_snapshot` reads count and record in two transactions; recovery grace (refuse at once) |
+| I-23 `audit_snapshot_stays_consistent_under_concurrent_writes`, P5, repaired | Same burst, 30 transactions, 10 s limit on the loop | [Rounds](#ledger-fixtures), moved into the crate; hang bound per round | 200 ms sync delay | `audit_snapshot` reads count and record in two transactions |
 | I-24 `concurrent_connections_enforce_delete_journal_and_atomic_quota_…`, P5, repaired | A thread waits behind the other's open and both transactions | Both handles open concurrently; a barrier before each evaluation | Sync delay until the old form is busy | Exclusive transaction around the quota check |
-| I-25 `opens_and_audits_during_back_to_back_transactions_stay_consistent`, P5, **open until its cause is established** | 40 unbroken transactions and no reader queue. The failure text was not kept | Rounds, only under [the I-25 rule](#i-25) | Declared load on disk; 200 ms sync delay | Read gate's wait |
+| I-25 `opens_and_audits_during_back_to_back_transactions_stay_consistent`, P5, **open until its cause is established** | 40 unbroken transactions and no reader queue. The failure text was not kept | Rounds with back-to-back writes, only under [the I-25 rule](#i-25) | Declared load on disk; 200 ms sync delay | Read gate's wait |
 | I-26 `hf108_concurrent_mixed_chains_charge_one_permit`, P5, repaired | Eight writers queue behind each other's syncs (six of eight locked at load above 30) | Two waves of four (two of each leaf) per rig, five rigs; a call waits behind at most three transactions; all assertions and totals kept | Sync delay until the old form is locked | Quota charge inside the transaction |
 | I-27 resource targets and `write_resource_tests`, P6, no dependency | Search finds one concurrent case, `a_write_from_the_clock_of_the_commit_finds_the_ledger_busy`, whose busy answer is the intended expiry of the 5 s wait | No change. Repeated on the delivered revision (FR-020); a failure changes the disposition | none | none |
 
@@ -72,11 +77,26 @@ With no reply given, the second test fails on "reply was not consumed": a hang b
 
 ### Cause of the missing MCP replies
 
-From `session.rs` and `transport.rs`, the only returns of `Ok` from the session loop are: `check_client_eof` with nothing outstanding; `RecvOutcome::Timeout`, whose deadline exists only after client EOF; and a disconnected channel with no active request, which needs the client reader to have ended. After EOF one 500 ms deadline covers the whole backlog: queued requests, receipt syncs and the upstream reply. The recorded failures passed `res.expect` or exit status 0 and then failed on the count, so they took an `Ok` return, and `Ok` with a reply missing is reachable only after client EOF. All three fixtures end input at once.
+**Ends that return `Ok`.** From `session.rs` and `transport.rs`, `McpProxy::run` returns `Ok` only after the client's input ended: `check_client_eof` with nothing outstanding; `RecvOutcome::Timeout`, whose deadline only `check_client_eof` sets; and a disconnected channel with no active request, which needs the client reader to have ended. After that end one 500 ms deadline covers the whole backlog: queued requests, receipt syncs and the upstream reply. The recorded failures passed `res.expect` (I-15, I-17) or exit status 0 (I-16) and then failed on the count. So they took an `Ok` end, where a reply can be missing only after client EOF. All three fixtures end input at once. This argument covers the `Ok` ends only.
 
-Error returns are different: upstream EOF, a failed upstream write, a protocol violation or a frame limit end the session with an error, and requests still queued get no reply of their own. They cannot produce the recorded failures, and none charges or permits an unanswered request. The record notes them for the operator; nothing changes.
+**Ends that return an error** can leave requests unanswered while client input is still open. So client EOF is not the only way to lose a reply (FR-007). The binary then writes a `runtime_error` line to stderr and exits with failure.
 
-Before any fixture changes, P4 records on a disposable copy an event trace of I-15 to I-17 (each request read, response written, EOF, deadline). **A reply lost while input is open is a product defect: keep the fixture, report it and stop with `security-hold`.**
+| Error end | What the client is sent | Permitted and charged call left without its reply |
+| --- | --- | --- |
+| A write to the upstream fails (`poll_writer_error`, `take_writer_error`), also in the liveness check of `dispatch_to_upstream` after the permit committed | Nothing | Yes |
+| The upstream read fails with an I/O error (`fail_upstream_line_read`) | Nothing | Yes |
+| A client frame over the size limit; more than 1,024 queued client frames or unanswered cancellations | One error with a `null` id | Yes |
+| The pending upstream queue over its limit, or upstream stdin already closed | Nothing | Yes |
+| The client input fails with an I/O error | Nothing | Yes |
+| Upstream EOF, protocol violation, frame error, or more than 1,024 interleaved messages | One error with the active id, else for EOF the first queued id | No. The active call gets the error; queued requests get nothing and had no permit |
+| A ledger error, a capture fault that stops the program, or another gate error | An error for the failing request, or nothing for another gate error | No. The failing call had no permit; queued requests get nothing |
+
+A client output that fails is a client that no longer listens and is outside this list.
+
+**Stop rule.** Before any fixture changes, P4 records on a disposable copy an event trace of I-15 to I-17: each request read, response written, EOF, deadline and the session's result.
+
+- **Stop with `security-hold`, fixture unchanged:** client input is open, a reply that the upstream sent or a refusal that the proxy owes does not reach the client, and the session goes on or returns `Ok`. The same applies to an error end that no row of the table explains, or that the fixture did not provoke: the upstream stubs of I-15 to I-17 do not fail and their frames are far below every limit, so any error end there stops the work.
+- **Reported only:** an error end of the table. It approves nothing. The charge is what the product documents: a permit records the authorization before the upstream operation finishes ([044](../044-mcp-invocation/spec.md)), and a later writer failure leaves delivery uncertain with the receipt and the charge already stored ([paper, Gates](../../docs/paper/handfest-ricardian-mandates.tex)). Nothing is hidden: the receipt stays in the ledger, and the session ends with a typed error, so no request is dropped while the client goes on being served. No test of this story fails on one of these ends. The record names them for the operator.
 
 ### Schedule E
 
@@ -84,9 +104,19 @@ On a disposable copy: `DEFAULT_SHUTDOWN_TIMEOUT` set to zero and each upstream l
 
 ### Ledger fixtures
 
-- **Reader clock** (I-21, I-22 helper, S-12, S-13). While the fixture holds the writer, the reader's clock stands at its start; at the first pause, which the fixture observes, it moves to start + `HOLD`; after the writer has returned it runs with the system clock from there. The assertion `HOLD <= waited < WRITER_WAIT` is made on that clock. Busy cases keep the system clock.
-- **Rounds** (I-22, I-23, I-25). Per round: a raw connection holds a read transaction; the writer starts its first call, which stops at its commit; the fixture observes that a zero-wait probe is refused (probe: `probe-pending.txt`); the reader reports that it enters an open-and-audit; the hold is released; the writer makes its second call back to back; the reader audits until the round's writes are done; both meet. So every round has a reader call that overlaps a write, and no call waits behind more than two transactions. Totals (41 and 31 receipts), monotonic counts, agreement of summary and count, and at least 25 snapshots in I-22 are kept.
-- **No longer exercised:** a reader trying to get in during an unbroken run of 30 or 40 writes (which SQLite does not queue for), and in I-26 eight writers at once. The record says so, with the observed overlap (FR-022, SC-012).
+- **Reader clock** (I-21, S-12, S-13). While the fixture holds the writer, the reader's clock stands at its start; at the first pause, which the fixture observes, it moves to start + `HOLD`; after the writer has returned it runs with the system clock from there. The assertion `HOLD <= waited < WRITER_WAIT` is made on that clock. Busy cases keep the system clock.
+- **Where the rounds live.** I-22, I-23 and, under its rule, I-25 move to `handfest-ledger/src/read_rounds_tests.rs`. Only the read gate's test override can show that a reader has met a writer: a refused attempt leaves no trace that an integration target can see, and a reader that only announces its call can make its first attempt after both writes. The moved cases call the same public functions. The mandate and request builders that they share with their old files move to `tests/support/contention.rs`, which both sides include.
+- **One round.**
+  1. A raw connection holds a read transaction.
+  2. The writer thread starts its first write. Its transaction is `BEGIN EXCLUSIVE` (`write.rs`), so it waits there, before it has read or evaluated anything. The fixture observes that a zero-wait probe is refused (probe: `probe-pending.txt`).
+  3. The reader thread, with the override installed, makes its read call. The gate is refused and pauses.
+  4. The fixture releases the hold only after that pause. A reader that returns without having paused fails the round. So in every round a pending write has refused a read, whatever the scheduler does.
+  5. The second write. In I-22 and I-23, at the round's second gate entry of an audit (`ReadCaller::Reader`), the override has the writer make it and waits for it, on the reader's thread, which holds no lock there. With the product unchanged that entry is the next audit, so every snapshot agrees with itself. With `audit_snapshot` split into two transactions it lies between them, so count and record differ in the first round. In I-25 the writer instead makes its second write straight after the first, and the reader audits until both are done.
+  6. Both sides meet. A hang bound ends the other side when one fails.
+- **Kept.** I-22 runs 20 rounds (41 receipts) with two audits or more in each (at least 25 snapshots); I-23 runs 15 rounds (31 receipts). Monotonic counts and agreement of summary and count stay. A split of the transaction inside `run_audit` stays owned by the unchanged `sqlite_tests` hook case.
+- **Real time left.** The product's 5 s waits. The first write's wait spans one reader thread waking, one open and one pass.
+- **I-24, I-26, S-02.** I-24 opens both handles concurrently and meets at a barrier before each evaluation. I-26 runs two waves of four (two of each leaf) per rig over five rigs, with all assertions and totals. S-02 puts a barrier before each step of its three writers; its reader thread is unchanged.
+- **No longer exercised:** a reader trying to get in during an unbroken run of 30 or 40 writes, which SQLite does not queue for; in I-22 and I-23 a second write that contends with a read; in I-26 eight writers at once; in S-02 a writer behind more than two writes. Interleavings beyond the forced refusal still happen but are not asserted, and S-02's reads overlap its writes by scheduling, as before. The record says so, with the observed overlap (FR-022, SC-012).
 - **Evidence gate (FR-011, FR-022).** For each of I-21 to I-24 and I-26 the old fixture's failure is reproduced with its error text and the measured sync times. If it fails under the declared load while syncs stay below HF-910's slow-disk limit of about 100 ms, and the product promises that call success (HF-910 US1 for reads beside short transactions), that is a product defect: test unchanged, reported.
 
 ### I-25
@@ -99,14 +129,19 @@ The test binary of the approver library installs no signal handler: `Dismissal::
 
 ### Search findings (FR-014)
 
-Searched: all files under `crates/*/tests` and all in-crate test modules for `sleep`, `recv_timeout`, `elapsed`, `from_millis`, `try_wait`, finite client input and short budgets; delivery records for named failures. A finding is repaired if it failed, or shares a cause: (a) a real budget under 2 s that the product judges must not expire; (b) an elapsed upper limit with under 1 s to spare where the state can be observed or the clock controlled; (c) a delay standing for an event, where a late schedule turns the test red; (d) writers or readers queued behind an unbounded number of syncs.
+Searched: all files under `crates/*/tests` and all in-crate test modules for `sleep`, `recv_timeout`, `elapsed`, `from_millis`, `try_wait`, counted attempts, finite client input and short budgets; delivery records for named failures. A finding is repaired if it failed, or if one of these applies, whether or not it has been seen failing:
 
-An elapsed limit is replaced by the same bound asserted exactly on a controlled clock where the product offers one, else by the observed state that the limit stood for, under a hang bound. The record lists each old limit, its replacement and the guard removal that the replacement catches.
+- (a) a real budget under 2 s that the product judges and that must not expire;
+- (b) a single upper limit on elapsed time, also as a least count of steps within a time, with under 1 s to spare, where a fixture can observe the state or control the clock that the limit stands for;
+- (c) a delay standing for an event, where a late schedule turns the test red;
+- (d) writers or readers queued behind a run of syncing transactions that the fixture does not hold to three or fewer.
+
+A finding is kept only when none applies, and its row says why. An elapsed limit is replaced by the same bound asserted exactly on a controlled clock, else by the observed state that the limit stood for, under a hang bound. The record lists each old limit, its replacement and the guard removal that the replacement catches.
 
 | Repaired | Owner | Cause and replacement |
 | --- | --- | --- |
 | S-01 `at_max_cancelled_in_flight_1024_tools_list_is_not_evicted` (`UpstreamEof`, `hf-110-evidence.md`) | P4 | Client and upstream close together. Close the client, join the proxy, then close the upstream |
-| S-02 `concurrent_writers_preserve_contiguous_checkpoint_chain_…` (`database is locked`, `p256-conformance.md`) | P5 | (d). A barrier per writer step, reads in rounds; same evidence gate |
+| S-02 `concurrent_writers_preserve_contiguous_checkpoint_chain_…` (`database is locked`, `p256-conformance.md`) | P5 | (d). A barrier before each writer step; reader unchanged; same evidence gate. Guard: the checkpoint is published after the writer's lock is released, with a pause between |
 | S-03 `tmux_prompt_passes_millisecond_timeout_never_exceeding_remaining_budget` | P1 | (a). Moves to `tmux_outcome_tests.rs`; discovery advances the clock 60 ms; forwarded value exactly `1440` |
 | S-04 `tmux_ownership_tests`: held streams and the 150 ms held-buffer case | P1 | (a), (b). Clock armed at the held step, as I-10 |
 | S-05 `tmux_terminal_tests`: 80 ms limit that must cover setup before the question | P1 | (a). `Talk::start_on` a controlled clock, advanced after `at_question` |
@@ -118,34 +153,36 @@ An elapsed limit is replaced by the same bound asserted exactly on a controlled 
 | S-11 elapsed limits in `client.rs` (250 ms), `reloader.rs` (500 ms), `transport_tests` (250 ms), `session_transport_tests` (1 s) | P2 (client), P4 | (b). Connect still blocked; pipe writer still running; writer still gated; upstream still emitting |
 | S-12 `must not wait` limits of 500 ms in `read_gate_tests` and `journal_of_a_writer_killed_after_its_commit_hides_nothing` | P5 | (b). The call makes no pause on its `Timing` |
 | S-13 `readers_wait_for_the_publication_…`, `readers_beside_a_repair_…`, the failed-commit case: shared `Readers` helper | P5 | Same window as I-21 |
-| S-14 other MCP fixtures that end input while a reply is owed: in `mcp_tests`, `denial_receipt_tests`, `case_collision_tests`, `round7_tests`, `round10_tests`, `round11_tests`, `session_transport_tests`, `mcp_bin_tests`, `hot_reload_tests`, `hf903_mcp_tests` | P4 | Same cause as I-15. A text search names up to 56 functions, helpers and local refusals among them (`logs/mcp-reply-before-eof-candidates.txt`); Schedule E decides the set. [Held client](contracts/README.md#held-client-cratesandfest-mcptestssupportheld_clientrs). Each repaired test must fail under one of a few guard removals (forwarding, `tools/list` filtering, upstream frame refusal, id spelling, cancellation id check, denial receipt), or its own |
+| S-14 other MCP fixtures that end input while a reply is owed: in `mcp_tests`, `denial_receipt_tests`, `case_collision_tests`, `round7_tests`, `round10_tests`, `round11_tests`, `session_transport_tests`, `mcp_bin_tests`, `hot_reload_tests`, `hf903_mcp_tests` | P4 | Same cause as I-15. A text search names up to 56 functions, helpers and local refusals among them (`logs/mcp-reply-before-eof-candidates.txt`); Schedule E decides the set. [Held client](contracts/README.md#held-client-crateshandfest-mcptestssupportheld_clientrs). Each repaired test must fail under one of a few guard removals (forwarding, `tools/list` filtering, upstream frame refusal, id spelling, cancellation id check, denial receipt), or its own |
 | S-15 `subprocess_kills_blocked_upstream_without_hanging_on_client_eof_and_error` | P4 | As I-18: the 5 s limit includes process start. Time from a marker written by the running upstream |
+| S-16 `reader_polls_often_enough_to_meet_short_gaps_between_writers` (`read_gate_tests`): at least 10 attempts in 200 ms | P5 | (b). A controlled `Timing` for `begin_with`: each pause advances the clock by the span that the gate asked for, and the writer is released after 200 ms of that clock; still at least 10 attempts. Schedule: each attempt delayed 30 ms. Guard: `POLL_INTERVAL` raised to 100 ms |
+| S-17 `auto_prompt_spends_detection_time_from_its_own_deadline`: a real 500 ms budget with a 60 ms detection, and `< slow + 200 ms` | P1 | (a), (b). `run_on` a stepping controlled clock; the detector advances it 60 ms. Late case (40 ms): timed out and nothing launched. In time (500 ms): discovery receives exactly 440 ms. The elapsed limit becomes: the clock reads start + 60 ms at return, so nothing waited. Desktop case unchanged. Schedule: 450 ms sleep after detection. Guard: the limit is taken after detection |
 
 | Kept, with reason | Owner |
 | --- | --- |
 | Polls of observed state with short steps under `PATIENCE`/`LIMIT`/`CASE_LIMIT` hang bounds | P1 |
 | Real expiry that any load satisfies: popup 1 s with open input; daemon 20 ms under an 80 ms prompt; 50 ms silent client; anchors stall trial; ledger busy cases and the gate's busy commit (the 5 s wait itself) | P2 |
 | Real-deadline tests with at least 1 s to spare: `tmux_ownership` `< LIMIT/2`; managed binary `< AMPLE_MS/3`; ledger `< 6 s` and `< 10 s`; MCP session `< 2 s` and `< 5 s`; approver requests of 1 to 5 s; MCP trust and window fixtures with their own 60 s bound | P2 |
-| `tmux_native_tests` `budget + 400 ms`: the only deadline check against a real popup; no clock can be injected; not recorded failing | P2 |
-| `auto_prompt_spends_detection_time_from_its_own_deadline` (500 ms, `slow + 200 ms`): 440 and 140 ms spare, not recorded failing; `AutoPrompt` offers no clock, and a seam only to control time is not added | P1 |
+| `tmux_native_tests` `budget + 400 ms`: the only deadline check against a real popup. The built program reads its own clock, so no fixture can control it without changing the program | P2 |
+| `blocked_handles_take_the_lock_soon_after_it_is_free` (`read_beside_writer_tests`, `< 40 ms`): the real delay of the two product waits is its subject, and controlling their sleeps would stop measuring it. It takes the fastest of five rounds, so it fails only if all five are late. The read gate's interval is also checked without real time (S-16). It runs in the I-25 program: its result is recorded under its own name and never counts for or against I-25, and a failure under a declared load makes it a repair that returns to this plan | P5 |
 | Negative observations that lateness cannot turn red: daemon, `case_collision`, `witness_rollback` 80 ms; `sqlite_tests` 50 ms; handle registry 500 ms; `cli_tests` FIFO writer 2 s | P2 |
-| Delays that only decide how much is exercised: attempt 600 ms; exec 20 to 300 ms; managed binary 300 ms; daemon prompt 40 ms; `write_tests` 200 ms | P1 |
-| 2 s hang bounds over memory-only work (MCP barriers and `recv_timeout`, `handfest-pep` secret and trust readers); not recorded failing | P4 |
+| Delays that only decide how much is exercised, or that precede a release which a lower bound follows: attempt 600 ms; exec 20 to 300 ms; managed binary 300 ms; daemon prompt 40 ms; `write_tests` 200 ms; `read_beside_writer_tests` 300, 600 and 700 ms; `read_gate_tests` sleeps of the recovery grace between lookups | P1, P5 |
+| Hang bounds of 2 s or more over memory-only work (MCP barriers and `recv_timeout`, `handfest-pep` secret and trust readers, anchors rendezvous of 3 and 5 s): no product budget | P4 |
 | `round12_tests` compares two measurements, minimum of three: a ratio | P4 |
 | Races of two to four single ledger calls (`four_writer_races`, `hf205`, `hf206`, transition, repair, run-broker claims): each waits behind at most three | P5 |
-| `concurrent_multi_thread_open_on_fresh_database_…`: concurrent first open is its subject. If it fails under the declared load it becomes a repair and returns to this plan | P5 |
+| `concurrent_multi_thread_open_on_fresh_database_…`: of its eight openers only the first writes and syncs; the others take the lock and write nothing. If it fails under the declared load it becomes a repair and returns to this plan | P5 |
 | Injected clocks, no real wait: `handfest-pep` wait-gate tests | P6 |
 
 ## House rules
 
 - `cargo fmt --all -- --check`, Clippy with all targets and `-D warnings`, `cargo test --locked`, default and all features.
-- No `unsafe`, no new dependency, functions of at most 100 lines, exact error variants asserted.
+- No `unsafe`, no new dependency, functions of at most 100 lines, exact error variants asserted. `tmux.rs` (710 lines) stays below 800.
 - Test files stay below 2,000 lines, production files below 800. Close: `round11_tests.rs` (1931, only call changes), `witness_tests.rs` (1907), `session_transport_tests.rs` (1874), `proxy_e2e_tests.rs` (1789), `socket_and_client_tests.rs` (1708), `hardening_and_denial_tests.rs` (1691). The HTTP and MCP helpers are new files for that reason.
 - Every child, thread, watchdog, socket and temporary file in a fixture that this change adds or edits is bounded and joined or reaped on every path, assertion failure included. No FIFO writer is added. In HTTP tests every accept, in edited and unedited files listed in `repos.yaml`, is bounded.
 - Synthetic data and disposable keys only. No network service, signing or publication.
-- Coverage: no production statement is added outside `cfg(test)`.
+- Coverage: no production statement or branch is added outside `cfg(test)`; `run_on` holds the moved statements and is run by the existing and repaired cases.
 
-**Exceptions requested:** the `cfg(test)` override in `read_gate.rs` (a fixture cannot otherwise observe or hold a waiting reader); one real wait in each test listed as kept.
+**Exceptions requested:** the `cfg(test)` override in `read_gate.rs` (a fixture cannot otherwise observe or hold a waiting reader); the private `run_on` in `tmux.rs` (a fixture cannot otherwise control the clock that `AutoPrompt` judges by); one real wait in each test listed as kept.
 
 ## Verification
 
@@ -155,9 +192,12 @@ Declared before measuring. Load and tests are confined with `taskset` to the CPU
 
 - **L1:** eight busy shell loops and one loop that writes and syncs 32 MiB on the disk under test.
 - **L2 (HTTP):** 32 busy shell loops.
+- Each series starts its own load, sized to outlast it. The load is checked before and after every run. A run without its load is void: the whole series is measured again and both series are recorded, failures included.
+- Every log is kept, passing ones too, compressed.
 - Each repaired or moved test: 50 passes under L1 (HTTP: L2). A repetition runs the **whole test program**, so one series serves every item in it. Ledger programs: 50 with `TMPDIR` on disk and 50 in memory.
 - Port-using programs: eight copies started together, 20 rounds.
 - I-27: each target and the ledger library, 50 passes under L1.
+- Rechecks that other stories ask of this one ([Parallel work](#parallel-work)): 50 passes of each named target under L1.
 - Workspace: three times with default features and three times with all features, beside L1.
 
 ### Four proofs per repaired item
@@ -176,15 +216,15 @@ P6 writes `docs/reference/test-determinism-delivery.md`: per item the cause as r
 | FR-002 | [The popup split](#the-popup-split-i-01) | Exact status and bytes or absence in all repetitions; HF-907 focused tests |
 | FR-003 | I-04 to I-07; both `DeadlineStreamReader` callers checked | Schedules of I-04 and I-07 |
 | FR-004 | Address read from the child's own socket | Eight-copy rounds |
-| FR-005 | One readiness decision, `Listening`, `Exited` or `Expired`; the payment closure runs only on `Listening` and is counted; upstream hit once; `cli_args` kept | [Controls](contracts/README.md#child-server-helper-cratesandfest-httptestssupportserverrs) |
+| FR-005 | One readiness decision, `Listening`, `Exited` or `Expired`; the payment closure runs only on `Listening` and is counted; upstream hit once; `cli_args` kept | [Controls](contracts/README.md#child-server-helper-crateshandfest-httptestssupportserverrs) |
 | FR-006 | Bounded upstream: stop flag, fresh nonblocking accept after stop, worker result on success and unwind | Controls: no connection, queued connection, panicking worker |
-| FR-007 | [MCP cause](#cause-of-the-missing-mcp-replies) and event trace | Trace in the record |
+| FR-007 | [MCP cause](#cause-of-the-missing-mcp-replies): `Ok` ends, error ends, stop rule and event trace | Trace and error ends in the record |
 | FR-008 | I-15 to I-17, S-14: held input; ids, order, counts, bytes, reasons, hashes, quota, diagnostics kept; output read to end | Schedule E; an injected extra frame fails |
 | FR-009 | I-14, I-19 already repaired; 64-frame backlog, FIFO order, terminal error, zero receipts untouched | Proofs on the two commits |
 | FR-010 | I-18, I-20, S-15 time one step; 500 ms and dedicated EOF tests untouched | Delayed-start and sync-delay schedules |
 | FR-011 | I-21 to I-26, S-02: evidence gate; no busy accepted; 5 s unchanged; HF-910 FR-012 assertions kept (journal check moved) | Reproductions with sync times |
 | FR-012 | One owner per child and thread; first cleanup result checked, the owner keeps the child and recovers, real wait status recorded | Forced first-cleanup failure control |
-| FR-013 | Helper timestamps each completed status check; a failed check is an error; a stale sample leads to a second scan within the same budget | Three controls in [contracts](contracts/README.md#child-server-helper-cratesandfest-httptestssupportserverrs) |
+| FR-013 | Helper timestamps each completed status check; a failed check is an error; a stale sample leads to a second scan within the same budget | Three controls in [contracts](contracts/README.md#child-server-helper-crateshandfest-httptestssupportserverrs) |
 | FR-014 | [Search findings](#search-findings-fr-014) | Search and Schedule E repeated on the delivered tree |
 | FR-015 | One owner and disposition per row | Record table |
 | FR-016 | No retry, ignore, serialization or longer product budget; moved tests leave the old place; moved and replaced assertions listed | Diff review; test and ignored counts compared |
@@ -203,7 +243,7 @@ P6 writes `docs/reference/test-determinism-delivery.md`: per item the cause as r
 | SC-004 | HTTP 200 `{"relayed":true}`, one hit; early-exit, expiry, payment-count and zero-unreaped controls |
 | SC-005 | A final reply delayed past 500 ms is lost on each old fixture and received on each new one; causes recorded |
 | SC-006 | Four proofs for I-15 to I-18, I-20, S-01, S-14, S-15; dedicated EOF tests unchanged |
-| SC-007 | Cause and disposition for I-21 to I-26 on disk and memory; busy past 5 s still reported. I-25 may be reported not met |
+| SC-007 | Cause and disposition for I-21 to I-26 on disk and memory; busy past 5 s still reported. I-25 may be reported not met. S-02, S-12, S-13 and S-16 take the same proofs |
 | SC-008 | One owner per row; ignored and serialized counts not higher |
 | SC-009 | fmt, Clippy, three plus three workspace runs, line counts |
 | SC-010 | Failure record, stale table, recheck list; no tracked text on how a corrected prompt defect could be used |
@@ -233,9 +273,11 @@ Searched `docs`, `specs`, `scripts` and source comments for `HF-103`, the invent
 
 | Place | Sentence | What happens |
 | --- | --- | --- |
-| Popup test comment and name; `socket_tests` "after writing and sleeping 60ms"; drip comment "spaced 25ms apart … < 200ms"; `read_beside_writer_tests` "fixed number of transactions without a pause" (only if I-25 changes); hardening "retry loop actually observes" comment; `free_address` doc comment; hot-reload watchdog comments | Source comments of edited tests | Rewritten or removed with the test |
+| Popup test comment and name; `socket_tests` "after writing and sleeping 60ms"; drip comment "spaced 25ms apart … < 200ms"; `read_beside_writer_tests` "fixed number of transactions without a pause" and "Only the public API is used" (only if I-25 changes and moves); `AutoPrompt` test comments; hardening "retry loop actually observes" comment; `free_address` doc comment; hot-reload watchdog comments | Source comments of edited tests | Rewritten or removed with the test |
 | `docs/reference/wait-gate-delivery.md:94`, `revocation-field-encoding.md:189`, `specs/130-hf-907` quickstart and tasks (C12) | Name the popup test by its old name | Dated records, not edited; the new record maps old to new name |
 | `docs/reference/revocation-field-encoding.md:197`; `terminal-prompt-`, `run-broker-`, `resource-gate-`, `wait-gate-`, `grant-selection-`, `windowed-limits-`, `decision-replay-delivery.md`; `docs/research/hf-110-evidence.md` | HF-103 is queued; these tests are load-sensitive or for HF-103 to judge | True when written; some are pinned by document checks; the new record answers them |
+| `docs/reference/windowed-limits-`, `run-broker-`, `decision-replay-delivery.md`, `revocation-authentication.md`, `p256-conformance.md`, `p256-dependency-decision.md`, `docs/research/hf-110-evidence.md` | Name moved ledger tests under their old files | Dated records, one pinned by `check-hf211-documents.py`; not edited. The new record maps old to new place |
+| `docs/product-brief.md` lines 19, 20, 324, 325, 333 | Line links into `daemon_tests.rs`, `session_transport_tests.rs` and `witness_tests.rs` | Lines can move with the edits. HF-111 refreshes |
 | `specs/133-hf-910` | The back-to-back test stays unchanged | Superseded only if I-25 changes; recorded |
 | `docs/product-brief.md` lines on HF-103, HF-907, HF-911 | HF-103 proposed or waiting | HF-111 refreshes |
 
@@ -245,16 +287,22 @@ Also stale for HF-111, and left alone here: test names that move or change, the 
 
 At `refs/operator/hf-207` (`2705785`) HF-207 changes one test file of this story: **`crates/handfest-ledger/tests/resource_ledger_tests.rs`** (I-27, not edited here). It also changes `docs/security-model.md` (merge the FR-021 sentence by hand) and ledger production files, including `write.rs`, `sqlite.rs`, `schema.rs` and `upgrade.rs`, but not `read_gate.rs`.
 
-| Story | Recheck |
-| --- | --- |
-| HF-204 | New HTTP tests use the helper; no `free_address` returns; new MCP tests hold their input |
-| HF-206 | Ledger rounds against its transaction code; `hf206_concurrent_last_slot` |
-| HF-207 | `resource_ledger_tests`, `security-model.md`; repeat I-21 to I-26, S-02, S-12, S-13 |
-| HF-208 | Wait-gate tests unchanged; run them beside the new ledger fixtures |
-| HF-210 | MCP fixtures that end input early; moved approver test names |
-| HF-211 | I-10 and I-23, which its record names |
-| HF-212 | `hf212_capture_tests` in HTTP and MCP |
+A recheck "here" runs on this story's delivered revision. The others are for whoever merges second.
+
+| Story | Recheck | Run here |
+| --- | --- | --- |
+| HF-204 (being built) | New HTTP tests use the helper; no `free_address` returns; new MCP tests hold their input | No: no ref |
+| HF-206 (on the base) | Ledger rounds against its transaction code; `hf206_concurrent_last_slot` | Yes, within the ledger program repetitions |
+| HF-207 (in review) | `resource_ledger_tests`, `security-model.md`; `audit.rs`, `sqlite_read.rs`, `write.rs`: a snapshot still enters the gate once and a write still starts `BEGIN EXCLUSIVE`; repeat I-21 to I-26, S-02, S-12, S-13, S-16 | No: not merged |
+| HF-208 (on the base) | Its [record](../../docs/reference/wait-gate-delivery.md) asks for the barrier tests: the six `wait_gate_*_tests` targets of `handfest-pep`, `revocation_read_tests` of `handfest-ledger` and `wait_gate_ledger_tests` of `handfest-cli` | Yes, 50 passes each under L1 |
+| HF-210 (being built) | MCP fixtures that end input early; moved approver test names | No: no ref |
+| HF-211 (on the base) | Its [record](../../docs/reference/run-broker-delivery.md) asks to repeat the two tests of concurrent calls, `two_claims_at_once_take_the_one_entry_once` and `a_run_is_held_from_before_its_observation_until_after_its_change` in `run_broker_tests`; it also names I-10 and I-23 | Yes: 50 passes of `run_broker_tests` under L1; I-10 and I-23 in their own series |
+| HF-212 (on the base) | `hf212_capture_tests` in HTTP and MCP | Yes, within their program repetitions |
+
+A failure in one of these unedited targets is recorded; if it has a cause of the search rule, it returns to this plan.
 
 ## Open items
 
 No requirement defect is open. Both conflicts that the earlier design returned are resolved in the spec (FR-002, FR-022). I-25 may end open by the spec's own rule.
+
+**One reading to confirm in review.** The specification says that a reply lost while the client still listens stops the work. This design reads "lost" as owed and not delivered by a session that goes on or ends cleanly, and reports the error ends of the [MCP table](#cause-of-the-missing-mcp-replies) without stopping. Those ends are documented behavior of the base, which no test change touches. If the operator counts them as lost replies, the hold concerns the product on `main` and is the operator's to place.

@@ -16,7 +16,9 @@ No stored data, schema, format or migration changes. The model is the state that
 | Held client input | `script sent`, `expected frames received`, `closed`, `output drained` | A missing frame ends at the hang bound with the frames received so far. An extra frame fails |
 | Timed child step | `ready observed`, `trigger`, `ended` | Only trigger to ended is under the 5 s limit |
 | Ledger reader clock | `at start`, `first pause` (start + `HOLD`), `writer returned`, `running` | Once running it follows the system clock, so a reader waits at most 5 s more |
-| Ledger round | `read held`, `write pending` (new reads refused), `reader entering`, `released`, `second write`, `both met` | At most two writes a round. A failed side ends the other at the hang bound |
+| Ledger round | `read held`, `write pending` (waiting at `BEGIN EXCLUSIVE`; new reads refused), `reader refused` (a pause seen), `released`, `second write`, `both met` | `released` follows only `reader refused`. At most two writes a round: the second at the reader's next gate entry (I-22, I-23) or straight after the first (I-25). A failed side ends the other at the hang bound |
+| `AutoPrompt` clock | `limit taken`, `detection advances`, `discovery` or `expired` | Only the detector advances it. A read after return equals start plus the detection |
+| Proxy session end | `Ok` (after client EOF only) or a typed error | A reply owed and not delivered by a session that goes on or ends `Ok`, with input open, stops the work |
 
 ## Proof record
 
