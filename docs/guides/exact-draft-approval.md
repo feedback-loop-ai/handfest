@@ -91,7 +91,7 @@ A stop at step 5 or 6 closes the intent as not handed off. The claim stays, the 
 
 ## What stays unknown
 
-**A claim without a recorded answer is unknown.** The host may have stopped before the handoff or after it, or the provider may have lost its answer. The host reports it as unknown, neither as sent nor as not sent, and hands nothing off again. Only the provider or a person can settle it.
+**A claim without a recorded answer is unknown.** The host may have stopped before the handoff or after it, or the provider may have lost its answer. The host reports it as unknown, neither as sent nor as not sent, and hands nothing off again. Only the provider or a person can settle it. **It is also unknown while another attempt is still at work**, which may yet be accepted: settle it only once no attempt for this send runs.
 
 **Accepted is not delivered.** It is the provider's answer to one handoff. **A permit is no send**: it says that a send was allowed.
 

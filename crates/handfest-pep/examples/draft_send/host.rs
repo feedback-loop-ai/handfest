@@ -222,6 +222,8 @@ impl<L: OperationLedger, C: Clock, S: TrustSource> Host<L, C, S> {
             Ok(intent) => intent,
             Err(refusal) => return Ok(Outcome::Refused(refusal)),
         };
+        // The attempt that published it may have failed or died before it made the intent durable.
+        self.outbox.sync().map_err(store)?;
         observe(Step::IntentDurable);
 
         let trusted = self.trusted(HostFailure::Policy, HostFailure::Revocations)?;

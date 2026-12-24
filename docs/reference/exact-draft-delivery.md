@@ -224,7 +224,7 @@ The document check removes each of its 70 statements and restores each of its 3 
 
 ## What stays unproved
 
-* **No test shows that a file or a directory was synced.** The example syncs each file and the directory that names it, before it goes on. No guard trial removes a sync, because no case could notice it. Only a loss of power could tell, and none was tried. The cases of a dead process show what survives the process and not what survives the machine.
+* **No test shows that a synced file or directory reached the disk.** The example syncs each file and the directory that names it, before it goes on. The cases show that a sync of the outbox or of a claim that fails stops the send. Only a loss of power could tell, and none was tried. The cases of a dead process show what survives the process and not what survives the machine.
 * No real provider, mailbox or network was used. The fake provider honors keys because it was written to. What a provider does with an idempotency key, with hidden recipients or with the received bytes is its own.
 * Nothing shows that a sender reads the review, that it runs out of the agent's reach, or that a terminal shows the characters that the example prints.
 * A clock that is set back between the decision and the check is not detected on this path.
@@ -260,6 +260,17 @@ The story was joined with HF-204, HF-211 and HF-911 and with the last correction
 | --- | --- |
 | HF-204 | `dispatch_cases::the_resource_gate_refuses_the_approval` still refuses, and no list gate decides a send. The pages of both stories keep their statements |
 | HF-211 | The run broker example has no operation that sends. The introduction of the status page names both examples |
+
+A review found that `dispatch` trusted an earlier `admit` to have made the intent durable. After an `admit` that failed at that sync, or died before it, the intent could be handed off, and a loss of power could then have dropped it with its claim. `dispatch` now syncs the outbox itself before the identified call. Each of these changes on the joined tree fails the named test:
+
+| Changed | Failing test |
+| --- | --- |
+| No sync of the outbox in `dispatch`, or in `admit` | `retry_cases::an_intent_that_is_not_durable_is_not_sent` |
+| A failed sync of a claim is ignored | `retry_cases::a_claim_that_is_not_durable_is_not_sent` |
+| A claim without an outcome reads as accepted | `retry_cases::an_attempt_beside_a_claimed_one_is_told_unknown` and others |
+| The attempt that loses the claim reports accepted | `retry_cases::an_attempt_that_loses_the_claim_is_told_unknown` |
+
+One line stays without a case: the outcome of an attempt that loses a claim which is then gone. Nothing in the example removes a claim.
 
 ## Rechecks with other stories
 

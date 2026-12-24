@@ -1,7 +1,8 @@
 //! One intent, one decision, one charge and at most one handoff, however often a host stops and
 //! however many attempts run.
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -313,6 +314,89 @@ fn a_claim_that_cannot_be_made_sends_nothing() {
         }
     });
     assert!(matches!(ended, Err(HostFailure::Store)), "{ended:?}");
+    assert_eq!(provider.calls, []);
+    assert_eq!(world.recorded(), (1, 1, vec![1]));
+}
+
+fn set_mode(dir: &Path, mode: u32) {
+    fs::set_permissions(dir, Permissions::from_mode(mode)).unwrap();
+}
+
+/// A directory that can be changed and not read cannot be synced. The intent is published there and
+/// is not durable, so nothing is recorded or sent, by the first attempt or by a later one.
+#[test]
+fn an_intent_that_is_not_durable_is_not_sent() {
+    let (world, mut provider) = (World::new(), FakeProvider::accepting());
+    let message = Message::sample();
+    let parcel = message.parcel();
+    let operation = parcel.draft().operation();
+    set_mode(&world.outbox_dir(), 0o300);
+    let admitted = world.admit(&message, &approve(&parcel));
+    let ended = world.dispatch(operation, &mut provider, |step| panic!("{step:?}"));
+    set_mode(&world.outbox_dir(), 0o700);
+    assert!(
+        matches!(admitted, Err(AdmitError::Failed(HostFailure::Store))),
+        "{admitted:?}"
+    );
+    assert!(matches!(ended, Err(HostFailure::Store)), "{ended:?}");
+    assert!(world.outbox().load(operation).unwrap().is_some());
+    assert_eq!(provider.calls, []);
+    assert_eq!(world.recorded(), (0, 0, vec![]));
+
+    let ended = world.dispatch(operation, &mut provider, |_| {});
+    assert_eq!(ended.unwrap(), Outcome::Accepted);
+    assert_eq!(provider.calls.len(), 1);
+}
+
+/// A claim that is not durable sends nothing, and it stands, so no later attempt sends either.
+#[test]
+fn a_claim_that_is_not_durable_is_not_sent() {
+    let (world, mut provider) = (World::new(), FakeProvider::accepting());
+    let operation = world.admitted(&Message::sample());
+    let intent = world.intent_dir(&operation);
+    let ended = world.dispatch(&operation, &mut provider, |step| {
+        assert!(step != Step::Claimed);
+        if step == Step::Authorized {
+            set_mode(&intent, 0o300);
+        }
+    });
+    set_mode(&intent, 0o700);
+    assert!(matches!(ended, Err(HostFailure::Store)), "{ended:?}");
+    let again = world.dispatch(&operation, &mut provider, |step| panic!("{step:?}"));
+    assert_eq!(again.unwrap(), Outcome::Unknown);
+    assert_eq!(provider.calls, []);
+    assert_eq!(world.recorded(), (1, 1, vec![1]));
+}
+
+/// While the attempt with the claim has no answer yet, every other one is told that it is unknown.
+#[test]
+fn an_attempt_beside_a_claimed_one_is_told_unknown() {
+    let (world, mut provider) = (World::new(), FakeProvider::accepting());
+    let operation = world.admitted(&Message::sample());
+    let mut beside = None;
+    let ended = world.dispatch(&operation, &mut provider, |step| {
+        if step == Step::Claimed {
+            let mut other = FakeProvider::accepting();
+            let ended = world.dispatch(&operation, &mut other, |step| panic!("{step:?}"));
+            beside = Some((ended.unwrap(), other.calls.len()));
+        }
+    });
+    assert_eq!(beside, Some((Outcome::Unknown, 0)));
+    assert_eq!(ended.unwrap(), Outcome::Accepted);
+}
+
+/// An attempt that holds the permit loses the claim to one that then dies without an answer.
+#[test]
+fn an_attempt_that_loses_the_claim_is_told_unknown() {
+    let (world, mut provider) = (World::new(), FakeProvider::accepting());
+    let operation = world.admitted(&Message::sample());
+    let ended = world.dispatch(&operation, &mut provider, |step| {
+        assert!(step != Step::Claimed);
+        if step == Step::Authorized {
+            world.stop_after(&operation, &mut FakeProvider::accepting(), Step::Claimed);
+        }
+    });
+    assert_eq!(ended.unwrap(), Outcome::Unknown);
     assert_eq!(provider.calls, []);
     assert_eq!(world.recorded(), (1, 1, vec![1]));
 }

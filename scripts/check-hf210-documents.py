@@ -76,6 +76,7 @@ REQUIRED = [
     Statement(GUIDE, "unreadable source", "**A policy or revocation source that cannot be read stops the send.** It is never taken as empty and never replaced by an earlier reading."),
     # What stays unknown.
     Statement(GUIDE, "unknown", "**A claim without a recorded answer is unknown.**"),
+    Statement(GUIDE, "unknown beside an attempt", "settle it only once no attempt for this send runs."),
     Statement(GUIDE, "unknown report", "The host reports it as unknown, neither as sent nor as not sent, and hands nothing off again."),
     Statement(GUIDE, "accepted", "**Accepted is not delivered.**"),
     Statement(GUIDE, "permit", "**A permit is no send**"),
