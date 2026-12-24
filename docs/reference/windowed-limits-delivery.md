@@ -148,6 +148,8 @@ Each guard of the joined parts was broken alone on a disposable copy, and the na
 | Replay counts only the receipts before the decision | The same |
 | Replay states no count for a grant with version 1 permits | `hf206_a_refusal_for_unknown_usage_is_reproduced` |
 | A profiled record holds only the grants of its chain | `hf206_a_profiled_record_holds_the_usage_of_its_periods` |
+| A record names the usage of periods only when there is one | `hf206_usage_over_periods_has_one_encoding` |
+| The rows of that usage and the entries of a row are bounded | `hf206_usage_over_periods_is_bounded` |
 
 A review found that a sum over a period could outgrow the stored total of its grant. The request then failed with a ledger error, was not recorded, and stopped a selection before its next chain. The gate now refuses it. The same trials were made for this guard:
 

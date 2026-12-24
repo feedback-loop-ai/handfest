@@ -1,6 +1,6 @@
 # HF-206 tasks · Limit calls and spending within a period of time
 
-Work and proof are both open. Order and prerequisites are under [Dependencies](#dependencies). [Specification](../spec.md) · [Plan](../plan.md) · [Contracts](../contracts/README.md) · [Data](../data-model.md) · [Proof](../quickstart.md)
+Work and proof are done. The [delivery record](../../../docs/reference/windowed-limits-delivery.md) holds the results. Order and prerequisites are under [Dependencies](#dependencies). [Specification](../spec.md) · [Plan](../plan.md) · [Contracts](../contracts/README.md) · [Data](../data-model.md) · [Proof](../quickstart.md)
 
 ## Group 1 · Values of the planning base
 
