@@ -586,6 +586,12 @@ fn hf207_choice_counts_the_period_of_every_chain() {
     assert_ne!(charged[0], charged[1]);
     let third = Ask::new("third", &chains).send(&mut site.plain(), &|| EARLY);
     assert!(matches!(&third, Ok(Authorization::Denied(_))), "{third:?}");
+    // The period alone refused it: the same request is permitted once the hour is over.
+    let later = Ask::new("later", &chains).send(&mut site.plain(), &|| EARLY + 3_601);
+    assert!(
+        matches!(&later, Ok(Authorization::Permitted(_))),
+        "{later:?}"
+    );
 }
 
 /// A writer of the file can make a record of a chain that its commitment does not offer. The check
