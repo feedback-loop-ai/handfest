@@ -160,6 +160,7 @@ Nothing checks these, and the suite does not show that a server keeps them.
 * Never tell a caller why or when its wait ended, or that an event was withheld.
 * Set the bound on all open registrations well above what your callers use together, or give tenants wait gates of their own.
 * Refuse a list that asks for references alone.
+* Draw message IDs unpredictably. A number that counts, or one that holds the time of arrival, shows a caller which messages it does not get, and when they came.
 * Bound the notices that wait for their time.
 * Outside a test, draw the blinding values and the cursor key unpredictably.
 * Keep the [duties to the gates](../guides/embedding-facts.md).
@@ -167,7 +168,7 @@ Nothing checks these, and the suite does not show that a server keeps them.
 ## Limits
 
 * **Response time and its variation are not hidden.** The time of a list grows with the number of messages in the folder, hidden ones included.
-* A caller learns its own message IDs, and from a cursor the mailbox ID.
+* A caller learns its own message IDs, and from a cursor the mailbox ID. The gates do not see what an ID gives away: where IDs count, a gap between two rows shows that there is a message in between.
 * A folder with more than 1,000 candidates refuses the list, which shows that there are that many.
 * A wait that ended frees its place among the caller's registrations before the caller is told. A caller at the highest number could notice this by registering again, and learn that something ended it, an event after a used-up limit among the causes.
 * **The bound on all open registrations is shared by all callers.** Near it, a caller whose registration is refused, and later accepted, can learn that someone else waited and that this wait ended, in another mailbox or tenant too. A bound for each tenant is not something that the wait gate has.

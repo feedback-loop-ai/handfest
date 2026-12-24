@@ -58,10 +58,10 @@ The search takes every window of six bytes of a marker, or the whole marker wher
 | Group | Chains |
 | --- | --- |
 | Roots | `alpha-root` by owner A and `bravo-root` by owner B, each `ALLOW mail.*` on its mailbox's folders and messages, one hop, to an assistant |
-| Parts | children of `alpha-root` for code, for headers and for body; code with `mail.message.search` and `mail.ref.read` on the inbox; headers with the same two |
+| Parts | children of `alpha-root` for code, for headers and for body; code with `mail.message.search` and `mail.ref.read` on the inbox; headers and body with the same two |
 | Conditions | a code child and a code-list child with `WHERE message.from.domain == "example.org" AND message.auth.dmarc == "pass"` |
-| Denials | a root by a key that owns nothing; a root by owner B over `m-alpha`; a narrow root with a child that widens it and the same child without the widening; a grant that writes `mailbox/pilot@example.org/*`; one that writes `mailbox/M-ALPHA/*` |
-| Ends | a child whose proof window ends 30 seconds after the start; a child with `LIMIT 1 call`; one with `LIMIT 2 calls`; a revocation of `alpha-root` in effect at the start, and one of it in effect 30 seconds later |
+| Denials | a root by a key that owns nothing; a root by owner B over `m-alpha`; a narrow root with a child that widens it, one that widens it to lists, and the same child without the widening; a grant that writes `mailbox/pilot@example.org/*`; one that writes `mailbox/M-ALPHA/*` |
+| Ends | a child whose proof window ends 30 seconds after the start, and a list child with the same window; a child with `LIMIT 1 call`, and a list child with the same limit; one with `LIMIT 2 calls`; a revocation of `alpha-root` in effect at the start, and one of it in effect 30 seconds later |
 
 **Every published grant and revocation verifies.** `deny.envelope` presents a published chain with a changed signature: its session names one of its grants in `damaged`, and the server under test replaces the last character of that envelope's `signature_hex` by `0`, or by `1` where it is `0`, before it takes the grant as presented. The control session presents the same chain unchanged. The loader and the publication test need no exception.
 

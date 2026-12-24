@@ -203,6 +203,23 @@ fn an_unknown_member_or_operation_is_refused_at_every_level_of_rest() {
 }
 
 #[test]
+fn an_optional_member_written_as_null_counts_as_left_out() {
+    let place = r#""address":"pilot@example.org","folder":"inbox","#;
+    let both = |optional: &str| {
+        let members = format!(r#""fields":["code"],"limit":2{optional}}}"#);
+        let rest = post(&format!("{FOLDER}/list"), &format!("{{{members}"));
+        let mcp = call("mail_list", &format!("{{{place}{members}"));
+        (Rest.parse(&rest).1, Mcp.parse(&mcp).1)
+    };
+    let (rest, mcp) = both("");
+    assert!(rest.is_some());
+    assert_eq!(rest, mcp);
+    for optional in [r#","term":null"#, r#","cursor":null"#] {
+        assert_eq!(both(optional), (rest.clone(), mcp.clone()), "{optional}");
+    }
+}
+
+#[test]
 fn an_unknown_member_or_operation_is_refused_at_every_level_of_mcp() {
     let good = mcp_read("inbox", "some-message");
     let some_message = Some(read("inbox", "some-message"));

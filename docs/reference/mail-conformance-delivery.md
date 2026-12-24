@@ -255,6 +255,8 @@ Six independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd
 | **No list and no search was asked under authority that had ended or was never held**, so a server whose lists read a stopped clock passed | Every such denial, and the two grants that name the mailbox in another way, now also ask for a list, a search, a wait and a subscription, beside a permitted list. `deny.calls` adds the list and the search only: the wait gate accepts a registration under a used-up call limit and refuses its events. The set of keys and grants is new again, with three more grants for lists: one with a window, one with a limit of one call and a widened child |
 | No page said what happens to a wait on a folder that no mailbox has | The format page, and `wait.unknown-folder` |
 | The fixture listed the words of the parts twice | `Part::named` is their one home |
+| No page said that a message ID must show neither a count nor the time of arrival. A server that numbers its messages shows a caller of codes the gap where a hidden one lies | A duty and a limit in the suite page, and a sentence in the security model. The published IDs are random |
+| Two rules of the wire were in the adapters and in no page: a word written as an object, and an optional member written as `null` | The format page, and a test of the second in `adapters.rs` |
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
