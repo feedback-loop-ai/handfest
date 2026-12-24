@@ -99,7 +99,9 @@ The ledger compares the receipts it reads with its counters. A request fails wit
 * a permit lacks the amount for a limited sum;
 * a receipt that must be read cannot be decoded.
 
-With several candidate chains, a full or unknown window skips its chain, and a contradiction in the history of any candidate refuses the whole request.
+The same error comes when the amounts inside the period have no exact decimal sum, although the history is sound. This takes amounts that use up all decimal places beside very large ones, such as 28 places beside 20 billion. The request can succeed later, when one of them has left the period.
+
+With several candidate chains, a full or unknown window skips its chain, and one of these errors in the history of any candidate refuses the whole request.
 
 ## What a receipt shows
 

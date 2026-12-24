@@ -150,7 +150,7 @@ Independently of this rule, every permit charges every mandate of its chain, and
 
 Limits are judged in today's order: hops from the root, and within a mandate the canonical order of its lines. The first failure is reported. When a lifetime and a window limit of one mandate both fail, the lifetime limit is reported.
 
-**The request fails with a typed error**, with nothing decided, recorded or charged, when the ledger history of a windowed mandate that no carried call counter names contradicts itself: the permits that charge a windowed mandate do not number its stored call count, their amounts for a windowed sum do not add up to its stored total, one of them lacks the charge for a windowed sum of that mandate, or a receipt that must be read cannot be decoded. Every existing error of a decision stays an error.
+**The request fails with a typed error**, with nothing decided, recorded or charged, when the ledger history of a windowed mandate that no carried call counter names contradicts itself: the permits that charge a windowed mandate do not number its stored call count, their amounts for a windowed sum do not add up to its stored total, one of them lacks the charge for a windowed sum of that mandate, or a receipt that must be read cannot be decoded. Every existing error of a decision stays an error. The same error is given when the amounts inside the period have no exact decimal sum; the overflow in the table above is that of the judged amount and of the stored total.
 
 **Text and chains** are refused for the spellings under [Signed text](#signed-text), and a child that [widens](#delegation-rule) its parent is refused wherever a widening child is refused today.
 
