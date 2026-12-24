@@ -1,0 +1,216 @@
+# Mail conformance suite delivery record
+
+HF-209 publishes a [suite of cases](mail-conformance.md) for reads, lists, searches and waits on mail under a proposed profile, and [what it covers of four Swarmail issues](mail-conformance-mapping.md). This record holds what was observed, what is assumed, what stays unproved, what an operator still has to decide and what other stories must recheck.
+
+**No Swarmail build was run or contacted, and nobody there has agreed the profile.** Everything below was seen on two local adapters over one synthetic server in memory.
+
+| Revision | Full SHA |
+| --- | --- |
+| Planning base | `1aa0cb7d273bb5d7e416e6f4efdb95a5c234e435` |
+| Pages, and most guard trials | `e852c95ae1a210c5674fb0dbbd7de51c6804b799` |
+| Last change to code, cases and tests, and coverage | `28a1c10c34f416fb14e5f5fe2a94ffad494778b9` |
+
+Every result was observed on 24 December 2026 by the implementer, with synthetic messages, disposable keys and no network. Later commits of this story change this record, the document check and the completion marks only.
+
+## Result
+
+The tests are in `crates/handfest-pep/tests/mail_conformance`.
+
+| Criterion | Outcome | Shown by |
+| --- | --- | --- |
+| SC-001 | Met | `every_case_runs_on_both_adapters_and_they_agree`, `an_adapter_that_drops_adds_alters_or_answers_fails`, `a_difference_between_the_adapters_is_named` |
+| SC-002 | Met | `each_part_and_each_denial_has_its_record`, `an_adapter_source_names_only_closed_types`, `a_failing_ledger_gives_one_fixed_reply_and_no_data` |
+| SC-003 | Met | `no_case_shows_a_hidden_value`, `paired_worlds_give_equal_bytes_and_no_marker`, `an_order_by_a_hidden_value_would_show_in_the_paired_worlds` |
+| SC-004 | Met | `a_code_reader_cannot_tell_no_code_from_no_message` |
+| SC-005 | Met | `accepted_spellings_decide_once_and_others_never` and the unit tests of `identity.rs` |
+| SC-006 | Met | `each_fact_fault_is_named_on_read_list_and_wait`, `a_claim_changes_nothing` |
+| SC-007 | Met | `each_row_of_waits_and_pushes`, `a_push_is_written_inside_its_use`, `a_notice_never_comes_early` |
+| SC-008 | Met | `a_skipped_unsupported_missing_or_unversioned_case_fails`, `a_table_that_breaks_a_rule_is_not_read` |
+| SC-009 | Met | `published_files_stand_alone`, `each_value_has_a_marker_that_no_other_value_holds`, `a_new_set_of_keys_passes_the_same_table` |
+| SC-010 | Met | `scripts/check-hf209-documents.py`, also with `--self-test` |
+| SC-011 | **Met but for lint** | Lint fails on one function that this story did not write: see [below](#lint-fails-outside-this-story) |
+| SC-012 | Met | [Guard trials](#guard-trials) and [failures outside this story](#a-test-outside-this-story-that-failed) |
+
+The table holds 105 cases with 581 steps, and each ran on both adapters.
+
+## Gates
+
+| Command | Revision | Exit | Result |
+| --- | --- | ---: | --- |
+| `cargo fmt --all -- --check` | `28a1c10c` | 0 | |
+| `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings` | `28a1c10c` | **101** | One error, outside this story |
+| The same with `--all-features` | `28a1c10c` | **101** | The same one error |
+| `cargo test --workspace --locked --offline` | The tree just before `e852c95a` | 0 | 2,759 tests passed |
+| `cargo test --workspace --all-features --locked --offline --no-fail-fast` | `e852c95a` | **101** | One test failed, outside this story |
+| `cargo test --offline --locked --all-features -p handfest-approver --lib` | `28a1c10c` | 0 | 190 passed |
+| `cargo test --offline --locked --all-features -p handfest-pep` | `28a1c10c` | 0 | 409 passed |
+| `cargo test --offline --locked -p handfest-pep` | `28a1c10c` | 0 | 409 passed |
+| `cargo run --offline --locked -p handfest-pep --example mail_conformance` | `28a1c10c` | 0 | 211 lines: one for each case and adapter, and a total |
+| `python3 -B scripts/check-hf209-documents.py`, also with `--self-test` | This record's commit | 0 | |
+| Each other `scripts/check-hf2*-documents.py`, unchanged | `28a1c10c` | 0 | |
+
+**The whole workspace was not tested again after `e852c95a`.** Between that revision and `28a1c10c` only `cases.json` and test files of this suite changed.
+
+### Lint fails outside this story
+
+```text
+error: this function has too many lines (104/100)
+   --> crates/handfest-core/tests/list_judgment_tests.rs:920:1
+920 | fn hf206_a_page_is_held_to_limits_over_a_period() {
+```
+
+The file and `clippy.toml` are the same blobs as at the planning base, and clippy fails there with the same error. The function came in with `1aa0cb7d`, the merge into HF-204, which owns it. This story may not edit an existing test, so the error stands until HF-204 splits the function. With `--keep-going` clippy checked every other target and reported nothing else.
+
+### A test outside this story that failed
+
+`tmux::attempt_tests::tmux_caller_returns_by_cutoff_with_held_owner` in `handfest-approver` failed in the workspace run with all features, at `crates/handfest-approver/src/tmux_attempt_tests.rs:870:9`, with `evaluate: 597.723662ms`. That run shared the machine with three guard trials and the coverage run. The test holds a deadline. It passed in the run of its crate listed above. This story changes no approver file. The deadline tests of the approver belong to HF-103.
+
+### What stayed the same
+
+The diff command of the story's quickstart prints nothing and exits 0 against the planning base. It covers library sources, manifests, the lock file, `deny.toml`, `clippy.toml`, existing tests, definitions and examples. No test, assertion or timeout was removed, relaxed, ignored, serialized or retried. No file of the example or of its tests names a socket type, which `no_file_names_a_socket` checks.
+
+## Coverage
+
+Measured at `28a1c10c` with `cargo +nightly-2026-10-22 llvm-cov --branch` over all targets of `handfest-pep` and a run of the example, once with default and once with all features. Both gave the same numbers: **1,796 of 1,804 lines and 177 of 180 branch arms** of the code this story adds. All 13 code files of the example hold a function body and have a record. None holds declarations only.
+
+| File | Lines | Branch arms |
+| --- | ---: | ---: |
+| `client.rs` | 189 of 190 | 12 of 12 |
+| `closed.rs` | 31 of 31 | 2 of 2 |
+| `events.rs` | 126 of 128 | 7 of 8 |
+| `fixtures.rs` | 77 of 77 | 4 of 4 |
+| `generate.rs` | 153 of 153 | 2 of 2 |
+| `identity.rs` | 62 of 62 | 28 of 28 |
+| `main.rs` | 23 of 26 | 0 of 2 |
+| `mcp.rs` | 58 of 58 | 8 of 8 |
+| `rest.rs` | 61 of 61 | 4 of 4 |
+| `runner.rs` | 475 of 476 | 74 of 74 |
+| `server.rs` | 260 of 261 | 10 of 10 |
+| `store.rs` | 176 of 176 | 10 of 10 |
+| `table.rs` | 105 of 105 | 16 of 16 |
+
+| Not reached | Why |
+| --- | --- |
+| `main.rs:41`, 42 and 45, and both arms of 41 | Argument handling. The measured run gives no argument. A test calls the generator itself |
+| `events.rs:212` (one arm) and 215 | An ending of a registration that the server does not hold. The server enters each one before the wait gate can report its end |
+| `events.rs:230` | An ending that the ledger could not record. It needs a ledger that can be read and not written, and the suite's fault fails both |
+| `client.rs:266` | The change "unknown operation" is handled before this match, which must still name it |
+| `server.rs:109` | The error path of a call that sets up the gates from files that were already checked |
+| `runner.rs:400` | An input or output error of the run's own temporary ledger file |
+
+## Guard trials
+
+Each trial removed one guard on a clone of the revision outside this checkout, with a target directory of its own. Every changed copy compiled, and `cargo test --offline --locked -p handfest-pep --test mail_conformance` exited 101. One copy served several trials, one after another, with its source restored between them. All copies and their target directories were deleted.
+
+40 trials ran. The location is that of the first listed failure.
+
+| Guard removed, in file | Edit | Revision | Failing test | Failing assertion |
+| --- | --- | --- | --- | --- |
+| REST page without `next`, `rest.rs` | `let body = serde_json::to_string(reply)` becomes `let reply = &match reply { Reply::Page { rows, .. } => Reply::Page { rows: rows.clone(), next: None }, othe...` | `e852c95a` | `a_difference_between_the_adapters_is_named`, 7 more | `adapters.rs:427:57` |
+| Policy rule of one mailbox widened to `mailbox/*`, `suite/policy.json` | `"resource_kind": "message", "resource_pattern": "mailbox/m-bravo/*"` becomes `"resource_kind": "message", "resource_pattern": "mailbox/*"` | `e852c95a` | `a_failing_ledger_gives_one_fixed_reply_and_no_data`, 17 more | `main.rs:108:23` |
+| An adapter imports the store, `mcp.rs` | `use crate::closed::{` becomes `use crate::store::Store; use crate::closed::{` | `e852c95a` | `an_adapter_source_names_only_closed_types` | `adapters.rs:44:9` |
+| A term matches the body for every caller, `store.rs` | `values.iter().any(\|(_, value)\| value.contains(term))` becomes `values.iter().any(\|(_, value)\| value.contains(term)) \|\| self.rows.iter().any(\|(_, stored)\| stored.message.b...` | `e852c95a` | `no_case_shows_a_hidden_value`, 4 more | `main.rs:108:23` |
+| A message without the part is offered, `events.rs` | `&& store.carries(resource_id, registration.part)` becomes `&& (store.carries(resource_id, registration.part) \|\| true)` | `28a1c10c` | `a_code_reader_cannot_tell_no_code_from_no_message`, 6 more | `main.rs:108:23` |
+| A list is ordered by the subject, `store.rs` | `reference.to_string()` becomes `let row = self.rows.iter().find(\|(id, _)\| last_part(id) == reference); row.map_or_else(String::new, \|(_, st...` | `e852c95a` | `a_difference_between_the_adapters_is_named`, 8 more | `adapters.rs:427:57` |
+| A code is served with the subject after it, `store.rs` | `Part::Code => self.code().map(str::to_string),` becomes `Part::Code => self.code().map(\|code\| format!("{code}{}", self.subject)),` | `e852c95a` | `a_failing_ledger_gives_one_fixed_reply_and_no_data`, 16 more | `main.rs:108:23` |
+| No check of the form of a code, `store.rs` | `is_code.then_some(code)` becomes `(is_code \|\| true).then_some(code)` | `e852c95a` | `a_difference_between_the_adapters_is_named`, 11 more | `adapters.rs:427:57` |
+| A code of 3 characters is served, `store.rs` | `(4..=12)` becomes `(3..=12)` | `e852c95a` | `a_difference_between_the_adapters_is_named`, 8 more | `adapters.rs:427:57` |
+| A code of 13 characters is served, `store.rs` | `(4..=12)` becomes `(4..=13)` | `e852c95a` | `a_difference_between_the_adapters_is_named`, 7 more | `adapters.rs:427:57` |
+| The local part is lowered, `identity.rs` | `let (local, domain) = text.split_once('@')?;` becomes `let text = &text.to_ascii_lowercase(); let (local, domain) = text.split_once('@')?;` | `e852c95a` | `no_case_shows_a_hidden_value`, 4 more | `main.rs:108:23` |
+| The domain is not lowered, `identity.rs` | `domain.to_ascii_lowercase()` becomes `domain` | `e852c95a` | `no_case_shows_a_hidden_value`, 5 more | `main.rs:108:23` |
+| An alias is followed, `identity.rs` | `let found = self.0.get(address)?;` becomes `let address = if address == "helpdesk@example.org" { "pilot@example.org" } else { address }; let found = se...` | `e852c95a` | `no_case_shows_a_hidden_value`, 4 more | `main.rs:108:23` |
+| No check of a repeated address, `identity.rs` | `if known.is_some() {` becomes `if false && known.is_some() {` | `e852c95a` | `no_case_shows_a_hidden_value`, 4 more | `main.rs:108:23` |
+| `/` allowed in an ID, `identity.rs` | `b'0'..=b'9' \| b'-')) }` becomes `b'0'..=b'9' \| b'-' \| b'/')) }` | `e852c95a` | `a_slash_is_refused_by_both_transports`, 5 more | `adapters.rs:137:13` |
+| `*` allowed in an ID, `identity.rs` | `b'0'..=b'9' \| b'-')) }` becomes `b'0'..=b'9' \| b'-' \| b'*')) }` | `e852c95a` | `no_case_shows_a_hidden_value`, 5 more | `main.rs:108:23` |
+| A missing fact is answered with its value, `store.rs` | `Some(Fault::Missing) => Ok(()),` becomes `Some(Fault::Missing) => facts.insert_verified(field, observation),` | `e852c95a` | `no_case_shows_a_hidden_value`, 3 more | `main.rs:108:23` |
+| Unknown members accepted in the REST body, `rest.rs` | `#[serde(deny_unknown_fields)] struct ListBody` becomes `struct ListBody` | `e852c95a` | `an_unknown_member_or_operation_is_refused_at_every_level_of_rest`, 4 more | `adapters.rs:198:9` |
+| Unknown members accepted in the MCP arguments, `mcp.rs` | `#[serde(deny_unknown_fields)] struct ListArguments` becomes `struct ListArguments` | `e852c95a` | `no_case_shows_a_hidden_value`, 3 more | `main.rs:108:23` |
+| An unknown tool is taken as `mail_list`, `mcp.rs` | `rename = "mail_list"` becomes `rename = "mail_list", alias = "mail_purge"` | `e852c95a` | `no_case_shows_a_hidden_value`, 2 more | `main.rs:108:23` |
+| An array is taken for an object, `closed.rs` | `deserializer.deserialize_map(Members(PhantomData))` becomes `let _ = Members::<T>(PhantomData); T::deserialize(deserializer).map(Object)` | `e852c95a` | `an_unknown_member_or_operation_is_refused_at_every_level_of_mcp`, 4 more | `adapters.rs:239:9` |
+| The notice is sent when the ending is found, `events.rs` | `wall.max(monotonic.saturating_sub(self.opened.1)) >= lifetime` becomes `self.ended \|\| wall.max(monotonic.saturating_sub(self.opened.1)) >= lifetime` | `e852c95a` | `a_difference_between_the_adapters_is_named`, 5 more | `adapters.rs:427:57` |
+| A negative clock counts as over every bound, `events.rs` | `wall.unwrap_or(0)` becomes `wall.unwrap_or(u64::MAX)` | `e852c95a` | `no_case_shows_a_hidden_value`, 3 more | `main.rs:108:23` |
+| A push is written after `deliver` returns, `events.rs` | `let push = \|view` becomes `let mut late = None; let push = \|view`; `outlet.send(handle, channel, &reply); Ok` becomes `late = Some(reply); Ok`; `self.waits.deliver(id, event, open, push);` becomes `self.waits.deliver(id, event, open, push); if let Some(reply) = late { outlet.send(handle, channel, &reply); }` | `e852c95a` | `a_push_is_written_inside_its_use` | `waits.rs:64:9` |
+| Pushes held until every registration was offered the event, `events.rs` | `for (handle, id, part, channel) in` becomes `let mut held = Vec::new(); for (handle, id, part, channel) in`; `outlet.send(handle, channel, &reply); Ok` becomes `held.push((handle, channel, reply)); Ok`; `Outcome::LedgerUnknown(_) => notes.ledger_faults += 1, } }` becomes `Outcome::LedgerUnknown(_) => notes.ledger_faults += 1, } } for (handle, channel, reply) in held { outlet.se...` | `e852c95a` | `no_case_shows_a_hidden_value`, 4 more | `main.rs:108:23` |
+| No count of the steps, `runner.rs` | `if run.steps.len() != case.steps.len() {` becomes `if false && run.steps.len() != case.steps.len() {` | `28a1c10c` | `a_skipped_unsupported_missing_or_unversioned_case_fails` | `runner.rs:117:9` |
+| The signature of a revocation is not required, `fixtures.rs` | `let verified = verify_revocation(revocation); let verified = verified.map_err(\|_\| FixtureError::Signature(n...` becomes `let Ok(verified) = verify_revocation(revocation) else { continue };` | `e852c95a` | `fixtures_that_do_not_hold_together_are_not_used` | `runner.rs:341:5` |
+| One name dropped from `keys.json`, `suite/keys.json` | Drop the entry `stranger` | `e852c95a` | `a_failing_ledger_gives_one_fixed_reply_and_no_data`, 20 more | `main.rs:68:88` |
+| A failed ledger is answered with the refusal, `server.rs` | `Reply::Unavailable` becomes `Reply::Refused` | `e852c95a` | `a_failing_ledger_gives_one_fixed_reply_and_no_data`, 3 more | `main.rs:108:23` |
+| A file names a socket, `store.rs` | `use std::fmt;` becomes `use std::fmt; use std::net::TcpStream;` | `e852c95a` | `no_file_names_a_socket` | `adapters.rs:78:9` |
+| Replies are not compared, `runner.rs` | `!= sent.written {` becomes `!= sent.written && false {` | `e852c95a` | `an_adapter_that_drops_adds_alters_or_answers_fails`, 1 more | `adapters.rs:304:18` |
+| Receipts of the adapters are not compared, `runner.rs` | `(one.receipts != other.receipts,` becomes `(false,` | `e852c95a` | `a_difference_between_the_adapters_is_named` | `adapters.rs:430:13` |
+| Receipts are not compared with the table, `runner.rs` | `if !is_same { return Err("record");` becomes `if !is_same && false { return Err("record");` | `e852c95a` | `every_expectation_is_compared` | `runner.rs:97:18` |
+| A slash is accepted in the table, `table.rs` | `if text.contains(['/', '?']) {` becomes `if false && text.contains(['/', '?']) {` | `e852c95a` | `a_table_that_breaks_a_rule_is_not_read` | `runner.rs:262:22` |
+| A failed revocation goes unnoticed, `runner.rs` | `if !recorded {` becomes `if false && !recorded {` | `e852c95a` | `a_table_that_names_nothing_stops_the_run` | `runner.rs:387:9` |
+| The definition lets a fact age for 31 seconds, `suite/mail-access-v1.json` | `"max_age_seconds": 30` becomes `"max_age_seconds": 31` | `e852c95a` | `a_failing_ledger_gives_one_fixed_reply_and_no_data`, 22 more | `main.rs:68:88` |
+| One value holds the marker of another, `suite/mailboxes.json` | Give one subject the marker of its text | `28a1c10c` | `each_value_has_a_marker_that_no_other_value_holds`, 1 more | `published.rs:302:5` |
+| Two hidden subjects in the other order, `suite/mailboxes.json` | Exchange two subjects of the second paired world | `e852c95a` | `an_order_by_a_hidden_value_would_show_in_the_paired_worlds`, 1 more | `published.rs:327:13` |
+| The text of a failure changes, `store.rs` | `a message ID is used twice` becomes `a message is used twice` | `28a1c10c` | `each_failure_says_what_and_where` | `runner.rs:537:5` |
+| The generator signs other terms, `generate.rs` | `LIMIT 1 call"` becomes `LIMIT 2 calls"` | `e852c95a` | `a_new_set_of_keys_passes_the_same_table` | `published.rs:346:5` |
+
+Where the plan's guard could not be removed on its own, the nearest edit that compiles was taken:
+
+* "An adapter reaches the store" is an unused import. Handing an adapter a gate would need a new signature through the whole core.
+* "Pushes held until every registration was offered the event" and "A push is written after `deliver` returns" move the write and leave the gate alone.
+* **The server's own filter on the watched folder has no trial.** The wait gate also refuses an event outside the watched resource without a record, so removing the filter changes nothing that can be seen.
+
+The first trial of "One value holds the marker of another" failed the version pin alone. The marker test was made stricter in `28a1c10c`, and the trial was run again there.
+
+## Assumptions
+
+* The issues are those of a local copy read on 24 December 2026. They may have changed since.
+* A server states its facts, its callers and their tenants truthfully. Handfest cannot check that.
+* A mailbox ID is never used again for another mailbox.
+
+## What stays unproved
+
+* Everything about a real mail server, and the ten questions at the end of the [mapping](mail-conformance-mapping.md#checks-that-only-a-swarmail-build-can-answer).
+* **Any delay that the buffering of a real transport adds after a push was written inside its use.** Here a write is an entry in memory.
+* Response times and other side channels. They are not hidden and not measured.
+* Restarts, several hosts, real clocks and folders with more than 1,000 messages.
+* That a server in another language can pass. No such runner exists.
+
+## Decisions left to an operator
+
+These choices change what an embedder or its callers see. The safer one was taken each time. None is an operator's approval.
+
+| Choice | Taken | Alternative |
+| --- | --- | --- |
+| Profile | A new `mail.access.v1`. The three earlier mail definitions stay as they are | Extend one of them, which changes its digest |
+| Order of a list | By opaque reference, under `mail.ref.read` | By date, newest first, which shows a code reader when mail arrived. By code, after which a headers reader could not list. One list gate for each field |
+| Reason of a refusal | In the operator's record alone | Return it, which helps an agent ask for the right grant and tells it that a message exists |
+| Message without a code | Same reply and record as no message, uncharged | A charged "no such part", which shows that the message exists |
+| Name of a mailbox | The server's own ID | The address, which signers read more easily and which passes old grants to its next holder |
+| Spelling of an address | The domain's case is lowered, and all else is refused | Lower the local part, follow an alias with one target, or cut a subaddress |
+| Code inside a subject or text | Shown with that part | Cut it out, which changes what those grants show |
+| Message without the watched part | Not offered to the wait gate | Offer it, which charges a call that the caller cannot explain |
+| Notice that a wait ended | When the registration's lifetime has passed | At the tick that finds the ending, which wakes a revoked caller sooner and can show an arrival |
+| Pending notices | Not counted against a caller's registrations | Count them, which uses less memory and closes one channel |
+| Transports | In memory | Loopback sockets, which add timing to every test |
+
+Two decisions are outside this repository: whether the Swarmail project accepts the profile, and whether a pilot is run.
+
+## Sentences that this story touched
+
+| Place | Treatment |
+| --- | --- |
+| [Status](../status.md), opening paragraph | Names the suite. A new row stands beside the others |
+| [Guide index](../guides/README.md) and [security model](../security-model.md), section 4 | One new entry each. Nothing replaced |
+| [Product brief](../product-brief.md), v0.2 milestone row for HF-209: both adapters "return the expected denial reason" | Stale, not edited. Here the reason is in the operator's record alone |
+| Product brief, HF-209 story row, "Proposed" | Stale, not edited |
+| Product brief, open question "What contract does an embedded resource server get?", which names HF-209 | Stale, not edited |
+| Product brief, "Swarmail pilot": "None yet. HF-209 proposes the fixtures." | Not edited. There is still no pilot |
+
+The search was repeated over the README, the architecture pages, the guides, the status page, the security model and the product brief for the story, conformance, adapters, transports, fixtures, examples and the mail definitions. It found no other place. The [P-256 review packet](p256-review-packet.md) lists no file of this story. The product brief and the packet are refreshed once, before the release rehearsal.
+
+## Rechecks with other stories
+
+| Story | What to recheck |
+| --- | --- |
+| HF-210 | Status (opening paragraph and matrix), guide index and security model section 4: keep both entries. It takes its own definition and never edits `mail-access-v1.json`. The mapping row for exact drafts may gain a reference |
+| HF-103 | The same three documents, and `tests/mail_conformance` under its changes. The failed deadline test above is its own |
+| HF-204 | The function that fails lint. The texts of `RowCause`, `ListGate` and `ListView`, which the case table states exactly |
+| HF-207 | The same texts and any quoted wording on the landed tree |
+
+On a tree that holds HF-210 or HF-103 too, repeat the search over [ARCHITECTURE.md](../../ARCHITECTURE.md), the [embedding guide](../guides/embedding-facts.md) and the [domain profile guide](../guides/domain-profiles.md). There, read the diff command against that tree's own base.
+
+No gate behaved otherwise than the plan states, and no security gap was found. No finding of medium or higher severity is known to be open in this story's files.
