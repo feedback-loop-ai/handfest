@@ -8,7 +8,9 @@
 #[path = "common/list_gate.rs"]
 mod list_gate;
 
+use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Mutex;
 
 use handfest_core::ast::Scalar;
 use handfest_core::gate::{
@@ -21,10 +23,10 @@ use handfest_ledger::{
     ListScreening, Recorded, ResourceCall, ResourceLedger, Screening, UnverifiedCall, WitnessError,
     WitnessPolicy, WitnessProof,
 };
-use handfest_pep::ListRequest;
+use handfest_pep::{Clock, ListRequest};
 use list_gate::{
     caller, dec, list, names, permitted, policy_text, refused, search, stranger, FileLedger, Mail,
-    Mailbox, Said, Server, ALL, CODE, DATE, NOW,
+    Mailbox, Said, Server, Ticks, ALL, CODE, DATE, NOW,
 };
 
 const RELEASED: &str = "WHERE message.released == true";
@@ -555,4 +557,54 @@ fn cursors_visit_every_visible_row_once_and_serve_no_other_call() {
         ListCause::Gate(RefusalCause::Revoked(_))
     ));
     assert_eq!(server.take_log(), [""; 0]);
+}
+
+/// A clock that runs `probe` at each reading. The last one is inside the transaction that commits.
+struct Probing<'a> {
+    clock: Ticks,
+    probe: &'a dyn Fn(),
+}
+
+impl Clock for Probing<'_> {
+    fn now_unix(&self) -> i64 {
+        (self.probe)();
+        self.clock.now_unix()
+    }
+}
+
+#[test]
+fn the_view_holds_the_rows_from_the_opening_through_the_commit_until_the_call_ends() {
+    let mut server = server(&format!("{RELEASED}\nLIMIT 1 call"), numbered(2));
+    let (rows, free) = (Mutex::new(()), RefCell::new(Vec::new()));
+    let probe = || free.borrow_mut().push(rows.try_lock().is_ok());
+    let clock = Probing {
+        clock: server.clock.clone(),
+        probe: &probe,
+    };
+    let mut gate = server.gate_with(server.ledger(), clock);
+    let (chain, caller, request) = (server.chain(), caller(), list(&["code"]));
+    let mut run = |server: &Server| {
+        let outcome = gate.list(server.call(&chain, &caller, &request), |_| {
+            let mut view = server.view();
+            // The view owns the lock, so the rows are free again only once it is dropped.
+            let lock = rows.lock().unwrap();
+            view.hook = Some(("no step", Box::new(move || drop(lock))));
+            Ok(view)
+        });
+        probe();
+        (outcome.unwrap(), free.take())
+    };
+    // The screen, one reading for each row, the commit, and after the call.
+    let held = [true, false, false, false, true];
+    let (outcome, seen) = run(&server);
+    assert_eq!(names(&permitted(outcome).0), ["00", "01"]);
+    assert_eq!(seen, held);
+    let (outcome, seen) = run(&server);
+    assert_eq!(refused(outcome).0.reason, "profile_calls_exhausted");
+    assert_eq!(seen, held);
+    // A fault of the source is committed without a reading for a row.
+    server.mails = vec![Mail::new("a", "1"); 1_001];
+    let (outcome, seen) = run(&server);
+    assert_eq!(refused(outcome).0.reason, "too_many_candidates");
+    assert_eq!(seen, [true, false, true]);
 }

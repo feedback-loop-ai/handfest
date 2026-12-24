@@ -454,13 +454,21 @@ impl Server {
     where
         L: ListLedger + ResourceLedger,
     {
+        self.gate_with(ledger, self.clock.clone())
+    }
+
+    pub(crate) fn gate_with<L, C>(&self, ledger: L, clock: C) -> ListGate<L, C>
+    where
+        L: ListLedger + ResourceLedger,
+        C: Clock,
+    {
         let gate = ListGate::new(
             self.binding(),
             &self.reference(),
             self.definition.as_bytes(),
             self.description.clone(),
             ledger,
-            self.clock.clone(),
+            clock,
             CursorKey::new(self.cursor_key),
         );
         gate.unwrap()

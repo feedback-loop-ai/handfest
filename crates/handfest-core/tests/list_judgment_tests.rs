@@ -1281,3 +1281,48 @@ fn a_search_returns_only_visible_rows_that_match() {
     assert_eq!(names(&search("code-")), ["b"]);
     assert!(search("code-").next.is_some());
 }
+
+/// A policy with one rule for each action on a message, and none for the list action there.
+fn policy_by_action(rules: &[(&str, &str)]) -> String {
+    let every = policy_text(1, "box/*");
+    let (head, message) = every.split_at(every.rfind(r#"{"resource_kind""#).unwrap());
+    let message = message.strip_suffix("]}").unwrap();
+    let rules = rules.iter().map(|(asked, rows)| {
+        let rule = message.replace("mail.*", asked);
+        rule.replace("box/*", rows)
+    });
+    format!("{head}{}]}}", rules.collect::<Vec<_>>().join(", "))
+}
+
+/// The policy is asked about a row for the action of each field that the call reads, the order
+/// field's included, and for no other.
+#[test]
+fn the_policy_admits_a_row_for_every_field_action_and_not_for_one_of_them() {
+    let names = ["abc", "ab", "bc", "ac", "c"];
+    let mails = names.map(|name| Mail::new(name, "1"));
+    // Each letter in the name of a row stands for an action that the policy admits on it.
+    let rules = [
+        (CODE, "box/in/*a*"),
+        (BODY, "box/in/*b*"),
+        (DATE, "box/in/*c*"),
+    ];
+    let case = Listing::new(&[&conditioned(SIGNIN)], mails.into())
+        .changed(|case| case.policy = policy_by_action(&rules));
+    let calls: [(&[&str], &[&str]); 5] = [
+        (&["code"], &["abc", "ac"]),
+        (&["code", "date"], &["abc", "ac"]),
+        (&["code", "body"], &["abc"]),
+        (&["body", "code"], &["abc"]),
+        (&["body"], &["abc", "bc"]),
+    ];
+    for (fields, expected) in calls {
+        let case = case.clone().asking(fields);
+        assert_eq!(case.names(), expected, "{fields:?}");
+        agrees("a policy by action", &case, &[]);
+        let hidden = case.hidden();
+        assert_eq!(hidden.len(), names.len() - expected.len());
+        for (name, cause) in hidden {
+            assert_eq!(cause, RowCause::Policy, "{fields:?} {name}");
+        }
+    }
+}

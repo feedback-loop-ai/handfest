@@ -181,16 +181,23 @@ mod tests {
     use super::super::cursor::bound;
     use super::super::page::{drop_duplicates, select, ListRow};
     use super::super::row::{judge_candidate, Candidate, Preparation, RowValues};
-    use super::super::{CursorKey, ListDescription, ListField, ListScope, ListTerms};
+    use super::super::{
+        authorize_list, CursorKey, ListDescription, ListField, ListRuling, ListScope, ListTerms,
+        ResourceState,
+    };
     use super::*;
     use crate::ast::{KeyId, Scalar};
     use crate::cnl::parse_mandate;
-    use crate::gate::{VerifiedAnchorProof, VerifiedMandate};
+    use crate::gate::{
+        QuotaSnapshot, RevocationSnapshot, VerifiedAnchorProof, VerifiedMandate, CONTEXT_TIME,
+    };
     use crate::profile::{
         resolve_profiled_chain, ProfileDigest, ProfileObservation, ProfileRef, ProfileRegistry,
         Supplied,
     };
     use crate::receipt::codec::write_key;
+    use crate::receipt::evidence::{EvidenceRecorder, RevocationRole, RevocationSubject};
+    use crate::receipt::EvidenceState;
     use crate::trust::TrustPolicy;
     use crate::{ActorKind, AssuranceLevel};
     use alloc::format;
@@ -208,6 +215,7 @@ mod tests {
         "note": {"meaning": "Note", "id_scope": "box/*"},
         "shelf": {"meaning": "Shelf", "id_scope": "box/*"}},
       "facts": {
+        "context.time": {"meaning": "Gate time", "type": "timestamp", "unit": null, "producers": ["handfest.clock"]},
         "message.count": {"meaning": "One", "type": "decimal", "unit": "rows", "producers": ["store"]},
         "message.label": {"meaning": "Label", "type": "str", "unit": null, "producers": ["store"], "max_age_seconds": 300}}}"#;
     const NOW: i64 = 5_000;
@@ -216,6 +224,8 @@ mod tests {
     /// of it.
     struct Inputs {
         definition: String,
+        /// The conditions of the grant, or nothing.
+        conditions: &'static str,
         terms: ListTerms,
         folder: String,
         scope: ListScope,
@@ -273,6 +283,7 @@ mod tests {
     fn inputs() -> Inputs {
         Inputs {
             definition: DEFINITION.into(),
+            conditions: "",
             terms: ListTerms {
                 list_action: "mail.search".into(),
                 collection_kind: "folder".into(),
@@ -306,7 +317,7 @@ mod tests {
         let pin = ProfileRef::new("box.v1", ProfileDigest::sha256(body)).unwrap();
         let registry = ProfileRegistry::build(&[(pin.clone(), body)]).unwrap();
         let (owner, agent) = (key("1"), key("2"));
-        let grant = format!("HANDFEST v1\nPROFILE {pin}\nFROM org \"A\" (key: {owner})\nTO org \"B\" (key: {agent})\nDELEGATION max 1 hops\nALLOW mail.*\nON folder \"box/*\", message \"box/*\", note \"box/*\", shelf \"box/*\"\n");
+        let grant = format!("HANDFEST v1\nPROFILE {pin}\nFROM org \"A\" (key: {owner})\nTO org \"B\" (key: {agent})\nDELEGATION max 1 hops\nALLOW mail.*\nON folder \"box/*\", message \"box/*\", note \"box/*\", shelf \"box/*\"\n{}", inputs.conditions);
         let proof = VerifiedAnchorProof {
             anchor_id: "local-ed25519".into(),
             assurance: AssuranceLevel::LocalKey,
@@ -631,5 +642,56 @@ mod tests {
         };
         assert_eq!(with(["one", "two"]), with(["two", "one"]));
         assert_ne!(with(["one", "two"]), with(["one", "one"]));
+    }
+
+    /// Every entry of the evidence is written out here, so that none can be left out unnoticed.
+    #[test]
+    fn the_evidence_of_a_permit_holds_the_clock_of_each_signed_condition_on_the_time() {
+        let mut inputs = inputs();
+        inputs.conditions = "WHERE context.time >= 1970-01-01T01:00:00Z\n  AND context.time < 1970-01-01T02:00:00Z\n";
+        judged(&inputs, |question, made| {
+            let state = ResourceState {
+                usage: &QuotaSnapshot::new(),
+                revocations: &RevocationSnapshot::new(),
+                prev_receipt_hash: None,
+                now: NOW,
+            };
+            let ruling = authorize_list(question, &inputs.rows, &state).unwrap();
+            let ListRuling::Permit { receipt, .. } = ruling else {
+                panic!("{ruling:?}")
+            };
+            let id = made.clear.resolved().chain_ids()[0];
+            let (owner, agent) = (key("1"), key("2"));
+            let mut expected = EvidenceRecorder::new();
+            expected.observe_chain_presence(true);
+            expected.observe_mandate_id(0, id);
+            expected.observe_clock(NOW);
+            expected.observe_proof_signer(0, &owner);
+            expected.observe_proof_actor_kind(0, ActorKind::Org);
+            expected.observe_proof_valid_from(0, 0);
+            expected.observe_proof_valid_until(0, 9_000);
+            expected.observe_proof_anchor_id(0, "local-ed25519");
+            expected.observe_request_actor(&agent);
+            for (role, subject) in [
+                (RevocationRole::Mandate, RevocationSubject::Mandate(id)),
+                (RevocationRole::IssuerKey, RevocationSubject::Key(&owner)),
+                (RevocationRole::GranteeKey, RevocationSubject::Key(&agent)),
+            ] {
+                expected.observe_revocation_match(0, role, subject, false);
+            }
+            expected.observe_request_action("mail.search");
+            expected.observe_request_resource_kind("folder");
+            expected.observe_request_resource_id("box/in");
+            expected.observe_profile(ProfileDigest::sha256(DEFINITION.as_bytes()));
+            let selection = select(&made.clear, question, &made.judged);
+            let bound = full_value(question, &made.clear, &made.judged, &selection);
+            expected.observe_blinding(bound);
+            expected.observe_predicate_clock(0, 0, CONTEXT_TIME, NOW);
+            expected.observe_predicate_clock(0, 1, CONTEXT_TIME, NOW);
+            assert_eq!(
+                receipt.evidence(),
+                EvidenceState::Evaluated(expected.seal())
+            );
+        });
     }
 }

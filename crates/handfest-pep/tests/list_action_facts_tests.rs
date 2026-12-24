@@ -14,7 +14,8 @@ use handfest_core::ast::{Decimal, Scalar};
 use handfest_core::gate::{ListField, RowCause};
 use handfest_core::profile::ProfileRefusalCode as Code;
 use list_gate::{
-    dec, definition, list, name, search, Mail, Said, Server, ALL, BODY, CODE, DATE, SEARCH,
+    dec, definition, list, name, policy_text, search, Mail, Said, Server, ALL, BODY, CODE, DATE,
+    SEARCH,
 };
 
 const COUNT: &str = "message.count";
@@ -307,4 +308,48 @@ fn a_row_count_that_only_a_limit_sums_is_the_gates_own() {
     for mail in &server.mails[1..3] {
         assert!(server.read(mail, CODE).is_none(), "{}", mail.name());
     }
+}
+
+/// A policy with one rule for each action on the messages, and none for the list action there.
+fn policy_by_action(rules: &[(&str, &str)]) -> String {
+    let every = policy_text(1, "box/*");
+    let (head, message) = every.split_at(every.rfind(r#"{"resource_kind""#).unwrap());
+    let message = message.strip_suffix("]}").unwrap();
+    let rules = rules.iter().map(|(action, rows)| {
+        let rule = message.replace("mail.*", action);
+        rule.replace("box/*", rows)
+    });
+    format!("{head}{}]}}", rules.collect::<Vec<_>>().join(", "))
+}
+
+#[test]
+fn a_policy_that_differs_by_action_hides_the_rows_whose_single_reads_it_refuses() {
+    let mails = ["abc", "ab", "bc", "ac", "c"].map(|name| Mail::new(name, "1"));
+    let mut server = server(RELEASED, mails.into());
+    // Each letter in the name of a row stands for an action that the policy admits on it.
+    server.policy = policy_by_action(&[
+        (CODE, "box/in/*a*"),
+        (BODY, "box/in/*b*"),
+        (DATE, "box/in/*c*"),
+    ]);
+    for (request, actions) in calls() {
+        server.take_log();
+        let (page, record) = server.page(&request);
+        let questions = server.questions();
+        let shown = list_gate::names(&page);
+        for mail in &server.mails {
+            let mut reads = actions.iter().map(|action| server.read(mail, action));
+            let expected = reads.all(|read| read.is_some());
+            let found = shown.contains(&mail.name());
+            assert_eq!(found, expected, "{} {:?}", mail.name(), request.fields);
+        }
+        assert!(shown.contains(&"abc".to_string()) && shown.len() < server.mails.len());
+        let hidden = list_gate::causes(&record.left_out);
+        assert_eq!(hidden.len(), server.mails.len() - shown.len());
+        assert!(hidden.iter().all(|(_, cause)| *cause == RowCause::Policy));
+        // A row that the policy refuses for one action is asked about for none.
+        assert_eq!(questions.len(), shown.len() * (actions.len() + 1));
+    }
+    assert_eq!(server.names(&list(&["code"])), ["abc", "ac"]);
+    assert_eq!(server.names(&list(&["code", "body"])), ["abc"]);
 }
