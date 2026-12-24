@@ -120,7 +120,7 @@ For a grant without a profile, facts travel as `VerifiedFacts`. **No type separa
 
 ## 8. Reproduce a decision later
 
-Keep the inputs listed in the [receipt reference](../reference/decision-receipts.md#recorded-inputs-of-a-profiled-decision). For a decision of `decide_profiled` they reproduce the receipt byte for byte, with no clock, source or network. A decision of the resource gate needs the further inputs that the same section lists. They hold confidential values, so protect them as such. Handfest does not store them for you.
+Keep the inputs listed in the [receipt reference](../reference/decision-receipts.md#recorded-inputs-of-a-profiled-decision). For a decision of `decide_profiled` they reproduce the receipt byte for byte, with no clock, source or network. A decision of the resource gate needs the further inputs that the same section lists. They hold confidential values, so protect them as such. Handfest does not store them for you. [`profiled_record`](../reference/decision-replay.md) builds a record of a `decide_profiled` decision for your own store. There is none for the gate.
 
 The proof runs offline with disposable keys:
 

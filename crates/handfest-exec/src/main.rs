@@ -16,7 +16,8 @@ use handfest_exec::{
 };
 use handfest_ledger::SqliteLedger;
 use handfest_pep::{
-    load_signed_mandates_files, load_signed_revocations_files, resolve_trust_mode, PepError,
+    load_signed_mandates_files, load_signed_revocations_files, resolve_trust_inputs, Capture,
+    CaptureFailure, CaptureSources, ChainEnvelopes, DirectoryRecords, PepError, RecordDirError,
     RuntimeClock, TrustConfigError, TrustFlags, TrustMode,
 };
 
@@ -63,6 +64,10 @@ struct Cli {
     #[arg(long, default_value_t = false)]
     unpinned: bool,
 
+    /// Existing directory that receives a record of the decision, for `handfest replay`.
+    #[arg(long, value_name = "DIR")]
+    capture: Option<PathBuf>,
+
     /// Logical command name defined in the CliPolicyMap.
     #[arg(long)]
     command: String,
@@ -84,7 +89,19 @@ enum CliError {
     SecretLoad(String),
     ExecFailed(String),
     RuntimeError(String),
-    TrustConfig { code: &'static str, message: String },
+    TrustConfig {
+        code: &'static str,
+        message: String,
+    },
+    CaptureConfig {
+        code: &'static str,
+        message: String,
+    },
+    /// A permit that is recorded and withheld. The line then also names its receipt.
+    CaptureFailed {
+        failure: CaptureFailure,
+        message: String,
+    },
 }
 
 impl CliError {
@@ -99,7 +116,8 @@ impl CliError {
             Self::SecretLoad(_) => "secret_load",
             Self::ExecFailed(_) => "exec_failed",
             Self::RuntimeError(_) => "runtime_error",
-            Self::TrustConfig { code, .. } => code,
+            Self::TrustConfig { code, .. } | Self::CaptureConfig { code, .. } => code,
+            Self::CaptureFailed { failure, .. } => failure.fault().code(),
         }
     }
 
@@ -114,7 +132,9 @@ impl CliError {
             | Self::SecretLoad(msg)
             | Self::ExecFailed(msg)
             | Self::RuntimeError(msg)
-            | Self::TrustConfig { message: msg, .. } => msg,
+            | Self::TrustConfig { message: msg, .. }
+            | Self::CaptureConfig { message: msg, .. }
+            | Self::CaptureFailed { message: msg, .. } => msg,
         }
     }
 
@@ -123,6 +143,10 @@ impl CliError {
         write_json_string(self.code(), &mut out);
         out.push_str(r#","message":"#);
         write_json_string(self.message(), &mut out);
+        if let Self::CaptureFailed { failure, .. } = self {
+            out.push_str(r#","receipt_hash":"#);
+            write_json_string(&failure.receipt_hash().to_string(), &mut out);
+        }
         out.push('}');
         out
     }
@@ -139,6 +163,15 @@ impl std::error::Error for CliError {}
 impl From<TrustConfigError> for CliError {
     fn from(err: TrustConfigError) -> Self {
         Self::TrustConfig {
+            code: err.code(),
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<RecordDirError> for CliError {
+    fn from(err: RecordDirError) -> Self {
+        Self::CaptureConfig {
             code: err.code(),
             message: err.to_string(),
         }
@@ -210,11 +243,16 @@ fn build_proxy(
     cli: &Cli,
 ) -> Result<ExecProxy<RuntimeClock, HostLedger, OsCommandExecutor>, CliError> {
     // First of all, so that a refusal opens no ledger, runs no command and loads no credential.
-    let trust = resolve_trust_mode(&TrustFlags {
+    let trust = resolve_trust_inputs(&TrustFlags {
         trust_policy: cli.trust_policy.clone(),
         tenant: cli.tenant.clone(),
         unpinned: cli.unpinned,
     })?;
+    let records = cli
+        .capture
+        .as_deref()
+        .map(DirectoryRecords::for_capture)
+        .transpose()?;
 
     let signed_chain = load_signed_mandates_files(&cli.chain).map_err(map_envelope_load_error)?;
     let verifier = AnchorRegistry::default_registry();
@@ -256,19 +294,42 @@ fn build_proxy(
 
     let engine = GateEngine::new(verified_chain, actor_key, ledger, clock)
         .map(|engine| engine.with_revocations(verified_revocations))
-        .map(|engine| match trust {
+        .map(|engine| match trust.mode {
             TrustMode::Unpinned => engine,
             TrustMode::Pinned(binding) => engine.with_trust_policy(binding),
         })
         .map_err(|err| CliError::ChainInvalid(format!("failed to initialize GateEngine: {err}")))?;
 
+    let engine = match records {
+        None => engine,
+        Some(records) => {
+            let sources = CaptureSources {
+                chain: ChainEnvelopes::new(signed_chain),
+                revocations: signed_revocations,
+                policy: trust.policy,
+            };
+            let capture = Capture::new(records, sources, Box::new(report_failed_denial))
+                .map_err(TrustConfigError::Policy)?;
+            engine.with_capture(capture)
+        }
+    };
+
     Ok(ExecProxy::new(engine, policy_map, OsCommandExecutor))
+}
+
+/// The denial itself is printed as without capture.
+fn report_failed_denial(failure: &CaptureFailure) {
+    let _ = writeln!(io::stderr().lock(), "{}", failure.to_json_line());
 }
 
 fn map_proxy_error(err: ProxyError) -> CliError {
     match err {
         ProxyError::Secret(secret_err) => CliError::SecretLoad(secret_err.to_string()),
         ProxyError::Exec(exec_err) => CliError::ExecFailed(exec_err.to_string()),
+        ProxyError::Pep(PepError::Capture(failure)) => CliError::CaptureFailed {
+            failure,
+            message: failure.message().to_string(),
+        },
         other => CliError::RuntimeError(other.to_string()),
     }
 }
