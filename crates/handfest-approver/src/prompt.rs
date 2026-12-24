@@ -2,7 +2,7 @@
 
 use std::fmt;
 #[cfg(unix)]
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 #[cfg(unix)]
 use std::io::BufReader;
 use std::io::{self, BufRead, Write};
@@ -15,6 +15,8 @@ use handfest_core::gate::validate_proof_shape;
 
 use crate::protocol::{find_forbidden_mandate_char, validate_single_line_text};
 use crate::tmux::tmux_reply::{denied, interrupted, ReplyBuffer};
+#[cfg(unix)]
+use crate::tmux::tty_exchange::TerminalChannel;
 pub use crate::tmux::{
     run_internal_popup_prompt, AutoPrompt, BoundedCommandOutcome, BoundedCommandRunner,
     DisplayDetector, InternalPopupOutcome, SystemDisplayDetector, TmuxPrompt,
@@ -23,6 +25,9 @@ pub use crate::tmux::{
 
 /// Default desktop approval dialog timeout in seconds when no per-request timeout is supplied.
 pub const DEFAULT_DESKTOP_TIMEOUT_SECS: u64 = 60;
+
+/// Reason of every refusal of input beside the one reply line.
+pub(crate) const AMBIGUOUS_INPUT: &str = "ambiguous multi-line TTY input rejected";
 
 /// Canonical WYSIWYS review bundle computed exclusively by the approver daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,25 +247,41 @@ pub trait ApprovalPrompt {
     }
 }
 
-/// Interactive terminal prompt reading from a dedicated reader/writer (e.g. `/dev/tty`).
+/// Interactive prompt on the controlling terminal or on caller-supplied streams.
 ///
-/// Fails closed: binds approval to a full 256-bit (64-lowercase-hex) domain-separated SHA-256
-/// confirmation digest covering the canonical mandate text, validity window (`valid_from`,
-/// `valid_until`), `signer_key_id`, and `anchor_id`. Accepts ONLY exact `"yes <64-hex-code>"`
-/// (with an optional single trailing `\r` before `\n` and no trailing buffered bytes). Empty
-/// input, EOF, `ErrorKind::Interrupted` (Ctrl-C), oversized replies, or any other text returns
-/// `Denied`.
+/// Approves only one line that is exactly `yes`, ended by `\n` or `\r\n` and, on the terminal, by
+/// `\r` as well. Every other line, further input, end of input, an interrupt and an oversized reply
+/// return `Denied`.
+///
+/// [`Self::open_dev_tty`] asks on the controlling terminal: input that reached it before the last
+/// clear of a request never answers that request, one deadline covers the whole exchange and the
+/// terminal gets its settings back. [`Self::new`] gives none of these guarantees.
 #[derive(Debug)]
 pub struct TtyPrompt<R, W> {
-    reader: R,
-    writer: W,
+    channel: PromptChannel<R, W>,
+}
+
+#[derive(Debug)]
+enum PromptChannel<R, W> {
+    Streams {
+        reader: R,
+        writer: W,
+    },
+    #[cfg(unix)]
+    Terminal(TerminalChannel),
 }
 
 impl<R: BufRead, W: Write> TtyPrompt<R, W> {
     /// Constructs a `TtyPrompt` bound to explicit interactive reader and writer streams.
+    ///
+    /// This gives no terminal guarantee, even when the streams are a terminal: earlier input is not
+    /// discarded, input that arrives after the reply line was read stays unread, the terminal
+    /// settings are neither changed nor restored and no timeout ends the read.
     #[must_use]
     pub const fn new(reader: R, writer: W) -> Self {
-        Self { reader, writer }
+        Self {
+            channel: PromptChannel::Streams { reader, writer },
+        }
     }
 }
 
@@ -268,34 +289,64 @@ impl<R: BufRead, W: Write> TtyPrompt<R, W> {
 impl TtyPrompt<BufReader<File>, File> {
     /// Opens the operator's controlling terminal (`/dev/tty`) for out-of-band approval.
     pub fn open_dev_tty() -> Result<Self, PromptError> {
-        let read_file = OpenOptions::new()
-            .read(true)
-            .open("/dev/tty")
-            .map_err(|err| {
-                PromptError::Io(format!("failed to open /dev/tty for reading: {err}"))
-            })?;
-        let write_file = OpenOptions::new()
-            .write(true)
-            .open("/dev/tty")
-            .map_err(|err| {
-                PromptError::Io(format!("failed to open /dev/tty for writing: {err}"))
-            })?;
-        Ok(Self::new(BufReader::new(read_file), write_file))
+        use rustix::fs::{Mode, OFlags};
+        let open = |direction, purpose| {
+            let flags = direction | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+            rustix::fs::open("/dev/tty", flags, Mode::empty()).map_err(|err| {
+                PromptError::Io(format!("failed to open /dev/tty for {purpose}: {err}"))
+            })
+        };
+        let (input, output) = (
+            open(OFlags::RDONLY, "reading")?,
+            open(OFlags::WRONLY, "writing")?,
+        );
+        Ok(Self::on_terminal(TerminalChannel::new(input, output)))
+    }
+
+    pub(crate) const fn on_terminal(channel: TerminalChannel) -> Self {
+        Self {
+            channel: PromptChannel::Terminal(channel),
+        }
     }
 }
 
 impl<R: BufRead, W: Write> ApprovalPrompt for TtyPrompt<R, W> {
     fn prompt(&mut self, view: &WysiwysPromptView) -> Result<ApprovalOutcome, PromptError> {
-        writeln!(self.writer, "\n{}", view.format_display())
-            .map_err(|err| PromptError::Io(err.to_string()))?;
-        write!(self.writer, "Approve and sign this mandate? [yes/N]: ")
-            .map_err(|err| PromptError::Io(err.to_string()))?;
-        self.writer
-            .flush()
-            .map_err(|err| PromptError::Io(err.to_string()))?;
-
-        read_tty_approval_reply(&mut self.reader)
+        match &mut self.channel {
+            PromptChannel::Streams { reader, writer } => ask_on_streams(reader, writer, view),
+            #[cfg(unix)]
+            PromptChannel::Terminal(channel) => channel.ask(view, None),
+        }
     }
+
+    /// Elsewhere only caller streams exist, and the default ignores the time for them as well.
+    #[cfg(unix)]
+    fn prompt_with_timeout(
+        &mut self,
+        view: &WysiwysPromptView,
+        timeout: Duration,
+    ) -> Result<ApprovalOutcome, PromptError> {
+        match &self.channel {
+            PromptChannel::Streams { .. } => self.prompt(view),
+            PromptChannel::Terminal(channel) => channel.ask(view, Some(timeout)),
+        }
+    }
+}
+
+fn ask_on_streams<R: BufRead, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    view: &WysiwysPromptView,
+) -> Result<ApprovalOutcome, PromptError> {
+    writeln!(writer, "\n{}", view.format_display())
+        .map_err(|err| PromptError::Io(err.to_string()))?;
+    write!(writer, "Approve and sign this mandate? [yes/N]: ")
+        .map_err(|err| PromptError::Io(err.to_string()))?;
+    writer
+        .flush()
+        .map_err(|err| PromptError::Io(err.to_string()))?;
+
+    read_tty_approval_reply(reader)
 }
 
 /// Reads and classifies a single bounded interactive TTY reply line, failing closed on EOF,
@@ -348,7 +399,7 @@ fn drain_ambiguous_tail<R: BufRead>(
         unfinished = length > 0 && !chunk.ends_with(b"\n");
         reader.consume(length);
     }
-    Ok(denied("ambiguous multi-line TTY input rejected"))
+    Ok(denied(AMBIGUOUS_INPUT))
 }
 
 /// Supported native desktop modal backends.

@@ -22,7 +22,7 @@ use super::tmux_terminal::{
 };
 use crate::prompt::{InternalPopupOutcome, PromptError};
 
-const QUESTION: &str = "\nApprove and sign this mandate? [yes/N]: ";
+pub(crate) const QUESTION: &str = "\nApprove and sign this mandate? [yes/N]: ";
 
 const FREE: u8 = 0;
 const HELD: u8 = 1;
@@ -35,26 +35,41 @@ pub(crate) struct StreamSlot(AtomicU8);
 /// The standard streams of this process.
 pub(crate) static PROCESS_STREAMS: StreamSlot = StreamSlot::new();
 
+/// Why a slot could not be taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unavailable {
+    /// Another request of this process uses the streams.
+    Held,
+    /// An earlier request ended without a verified restoration.
+    Lost,
+}
+
 impl StreamSlot {
     pub(crate) const fn new() -> Self {
         Self(AtomicU8::new(FREE))
     }
 
     /// Takes the streams without waiting.
-    pub(crate) fn acquire(&'static self) -> Result<UnusedStreams, PromptError> {
+    pub(crate) fn try_acquire(&'static self) -> Result<UnusedStreams, Unavailable> {
         let taken = self
             .0
             .compare_exchange(FREE, HELD, Ordering::SeqCst, Ordering::SeqCst);
         match taken {
             Ok(_) => Ok(UnusedStreams(StreamGuard { slot: self })),
-            Err(HELD) => Err(PromptError::Io(
-                "internal popup prompt process input is already in use".to_string(),
-            )),
-            Err(_) => Err(PromptError::Io(
-                "internal popup prompt process input unavailable after failed restoration"
-                    .to_string(),
-            )),
+            Err(HELD) => Err(Unavailable::Held),
+            Err(_) => Err(Unavailable::Lost),
         }
+    }
+
+    /// Takes the streams of a popup without waiting.
+    pub(crate) fn acquire(&'static self) -> Result<UnusedStreams, PromptError> {
+        self.try_acquire().map_err(|unavailable| {
+            let detail = match unavailable {
+                Unavailable::Held => "is already in use",
+                Unavailable::Lost => "unavailable after failed restoration",
+            };
+            PromptError::Io(format!("internal popup prompt process input {detail}"))
+        })
     }
 }
 
@@ -64,8 +79,13 @@ pub(crate) struct UnusedStreams(StreamGuard);
 
 impl UnusedStreams {
     /// Returns the untouched streams.
-    fn cancel(self) {
+    pub(crate) fn cancel(self) {
         self.0.free();
+    }
+
+    /// Ends the reservation with the outcome of the restoration.
+    pub(crate) fn settle(self, restoration: Restoration) -> Settled {
+        self.0.settle(restoration)
     }
 }
 
@@ -192,7 +212,7 @@ impl StreamTask {
 
     fn run(self, decided: Reply<PopupDecision>) -> Settled {
         let StreamAccess {
-            reserved: UnusedStreams(guard),
+            reserved,
             adapter,
             open,
             policy,
@@ -202,44 +222,48 @@ impl StreamTask {
             Err(err) => {
                 let cause = format!("failed to duplicate popup streams: {err}");
                 decided.send(&self.clock, PopupDecision::Io(cause.clone()));
-                return guard.settle(Restoration::Failed(cause));
+                return reserved.settle(Restoration::Failed(cause));
             }
         };
         let snapshot = match StreamSnapshot::capture(adapter, input, output) {
             Ok(snapshot) => snapshot,
             Err(refused) => {
                 decided.send(&self.clock, decision_of(refused.cause));
-                return guard.settle(Restoration::Verified(refused.unchanged));
+                return reserved.settle(Restoration::Verified(refused.unchanged));
             }
         };
         let conversation = Conversation {
             snapshot: &snapshot,
-            policy,
             clock: &self.clock,
             limit: self.limit,
+            write: write_bounded,
         };
         let mut is_cancelled = || self.cancelled.load(Ordering::SeqCst);
         let decision = catch_unwind(AssertUnwindSafe(|| {
             conversation
-                .hold(&self.display, &mut is_cancelled, self.on_ready)
+                .hold(policy, &self.display, &mut is_cancelled, self.on_ready)
                 .unwrap_or_else(|decision| decision)
         }))
         .unwrap_or_else(|_| PopupDecision::Io("popup stream owner panicked".to_string()));
         decided.send(&self.clock, decision);
-        guard.settle(snapshot.verify(snapshot.put_back()))
+        reserved.settle(snapshot.verify(snapshot.put_back()))
     }
 }
 
-struct Conversation<'a> {
-    snapshot: &'a StreamSnapshot,
-    policy: HostPolicy,
-    clock: &'a Clock,
-    limit: Tick,
+/// Bounded writer that names its own surface in a failure.
+type Writer = fn(&OwnedFd, &[u8], &Clock, Tick) -> Result<(), PopupDecision>;
+
+/// Checked terminal steps of one request under its limit.
+pub(crate) struct Conversation<'a> {
+    pub(crate) snapshot: &'a StreamSnapshot,
+    pub(crate) clock: &'a Clock,
+    pub(crate) limit: Tick,
+    pub(crate) write: Writer,
 }
 
 impl Conversation<'_> {
     /// Expiry wins over the detail of a failed step.
-    fn admit(&self, result: Result<(), PromptError>) -> Result<(), PopupDecision> {
+    pub(crate) fn admit(&self, result: Result<(), PromptError>) -> Result<(), PopupDecision> {
         if self.clock.now().is_before(self.limit) {
             result.map_err(decision_of)
         } else {
@@ -247,27 +271,29 @@ impl Conversation<'_> {
         }
     }
 
-    fn show(&self, text: &str) -> Result<(), PopupDecision> {
+    /// Writes `text` under the required image, which must still hold afterwards.
+    pub(crate) fn show(&self, text: &str) -> Result<(), PopupDecision> {
         self.admit(self.snapshot.require_configured())?;
         let output = self.snapshot.output();
-        write_bounded(output, text.as_bytes(), self.clock, self.limit)?;
+        (self.write)(output, text.as_bytes(), self.clock, self.limit)?;
         self.admit(self.snapshot.require_configured())
     }
 
     /// Displays the mandate, arms the input once, asks, and observes the reply.
     fn hold(
         &self,
+        policy: HostPolicy,
         display: &str,
         is_cancelled: &mut dyn FnMut() -> bool,
         on_ready: ReadyHook,
     ) -> Result<PopupDecision, PopupDecision> {
         // A host thread may hold the shared buffer for any time. Nothing changes before it is ours.
-        let mut source = DescriptorSource::new(self.snapshot, self.policy, is_cancelled);
+        let mut source = DescriptorSource::new(self.snapshot, policy, is_cancelled);
         if source.is_cancelled() {
             return Err(PopupDecision::Cancelled);
         }
         self.admit(require_flowing(self.snapshot, self.clock))?;
-        self.admit(protect_output(self.snapshot.output_class(), self.policy))?;
+        self.admit(protect_output(self.snapshot.output_class(), policy))?;
         self.admit(self.snapshot.configure())?;
         self.show(&format!("{display}\n"))?;
         source.arm()?;

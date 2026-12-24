@@ -66,6 +66,9 @@ pub(crate) mod tmux_submission;
 #[cfg(unix)]
 #[path = "tmux_terminal.rs"]
 pub(crate) mod tmux_terminal;
+#[cfg(unix)]
+#[path = "tty_exchange.rs"]
+pub(crate) mod tty_exchange;
 
 pub use self::tmux_command::{BoundedCommandOutcome, BoundedCommandRunner};
 #[cfg(unix)]
@@ -699,3 +702,9 @@ mod terminal_tests;
 #[cfg(all(test, unix))]
 #[path = "tmux_tests.rs"]
 mod tests;
+#[cfg(all(test, unix))]
+#[path = "tty_exchange_ending_tests.rs"]
+mod tty_exchange_ending_tests;
+#[cfg(all(test, unix))]
+#[path = "tty_exchange_tests.rs"]
+mod tty_exchange_tests;
