@@ -110,7 +110,7 @@ The [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource)
 | 6. Send the committed payload, with the provider's own idempotency key if it has one | | Unknown |
 | 7. Record the provider's answer | | Unknown until it is recorded |
 
-* **Get authority just before the claim.** Two retries can both get it, so only the claim keeps them from sending twice.
+* **Get authority just before the claim.** Two retries can both get it, so only the claim keeps them from sending twice. A host that must notice what changes while it claims asks once more after the claim, with a fresh check, and hands nothing off if that refuses or fails. [Approve One Exact Draft](../guides/exact-draft-approval.md) shows this order.
 * **Never send a claimed operation again** without proof from the provider or a person's decision. After a claim without an answer, the outcome is unknown.
 * Finish or give up open operations before you rotate the actor's key. Its successor is another actor and has its own identities.
 * **On a witnessed ledger, make both calls through `AnchoredLedger`.** The ledger does not remember that it is witnessed, so a call on the plain `SqliteLedger` checks no checkpoint.

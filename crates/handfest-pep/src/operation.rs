@@ -36,10 +36,11 @@ pub fn authorize_operation<L: OperationLedger, C: Clock + ?Sized>(
 /// Judges the recorded permit of the operation again and gives authority for its handoff if the
 /// grant, the revocations and the policy of `call` still allow it. It records and charges nothing.
 ///
-/// `recorded` is the permit that the host holds from a replay or from
-/// [`SqliteLedger::find_operation`](handfest_ledger::SqliteLedger::find_operation). `clock` is read
-/// as [`authorize_operation`] reads it. The answer holds for that moment: claim and send without
-/// delay, or ask again. A host that passes no policy gets no policy check.
+/// `recorded` is the permit that the host holds from the authority of the committing call, from a
+/// replay or from [`SqliteLedger::find_operation`](handfest_ledger::SqliteLedger::find_operation).
+/// `clock` is read as [`authorize_operation`] reads it. The answer holds for that moment: claim and
+/// send without delay, or ask again. A host that must notice what changes while it claims asks once
+/// more after the claim. A host that passes no policy gets no policy check.
 pub fn check_fresh_authority<L: OperationLedger, C: Clock + ?Sized>(
     ledger: &mut L,
     call: OperationCall<'_>,

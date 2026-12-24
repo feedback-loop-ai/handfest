@@ -21,6 +21,7 @@ Task-oriented guides for setting up Handfest, signing mandates with hardware key
 | List or search the resources of your server and show only what a profiled grant lets the caller read | [List and search your own resources](embedding-facts.md#11-list-and-search-your-own-resources) |
 | Recheck a grant for callers who wait, for streams and for queued effects | [Recheck waits, streams and queued effects](embedding-facts.md#10-recheck-waits-streams-and-queued-effects) |
 | Give a worker host less than your own authority at a run broker (synthetic example, no such server exists) | [Let a Worker Host Do Less Than You](run-broker.md) |
+| Let a person approve one exact draft, and hand it off at most once | [Approve One Exact Draft](exact-draft-approval.md) |
 | Enable external OpenTimestamps checkpoint witnessing (`--features witness-ots`) | [Quickstart § 4.5](quickstart.md#45-audit-and-optional-external-witnessing) |
 | Wire `handfest-mcp` into `agy`, Claude Code, Codex, `dsh`, or Qoder | [Quickstart § 5](quickstart.md#5-wire-handfest-mcp-across-ai-harnesses) & [`plugins/README.md`](../../plugins/README.md) |
 | Configure Claude Code non-MCP `PreToolUse` hook | [`plugins/README.md`](../../plugins/README.md) & [`plugins/claude-code/settings.example.json`](../../plugins/claude-code/settings.example.json) |
