@@ -8,9 +8,9 @@ HF-209 publishes a [suite of cases](mail-conformance.md) for reads, lists, searc
 | --- | --- |
 | Planning base | `1aa0cb7d273bb5d7e416e6f4efdb95a5c234e435` |
 | Pages, and most guard trials | `e852c95ae1a210c5674fb0dbbd7de51c6804b799` |
-| Last change to code, cases and tests, and coverage | `28a1c10c34f416fb14e5f5fe2a94ffad494778b9` |
+| Coverage, and the last change before the join and the reviews | `28a1c10c34f416fb14e5f5fe2a94ffad494778b9` |
 
-Every result was observed on 24 December 2026 by the implementer, with synthetic messages, disposable keys and no network. Later commits of this story change this record, the document check and the completion marks only.
+Every result was observed on 24 December 2026 by the implementer, with synthetic messages, disposable keys and no network. The commits after that change the example server, the cases, the tests and these pages, as [What the review changed](#what-the-review-changed) tells. Coverage was not measured again.
 
 ## Result
 
@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Six independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea` and `4a0c1324`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Eight independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63` and `b4ac85cd`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -257,6 +257,13 @@ Six independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd
 | The fixture listed the words of the parts twice | `Part::named` is their one home |
 | No page said that a message ID must show neither a count nor the time of arrival. A server that numbers its messages shows a caller of codes the gap where a hidden one lies | A duty and a limit in the suite page, and a sentence in the security model. The published IDs are random |
 | No case asked for a message that exists through a folder or a mailbox that does not hold it, so a server that finds a message by its ID alone passed | `read.elsewhere`, for each part and in both directions |
+| No full page had only hidden messages behind it, so a server that offers a next page for messages that the caller may not see passed | `list.pages`, with a list, a search and a third page, and `paired.lists.a` and `.b`. `search.code` has a full page with visible messages behind it that do not match |
+| No term spanned two asked fields, so a server that joins the values before it searches passed | `search.other-parts` |
+| No request was refused before the gates after the clock had moved, so a server that dates every such record alike passed | `deny.later` |
+| A revocation during the observation was tested with an event only | `revoke.observation-read` and `revoke.observation-list` |
+| **No two callers waited for different parts when one message arrived**, so a server that sends each of them the text of the first passed. Waits for headers and for a body were only ever refused | `push.parts` and `wait.parts` |
+| **Every served code was in capitals and began with `QZ`**, so a server that takes the usual code of digits for no code, or that changes its letters, passed | `code.kinds` |
+| No sender had a subdomain, a longer name with the same ending or a second at sign, so a server that cuts the domain short passed | `fact.sender-domain`, and the format page says which at sign counts |
 | No case asked for an address that is only close to one of a mailbox, so a server that drops dots, or that falls back to the parent domain, passed | `id.near`, in reads, lists, waits and subscriptions |
 | Some rules of the address form were in the Rust tests only | `id.form` |
 | Only callers of codes asked for references alone | `list.code-only` also asks with the grants for everything, for headers and for bodies |
@@ -264,7 +271,7 @@ Six independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 123 cases with 791 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 130 cases with 837 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 

@@ -343,8 +343,8 @@ fn each_value_has_a_marker_that_no_other_value_holds() {
         (first, message)
     });
     let every: BTreeMap<_, Marked> = every.collect();
-    // The four worlds, and the thirteen messages that arrive.
-    assert_eq!(every.len(), 12 + 6 + 11 + 4 + 13);
+    // The four worlds, and the eighteen messages that arrive.
+    assert_eq!(every.len(), 12 + 6 + 11 + 4 + 18);
     let mut owners = BTreeMap::<String, String>::new();
     let mut values = BTreeMap::<String, String>::new();
     let mut shared = 0;

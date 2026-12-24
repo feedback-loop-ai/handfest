@@ -110,16 +110,29 @@ pub(crate) fn messages() -> Messages {
     }
 }
 
-/// The marker in a value, in capitals: `QZ` and every letter and digit that follows.
+/// The marker in a value, in capitals: `QZ` and every letter and digit that follows. A code of ten
+/// digits is its own marker.
 pub(crate) fn marker(value: &str) -> String {
+    if is_digits(value) {
+        assert_eq!(value.len(), 10);
+        return value.to_string();
+    }
     let value = value.to_ascii_uppercase();
     let start = value.find("QZ").expect("every value has a marker");
     let marker = value[start..].chars();
     marker.take_while(char::is_ascii_alphanumeric).collect()
 }
 
-/// What is searched for: each six bytes in a row of a marker, or a shorter one as a whole.
+fn is_digits(text: &str) -> bool {
+    text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// What is searched for: each six bytes in a row of a marker, or a shorter one as a whole. Six digits
+/// can stand in a digest by chance, so digits are searched as a whole as well.
 pub(crate) fn windows(marker: &str) -> Vec<String> {
+    if is_digits(marker) {
+        return vec![marker.to_string()];
+    }
     let bytes = marker.as_bytes().windows(marker.len().min(6));
     bytes
         .map(|window| String::from_utf8(window.to_vec()).unwrap())
@@ -209,7 +222,7 @@ fn no_case_shows_a_hidden_value() {
             files += 1;
         }
     }
-    assert!(files >= 246);
+    assert!(files >= 260);
     let file = both("read.code")[0].ledger_dir.path().join("ledger.sqlite");
     let action = BTreeSet::from(["mail.code.read".to_string()]);
     assert!(
@@ -244,7 +257,7 @@ fn no_case_shows_a_hidden_value() {
 #[test]
 fn paired_worlds_give_equal_bytes_and_no_marker() {
     let messages = messages();
-    for (group, replies) in [("reads", 10), ("lists", 7), ("waits", 4)] {
+    for (group, replies) in [("reads", 10), ("lists", 8), ("waits", 4)] {
         let [a, b] = ["a", "b"].map(|world| both(&format!("paired.{group}.{world}")));
         for (a, b) in a.iter().zip(b) {
             shows_nothing_hidden(&messages, a);
