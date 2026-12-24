@@ -28,6 +28,8 @@ A test seam in production code is allowed only where a fixture cannot observe th
 - **Observed state:** a fact that the test sees and that establishes its condition, such as input consumed, an event queued, a reply frame received or a process reaped. An elapsed duration is not one.
 - **Controlled schedule:** a repeatable arrangement that forces the order behind a failure, without relying on load.
 - **Guard removal:** the product check that a test covers, taken out on a disposable copy, after which the test must fail.
+- **Delivery left uncertain:** a call is left without its reply because the session ends with a typed error for one of these: a failed stream to or from the upstream, a failed client input, an upstream that closes or breaks the protocol, an exceeded frame or queue limit, or a failed ledger or gate. A stored receipt and charge stay stored. A client whose output fails no longer listens, and its case belongs here too.
+- **Lost reply:** a reply that the upstream sent, or a refusal that the proxy owes, does not reach a client that has not ended its input, and delivery is not left uncertain. So the session goes on, ends successfully, or ends with an error for none of the reasons above. In a test of this story, an end with an error that the fixture did not provoke is a lost reply too.
 
 ## Inventory
 
@@ -105,7 +107,8 @@ Given the finished change, when the operator reads its records, then every item 
 ## Failure cases
 
 - A test fails because the product is wrong: the test is not adapted; the defect is reported with its evidence. If the defect can approve, charge, lose or hide something it must not, work stops with `security-hold`.
-- The proxy loses a response while the client still listens: that is a product defect under the line above, not a fixture to extend.
+- A reply is lost (Terms): that is a product defect which stops the work with `security-hold`, not a fixture to extend.
+- Delivery is left uncertain (Terms): the record lists the end and what it leaves without a reply. It does not stop the work, and no test is changed so that such an end lets it pass.
 - A cause cannot be established: the item stays open and is reported as such. A passing repetition count does not close it.
 - A readiness wait, accept, FIFO open, thread or child exceeds its bound: the test fails with a diagnostic that names the step, and cleanup still completes.
 - An assertion fails halfway: children, threads, sockets and temporary files are still ended, joined and removed, and a worker's own failure is not discarded.
@@ -119,7 +122,7 @@ Given the finished change, when the operator reads its records, then every item 
 - **FR-004** (US2) Every HTTP test must establish that the server which answers is the one it started, or choose addresses so that no two processes can obtain the same one.
 - **FR-005** (US2) HTTP readiness must be one bounded decision that tells early exit from expiry. Payment attempts are counted where the real fixture sends them, a payment is sent once, and the non-loopback `cli_args` refusal stays.
 - **FR-006** (US2) Test peers, upstreams and workers must end within a bound even when no connection arrives. A final count of upstream connections must include connections that queued before shutdown, and a worker failure must surface on success and during unwinding.
-- **FR-007** (US3) Before any change, the cause of each missing MCP reply in I-15 to I-17 must be established, including whether the client ending its input is the only way to lose one while it listens.
+- **FR-007** (US3) Before any change, the cause of each missing MCP reply in I-15 to I-17 must be established, including whether the client ending its input is the only way for a reply to go missing. Every way for one to go missing while the client has not ended its input is listed and classed as a lost reply or as delivery left uncertain (Terms). A lost reply stops the work with `security-hold`, its test unchanged.
 - **FR-008** (US3) Reply-count fixtures must keep the client's input open until the expected complete response frames have arrived, within a bound, and keep all response IDs and order, exact counts, upstream call counts, verbatim forwarding, denial reasons, receipt hashes, quota and diagnostics assertions. Output is collected to its end, so an unexpected extra reply still fails the test.
 - **FR-009** (US3) The notification and termination tests must observe the queueing or publication that they depend on before they act, keeping the 64-message backlog, FIFO order, terminal error and zero-receipt assertion.
 - **FR-010** (US3) Process-end and startup limits in I-18 and I-20 must measure only the step they claim to bound, with setup and cleanup bounded separately. The production shutdown limit after client EOF and its dedicated tests are unchanged.
@@ -142,7 +145,7 @@ Given the finished change, when the operator reads its records, then every item 
 - **SC-002** (US1) The approval, unambiguous denial, ambiguous-input denial, no-input expiry, near-deadline and late cases of FR-002 yield their exact outcomes in every declared repetition, no case is decided by child startup time, and HF-907's focused tests pass on the delivered revision.
 - **SC-003** (US2) For every repaired item of US2, the same four proofs as SC-001 hold, and eight copies of a port-using test program started together pass in every declared round.
 - **SC-004** (US2) The loopback payment returns HTTP 200 with body `{"relayed":true}` and one upstream hit; controls show the distinct early-exit and expiry reports, a counted payment attempt, and zero unreaped children after success, failure and forced assertion failure.
-- **SC-005** (US3) With the final reply delayed past 500 ms, each old reply-count fixture loses a response and each new one receives all of them; the causes recorded for I-15 to I-17 explain every observed loss or name what stays unexplained.
+- **SC-005** (US3) With the final reply delayed past 500 ms, each old reply-count fixture misses a response and each new one receives all of them; the causes recorded for I-15 to I-17 explain every observed missing reply or name what stays unexplained; and the record holds the classed list of FR-007.
 - **SC-006** (US3) For every repaired item of US3, the same four proofs as SC-001 hold, and the dedicated EOF tests pass unchanged.
 - **SC-007** (US4) Every item I-21 to I-26 has an established cause and a disposition; repaired ones meet the four proofs of SC-001 with temporary files on disk and in memory, and a lock held past 5 s is still reported busy.
 - **SC-008** (US5) Every inventory item and every search finding has exactly one owner and one disposition, and the number of ignored tests and serialized runs has not grown. No assertion is removed or widened.
@@ -172,7 +175,7 @@ Review 3175 of the earlier run, and the observations the brief keeps from it. Th
 
 ## Assumptions
 
-- "The client still listens" means that the client has not ended its input. The limit after the client's EOF is intended product behavior that the brief keeps, so a reply later than that limit after EOF is not a lost response. FR-007 reports any other loss.
+- "The client still listens" means that the client has not ended its input. The limit after the client's EOF is intended product behavior that the brief keeps, so a reply later than that limit after EOF is not a lost reply.
 - The commission of this run is later than the brief. Where the brief asks for every named passing line in the record, the tracked record holds totals and every failure, and the full logs hold the passing lines.
 - The gate keeps temporary test files in memory. Ledger failures were seen on disk, so their proofs use both.
 - The linked records measured older trees. Their line numbers and rates are leads, and the plan establishes the present state.
@@ -200,7 +203,7 @@ The move does conflict with other HF-907 text. Its [SC-006](../130-hf-907/spec.m
 
 **May a larger time budget repair a test whose approval must not expire?** No. The commission excludes a longer timeout as the cure and any wider acceptance. This holds for a budget that the product judges, such as the 250 ms of I-02, whose [forwarded value is also asserted](../../crates/handfest-approver/tests/tmux_and_auto_prompt_tests.rs#L453). A bound that only stops a hung test from running for ever is a different thing, is not judged by the product, and is required by FR-006 and FR-012.
 
-**When is a missing MCP reply a product defect?** When the client had not ended its input. After that end, the proxy gives outstanding work [500 ms](../../crates/handfest-mcp/src/proxy.rs#L37), [starting when it finds work pending](../../crates/handfest-mcp/src/session.rs#L212), and the brief keeps this limit. A reply lost while the client still listens is a loss of something that must not be lost, so under the commission it stops the work with `security-hold`.
+**When is a missing MCP reply a product defect?** When it is a lost reply (Terms). The commission says that a response which the proxy loses while the client still listens would be a product defect, and orders a hold for a defect that can lose something which it must not. A session can also end with an error and leave a call without its reply while the client still listens. The [session loop](../../crates/handfest-mcp/src/session.rs) returns a failed upstream write before it handles waiting upstream events, so even a reply that has arrived can be dropped. The base promises no delivery there. A permit records authorization before the upstream operation finishes ([044](../044-mcp-invocation/spec.md)). The [paper](../../docs/paper/handfest-ricardian-mandates.tex), under Gates, says that a reply is relayed only if it is received and processed before session shutdown, that a later writer or flush failure leaves delivery uncertain with the permit receipt and charge already durable, and that these transport outcomes leave the ledger commit intact. So such a reply is not one that the proxy must not lose: nothing is approved or hidden, and the session ends with a typed error instead of going on without the reply. Another reading would count each of these ends as a lost reply and order a hold on behavior of `main`, which this change neither touches nor repairs. This specification does not take that reading. The record lists the ends, so that the operator can rule otherwise. After the client has ended its input, the proxy gives outstanding work [500 ms](../../crates/handfest-mcp/src/proxy.rs#L37), [starting when it finds work pending](../../crates/handfest-mcp/src/session.rs#L212), and the brief keeps this limit.
 
 **What do a reported defect or an unestablished cause do to the success criteria?** Nothing is relaxed. The commission forbids adapting such a test and forbids wider acceptance, so a run in which it fails is recorded as failed, and a criterion that it breaks is reported as not met.
 
