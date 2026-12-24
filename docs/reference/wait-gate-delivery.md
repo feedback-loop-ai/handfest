@@ -7,7 +7,7 @@ HF-208 lets a server recheck a [profiled grant](../guides/domain-profiles.md) fo
 | Planning base | `0c6879fb957f544b66edcb10811ffd7184ab5341` |
 | Last change to code and tests, gates and coverage measured here | `af68bfa3d8e5aa034c157757a52e41c47e5773ce` |
 
-Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits of the story after the measured revision change this record, the guide, the document check and the completion marks only.
+Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits of the story on its own base after the measured revision change this record, the guide, the document check and the completion marks only. The answer to the review and the merges with HF-206 and HF-212 changed code and tests later: see [Added after the review](#added-after-the-review). On that tree the same commands passed again. Coverage was not measured again.
 
 ## Result
 

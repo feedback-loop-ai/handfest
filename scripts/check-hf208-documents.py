@@ -59,8 +59,8 @@ REQUIRED = [
     Statement(GUIDE, "result: withheld", "| `Withheld` | The permit | As the receipt says. There is no refund | Did not run |"),
     Statement(GUIDE, "result: used", "| `Used` | The permit | As the receipt says | Ran once, with its own success or error |"),
     Statement(GUIDE, "no proof of delivery", "**No receipt shows that anything was delivered or sent.**"),
-    Statement(GUIDE, "standing refusals", "the tenant, the grants or their proofs, a revocation, the trust policy, or an exhausted limit on the number of calls. A [limit over a period](../reference/windowed-limits.md) counts too, although it admits calls again later: the caller then registers again."),
-    Statement(GUIDE, "event refusals", "the event's resource, its facts, a condition, a limit on a sum, or a resource that could not be opened."),
+    Statement(GUIDE, "standing refusals", "the tenant, the grants or their proofs, a revocation, the trust policy, or an exhausted limit on the number of calls. A limit on calls [over a period](../reference/windowed-limits.md) counts too, although it admits calls again later: the caller then registers again."),
+    Statement(GUIDE, "event refusals", "the event's resource, its facts, a condition, a limit on a sum, also over a period, or a resource that could not be opened."),
     Statement(GUIDE, "endings reported", "**Every ending is reported once.** `register`, `deliver`, `handoff` and `check` each return every registration that has ended and was not yet reported, with the cause."),
     # The promises on latency and their limits.
     Statement(GUIDE, "latency: before the commit", "A revocation that is in effect and was recorded before the committing transaction took the ledger's lock refuses the delivery, at any configured age."),
@@ -73,6 +73,7 @@ REQUIRED = [
     Statement(GUIDE, "limit: pause", "A pause of the host between the last judgment and the first instruction of the use is not seen."),
     Statement(GUIDE, "limit: one call", "A wait gate serves one call at a time. While one observation or use runs, or your revocation source answers, no other registration is checked."),
     Statement(GUIDE, "limit: whole seconds", "the age of an answer from a cache, and any age across a suspend, can be understated by less than one second."),
+    Statement(GUIDE, "limit: large ledger", "On a ledger so large that this takes longer than the maximum revocation age, every delivery is charged and then withheld."),
     Statement(GUIDE, "limit: two wrong clocks", "Two wrong clocks that agree are not detected."),
     # Clocks, contact and the point of no return.
     Statement(GUIDE, "age", "**Age is the greater of two elapsed times,** one on the wall clock and one on the monotonic clock."),

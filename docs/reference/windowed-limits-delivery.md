@@ -132,7 +132,7 @@ The [spec](../../specs/079-hf-206/spec.md#integration-rechecks) and the [plan](.
 | HF-212 | Done. The record has the optional member `window_usage`, and replay counts the periods again with `WindowTally`. `hf206_decisions_under_limits_over_a_period_are_reproduced`, `hf206_a_refusal_for_unknown_usage_is_reproduced`, `hf206_a_profiled_record_holds_the_usage_of_its_periods` and `hf206_usage_over_periods_has_one_encoding` cover it |
 | HF-207 | The lookup of an operation goes before the usage is read. A returned permit appends no receipt and uses no slot |
 | HF-911 | No prompt code or statement changed here. Run the approver test of this story on the merged tree |
-| HF-208 | A recheck during a wait must not charge. **Checked on the tree that holds both stories:** a check and the last judgment before a use charge nothing (`each_event_has_its_own_receipt_and_charge_before_its_use`), and that judgment gets the usage that the committing transaction read (`a_limit_over_a_period_holds_on_a_stream`) |
+| HF-208 | A recheck during a wait must not charge. **Checked on the tree that holds both stories:** a check and the last judgment before a use charge nothing (`an_expiry_or_a_stored_revocation_ends_each_idle_wait_with_one_denial`, `each_event_has_its_own_receipt_and_charge_before_its_use`), and that judgment gets the usage that the committing transaction read (`a_limit_over_a_period_holds_on_a_stream`) |
 | HF-210 | A profiled grant still needs an enforcement point that accepts it |
 | HF-103 | It owns the load-sensitive HTTP tests. The new HTTP test has no time limit of its own |
 

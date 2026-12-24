@@ -490,3 +490,20 @@ fn a_limit_over_a_period_holds_on_a_stream() {
     assert!(matches!(attempt.outcome, Outcome::Used { .. }));
     assert_eq!(server.charged()[1].0, 3);
 }
+
+/// A full sum refuses the event and leaves the wait open. It is served again once the period has
+/// passed.
+#[test]
+fn a_sum_over_a_period_holds_on_a_stream() {
+    let child = format!("{}\n  AND 1.5 USD sum(m.cost) in any 1 minute", WATCH[1]);
+    let server = Server::with(chain_until(&[WATCH[0], &child], END));
+    let mut waits = server.waits(limits(), ServerRevocations::StoredOnly);
+    let id = server.register(&mut waits);
+    assert_eq!(used(server.deliver(&mut waits, id)).0, Ok("shown"));
+    kept_refusal(server.deliver(&mut waits, id), 28);
+    assert_eq!(server.charged()[1], (1, "1.5".into()));
+
+    server.time.pass(61);
+    assert_eq!(used(server.deliver(&mut waits, id)).0, Ok("shown"));
+    assert_eq!(server.charged()[1], (2, "3.0".into()));
+}

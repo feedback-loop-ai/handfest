@@ -317,8 +317,8 @@ A handoff follows the same order. It ends its registration as soon as the resour
 
 A refusal is of one of two kinds.
 
-* **A standing refusal ends the registration for good:** the tenant, the grants or their proofs, a revocation, the trust policy, or an exhausted limit on the number of calls. A [limit over a period](../reference/windowed-limits.md) counts too, although it admits calls again later: the caller then registers again.
-* **An event refusal leaves a wait open:** the event's resource, its facts, a condition, a limit on a sum, or a resource that could not be opened.
+* **A standing refusal ends the registration for good:** the tenant, the grants or their proofs, a revocation, the trust policy, or an exhausted limit on the number of calls. A limit on calls [over a period](../reference/windowed-limits.md) counts too, although it admits calls again later: the caller then registers again.
+* **An event refusal leaves a wait open:** the event's resource, its facts, a condition, a limit on a sum, also over a period, or a resource that could not be opened.
 
 **Every ending is reported once.** `register`, `deliver`, `handoff` and `check` each return every registration that has ended and was not yet reported, with the cause. `EndCause::Refused` has its denial in the ledger, and `EndCause::Unrecorded` has none that is known. A cancellation answers for itself and is not listed.
 
@@ -338,6 +338,7 @@ These limits remain:
 * A wait gate serves one call at a time. While one observation or use runs, or your revocation source answers, no other registration is checked.
 * The wall clock counts whole seconds, so the age of an answer from a cache, and any age across a suspend, can be understated by less than one second.
 * Two wrong clocks that agree are not detected.
+* Under a [limit over a period](../reference/windowed-limits.md#what-a-decision-costs) the ledger counts its receipts after it has read the clock. On a ledger so large that this takes longer than the maximum revocation age, every delivery is charged and then withheld. Raise the age or start a new ledger.
 
 ### Clocks and contact
 
