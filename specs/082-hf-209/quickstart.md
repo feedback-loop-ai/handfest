@@ -42,7 +42,7 @@ grep -h "^SF:.*examples/mail_conformance/" .brokkr/state/hf209/*.lcov | sort | u
 rm -rf "$proof"
 ```
 
-Each feature set has a target directory of its own. The run of the example adds to the counts of its tests, and the report leaves out no directory, because `llvm-cov` leaves out examples and tests by default. The last list must name every code file of the example twice.
+Each feature set has a target directory of its own. The run of the example adds to the counts of its tests, and the report leaves out no directory, because `llvm-cov` leaves out examples and tests by default. The last list must name every code file of the example that holds a function body twice. The delivery record names each other file of the example and says that it holds declarations only, because such a file gets no coverage record.
 
 For each row of the [verification table](plan.md#verification), run a guard trial on a copy outside this checkout with its own `CARGO_TARGET_DIR`, remove one guard so that the copy still compiles, require a failure, and delete both.
 
@@ -61,6 +61,6 @@ The gate keeps temporary files in memory, so delete each trial before the next.
 * The runner reports as many runs as cases times two, and every step of each.
 * No test sleeps, starts a timer or opens a socket. No existing test, assertion or timeout changes.
 * The diff command prints nothing. Keep the `:(glob)` form: without it a pattern such as `crates/*/src` matches no file and the check cannot fail.
-* Coverage counts only the files this story adds, with a run of the example included, each unreached line or arm with a written reason. The report must name every code file under `examples/mail_conformance`; one that leaves them out measures nothing.
+* Coverage counts only the files this story adds, with a run of the example included, each unreached line or arm with a written reason. The report must name every code file of the example that holds a function body; one that leaves such a file out measures nothing. The delivery record names each other file of the example and says that it holds declarations only, because such a file gets no coverage record.
 * A failure of a test outside the story is recorded with its output and owner. `hf903_http_tests` belongs to HF-103.
 * None of this shows anything about a Swarmail build.
