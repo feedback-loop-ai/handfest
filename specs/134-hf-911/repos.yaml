@@ -1,0 +1,31 @@
+{
+  "feature": "134-hf-911",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-approver/src/prompt.rs",
+        "crates/handfest-approver/src/tmux.rs",
+        "crates/handfest-approver/src/tmux_input.rs",
+        "crates/handfest-approver/src/tmux_modes.rs",
+        "crates/handfest-approver/src/tmux_stream_identity.rs",
+        "crates/handfest-approver/src/tmux_stream_owner.rs",
+        "crates/handfest-approver/src/tmux_terminal.rs",
+        "crates/handfest-approver/src/tty_exchange.rs",
+        "crates/handfest-approver/src/tty_exchange_ending_tests.rs",
+        "crates/handfest-approver/src/tty_exchange_tests.rs",
+        "crates/handfest-approver/tests/tty_prompt_binary_tests.rs",
+        "README.md",
+        "ARCHITECTURE.md",
+        "docs/security-model.md",
+        "docs/status.md",
+        "docs/guides/quickstart.md",
+        "docs/guides/folder.md",
+        "docs/reference/cli.md",
+        "docs/reference/terminal-prompt-delivery.md"
+      ]
+    }
+  ]
+}

@@ -45,9 +45,10 @@ pub(crate) fn require_flowing(snapshot: &StreamSnapshot, clock: &Clock) -> Resul
         let flowing = class != StreamClass::Terminal
             || wait_ready(fd, PollFlags::OUT, clock, clock.now()) == Ok(PollFlags::OUT);
         if !flowing {
-            return Err(PromptError::Io(
-                "popup terminal output is suspended or unavailable".to_string(),
-            ));
+            let noun = snapshot.surface().noun;
+            return Err(PromptError::Io(format!(
+                "{noun} terminal output is suspended or unavailable"
+            )));
         }
     }
     Ok(())
@@ -110,8 +111,19 @@ pub(crate) const fn progress(written: Result<usize, Errno>) -> Result<usize, Err
     }
 }
 
-/// Writes all of `bytes` before `limit` on a nonblocking descriptor.
+/// Writes popup output. See [`write_named`].
 pub(crate) fn write_bounded(
+    fd: &OwnedFd,
+    bytes: &[u8],
+    clock: &Clock,
+    limit: Tick,
+) -> Result<(), PopupDecision> {
+    write_named("tmux popup output", fd, bytes, clock, limit)
+}
+
+/// Writes all of `bytes` before `limit` on a nonblocking descriptor. A failure reports `name`.
+pub(crate) fn write_named(
+    name: &str,
     fd: &OwnedFd,
     bytes: &[u8],
     clock: &Clock,
@@ -133,9 +145,7 @@ pub(crate) fn write_bounded(
         match blocked {
             Ok(()) | Err(Errno::INTR) => {}
             Err(err) => {
-                return Err(PopupDecision::Io(format!(
-                    "failed to write tmux popup output: {err}"
-                )));
+                return Err(PopupDecision::Io(format!("failed to write {name}: {err}")));
             }
         }
     }

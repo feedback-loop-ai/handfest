@@ -30,7 +30,7 @@ You can also limit **which files** an assistant can read, **how many times** it 
 2. **Check each request.** Handfest runs outside the AI. It checks the signed rules and remaining budget before forwarding a request.
 3. **Review or revoke.** Inspect the record of approvals and denials with `handfest audit`. [Revoke permission](docs/guides/quickstart.md#44-revoke-immediately-handfest-revoke) if the work ends early.
 
-The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
+The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone terminal prompt (`--prompt tty`) approves only on one exact `yes` line that it reads for the request on screen, and it refuses extra input. Wait for its complete question; what you type is not shown ([terminal prompt](docs/reference/cli.md#terminal-prompt)).
 
 Handfest checks only requests routed through it. If an assistant can reach the same tool another way, that access needs its own controls. See the [security model](docs/security-model.md).
 
