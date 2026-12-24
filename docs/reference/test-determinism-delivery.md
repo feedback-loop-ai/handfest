@@ -130,14 +130,18 @@ Each run is a whole test program. A run counts only if its load ran before and a
 | `hardening_and_denial` at the base `5aae241c` | L1, disk, and again in memory | 50 and 50 | S-19: 0. I-22: 2 on disk and 1 in memory, by its two causes. On disk a reader waited 5 s in vain beside syncs of up to 5,030 ms; in memory the open returned after 18.7 ms, and the old test asked for 20 ms of the 30 ms that its helper slept |
 | `read_beside_writer` (I-25, unchanged) | L1, disk | 200 | 3, all in one stall of the disk. The case of the short poll in the same program, `blocked_handles_take_the_lock_soon_after_it_is_free`: 0 |
 | `read_beside_writer` (I-25, unchanged) | Second load, disk | 200 | 7. Median sync 31 to 113 ms, longest 120 to 2,670 ms. The short poll: 0 |
+| Ledger: library and `read_beside_writer`, after the repair of I-25, three ledger programs at once | L1, disk, and again in memory | 50 and 50 each | 0. On disk the probe saw 3,106 syncs, median 22 ms, longest 7,371 ms |
+| `window_limit` of the ledger | L1, in memory | 50 | 0 |
 
-The approver, MCP and HTTP rows ran at the join `516aef1f`, and the repeated approver program at `f6c453f7`. The ledger rows after the change ran at `0f4ffe24`. The commits between them touch no file of the other programs. A probe measured one small sync every half second beside the 25 programs of that last series: 6,698 syncs, median 6 ms, 95% at most 126 ms, longest 22.3 s. Another project built and tested on part of the same CPUs during that series, so its load was above L1.
+The approver, MCP and HTTP rows ran at the join `516aef1f`, and the repeated approver program at `f6c453f7`. The ledger rows after the change ran at `0f4ffe24`, and the last two rows at `91bf0e7b`, whose tests and code are those of the delivered revision. The commits between them touch no file of the other programs. A probe measured one small sync every half second beside the 25 programs of that last series: 6,698 syncs, median 6 ms, 95% at most 126 ms, longest 22.3 s. Another project built and tested on part of the same CPUs during that series, so its load was above L1.
+
+A second form of I-13 was seen once, in the GitHub checks of another story on the base: `hf212_http_serves_on_after_a_denial_without_a_record` ended with `Connection reset by peer`. The old helper found its port with a listener that it closed again. The child of a neighbouring test holds a copy of that listener between `fork` and `exec`, the start loop connected to the copy and took it for the server, and the next request was reset. With a child that waits 60 ms before `exec`, the old helper failed in 6 of 6 runs with the same message, and the new one passed 6 of 6 with six such children beside the start. I-04 has the same cause and failed once on the same base.
 
 Storage: "disk" is ext4 under `/var/tmp`. An earlier series, at `9ac02f4`, named its storage disk but used `/tmp`, which is tmpfs on this host. It is not counted here.
 
 Two series are void. In one all 50 runs of `socket_and_client` failed, because `rustc`, which that program calls, was not on the path of the harness. In the other, `tmux_managed_binary` had a temporary directory whose path is too long for a Unix socket. Both were repeated.
 
-The workspace tests ran three times with default features and three times with all features beside L1: {{WORKSPACE}}
+The workspace tests ran three times with default features and three times with all features beside L1: 0 of 2,902 tests failed in each run with default features, and 0 of 2,928 in each run with all features. The three runs of each kind took between 939 and 1,461 s. The two kinds ran side by side, each beside eight busy loops of its own, and one sync writer wrote to the same disk. These runs were at `839a0d58`, whose code and tests are those of `91bf0e7b`.
 
 ## MCP replies
 
@@ -235,7 +239,7 @@ HF-111 refreshes these. Dated records that name old places are not edited; the t
 | Story | Result |
 | --- | --- |
 | HF-203 | `resource_ledger`, `resource_gate`, `resource_gate_order`, `resource_example` and `resource_gate_ledger`: 0 of 50 failed each, under L1 on disk |
-| HF-206, HF-207 | `window_limit` of the core and of the ledger: 0 of 50 failed each, under L1 on disk. The other ledger tests ran in the ledger programs and in the workspace runs. I-21 to I-26 and S-02 ran on the tree that holds both |
+| HF-206, HF-207 | `window_limit` of the core and of the ledger: 0 of 50 failed each, under L1 on disk, and that of the ledger again in memory. The other ledger tests ran in the ledger programs and in the workspace runs. I-21 to I-26 and S-02 ran on the tree that holds both |
 | HF-208 | `wait_gate_bounds`, `wait_gate_check`, `wait_gate_delivery`, `wait_gate_handoff`, `wait_gate_outage`, `wait_gate_revocation` and `wait_gate_ledger`: 0 of 50 failed each, under L1 on disk |
 | HF-211 | `run_broker`: 0 of 50 failed, under L1 on disk |
 | HF-212 | `hf212_capture_tests` of HTTP and MCP: 0 of 50 failed each |
