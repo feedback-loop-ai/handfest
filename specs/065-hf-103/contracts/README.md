@@ -67,7 +67,7 @@ A test module of the program, beside `tests` and `boundary_tests` in `main.rs`. 
 
 ### Schedule E report
 
-Only in a disposable copy: the file that `HF103_OWED` names gets one line for each session that ended at its drain limit with owed replies. No tracked file reads or writes it.
+Only in a disposable copy: the file that `HF103_OWED` names gets one line for each session with the default limit that ended at it with owed replies. A session with a limit of its own writes nothing. No tracked file reads or writes it.
 
 ### Controlled approver clock
 

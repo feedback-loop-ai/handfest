@@ -66,7 +66,7 @@ A controlled clock already reaches `CallerFlow`, `DirectRun`, `Attempt` and `Str
 | --- | --- |
 | A longer shutdown window in the fixtures, as the trust and window fixtures already do | A longer timeout as the cure, which the commission excludes |
 | Repair only the three fixtures that have failed | Leaves the same cause in the rest of the family |
-| **Chosen:** hold client input until the expected frames arrive | Matches a client that listens. Cost: many fixtures change, and they no longer meet early EOF by accident. The dedicated EOF tests own what a limit does, each with a limit of its own. The default of 500 ms had no owner but those accidents, so it gets [one case](plan.md#the-default-drain-limit) |
+| **Chosen:** hold client input until the expected frames arrive | Matches a client that listens. Cost: many fixtures change, and they no longer meet early EOF by accident. The dedicated EOF tests own what a limit does. They set limits of their own or, as I-18, pass with any limit below 5 s. The default of 500 ms had no owner but those accidents, so it gets [one case](plan.md#the-default-drain-limit) |
 
 [Schedule E](plan.md#schedule-e) was chosen over delaying each fake upstream: it is one disturbance for the whole family, including the binary tests, and needs no edit of a fixture.
 
@@ -74,7 +74,7 @@ A controlled clock already reaches `CallerFlow`, `DirectRun`, `Attempt` and `Str
 | --- | --- |
 | Every upstream line, 100 ms (earlier draft) | A fixture with 1,024 notifications needs 102 s and fails for the delay alone, so neither proof can be made for it |
 | The first upstream line only | A fixture that ends its input after an early reply is left to chance |
-| **Chosen:** a reply is held until the client's end of input is in the channel, or 100 ms, once for each time new client input was read | The order in the channel decides, not the time. Membership starts from what the session reports, so a fixture that asserts nothing about a lost reply is found too. Tests of a silent upstream report as well and are listed as expected |
+| **Chosen:** an answer of the upstream is held until the client's end of input is in the channel, or 100 ms, once for each time new client input was read | The order in the channel decides, not the time. Membership starts from what the session reports, so a fixture that asserts nothing about a lost reply is found too. Tests of a silent upstream report as well and are listed as expected |
 
 ### Expiry of the managed popup (S-21)
 
