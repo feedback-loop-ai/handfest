@@ -11,6 +11,9 @@ use crate::{
     Recorded, ResourceCall, ResourceLedger, Screening, TransactionalResourceLedger, UnverifiedCall,
 };
 
+#[path = "anchored_list.rs"]
+mod list;
+
 impl<L: TransactionalResourceLedger, W: CheckpointWitness> ResourceLedger for AnchoredLedger<L, W> {
     fn record_resource_unverified(
         &mut self,

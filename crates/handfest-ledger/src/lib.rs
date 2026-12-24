@@ -9,6 +9,7 @@ mod audit;
 mod checkpoint_store;
 mod codec;
 mod history;
+mod list;
 #[cfg(all(test, unix))]
 mod lock_probe_test_util;
 mod log_files;
@@ -61,6 +62,7 @@ pub use handfest_core::revocation_auth::{
 };
 pub use handfest_core::Verdict;
 pub use history::RecordedDecision;
+pub use list::{ListCall, ListLedger, ListScreening, TransactionalListLedger};
 pub use log_files::{checkpoint_staged_paths, CheckpointStagedPaths};
 #[cfg(feature = "witness-ots")]
 pub use ots::{

@@ -21,6 +21,9 @@ use crate::{
     RevocationAuthenticator, Screening, SqliteLedger, TransactionalResourceLedger, UnverifiedCall,
 };
 
+#[path = "write_list.rs"]
+mod list;
+
 /// What one transaction read for its judgment.
 struct Read {
     tip: LedgerTip,
@@ -37,15 +40,25 @@ impl Read {
         call: &ResourceCall<'_>,
         usage: QuotaSnapshot,
     ) -> Result<Self, LedgerError> {
+        Self::take_with(tx, authenticator, call.extra_revocations, call.clock, usage)
+    }
+
+    fn take_with<A: RevocationAuthenticator>(
+        tx: &Transaction<'_>,
+        authenticator: &A,
+        extra_revocations: &RevocationSnapshot,
+        clock: &dyn Fn() -> i64,
+        usage: QuotaSnapshot,
+    ) -> Result<Self, LedgerError> {
         let mut revocations = load_authenticated_revocations(tx, LedgerLayout::V2, authenticator)?;
-        revocations.extend_from(call.extra_revocations);
+        revocations.extend_from(extra_revocations);
         #[cfg(test)]
         faults::check(Step::RevocationsRead)?;
         Ok(Self {
             tip: load_tip(tx)?,
             usage,
             revocations,
-            now: (call.clock)(),
+            now: clock(),
         })
     }
 
