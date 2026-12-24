@@ -6,64 +6,73 @@ Make each premise observed or controlled. Keep every product value. Details per 
 
 ### Evidence gathered for this design
 
-No Rust target was built or run: the sandbox has no toolchain. What was run:
+No Rust target was built or run: the sandbox has no toolchain. What was run, with output under `.brokkr/state/hf103/logs`:
 
 | Probe | Result | Use |
 | --- | --- | --- |
-| C program, socket read with `SO_RCVTIMEO`, child sends signals | `SIGCHLD`, `SIGWINCH` by default action: no interruption. `SIGSTOP`, `SIGCONT`: `EINTR` | I-07 |
+| C program, socket read with `SO_RCVTIMEO`, a child sends signals | `SIGCHLD`, `SIGWINCH` at default action: no interruption. `SIGSTOP`, `SIGCONT`: `EINTR` | I-07 |
 | Python, `AF_UNIX` socket bound and never listening, descriptor open | `connect` refused | I-04 |
 | Python, child listening on port 0; parent matches `/proc/<pid>/fd` socket inodes with `/proc/<pid>/net/tcp` listeners | The child's port found | I-11 to I-13 |
-| `strace -e inject=fdatasync:delay_exit=200000` on a small program | 14 ms sync became 202 ms; injection works here | P5 schedules |
+| Python SQLite 3.46.1: one connection holds a read, a second starts `BEGIN EXCLUSIVE` | A zero-wait third read is refused while the writer waits; no journal file exists yet; the writer commits after release | Ledger rounds observe the refusal, not the journal |
+| `strace -e inject=fdatasync:delay_exit=200000` | 14 ms sync became 202 ms | Sync-delay schedules |
+| Text search for MCP tests that end client input and expect a reply | Up to 56 functions, helpers and local refusals among them | S-14 |
+| `python3 -I scripts/check-hf2*-documents.py` | Seven pass at the base | Regression check for FR-021 |
 
-From history and records: `bf5bb3f`, `6aa4083`, `0451828` and `e4b2960` already changed I-14, I-19, I-08 and the popup test. `p256-conformance.md` reproduced four ledger tests with delayed syncs before HF-910. Those runs do not show the present state.
+From history and records: `bf5bb3f`, `6aa4083` and `0451828` repaired I-14, I-19 and I-08. `e4b2960` changed the popup deadline test and left its budget race. `p256-conformance.md` reproduced ledger failures with delayed syncs before HF-910; those runs do not show the present state.
 
 ## Alternatives
 
 ### The simpler alternative: more time and less parallelism
 
-Raise each budget and limit, and run the workspace with `--test-threads=1`. It is a few lines. It hides faults instead of naming them, is excluded by the commission, keeps every outcome dependent on the host, and would not fix the port collisions, the inherited descriptor, the early client EOF or the signal. Rejected.
+Raise each budget and limit and run the workspace with `--test-threads=1`. It is a few lines. It hides faults instead of naming them, is excluded by the commission, leaves every outcome dependent on the host, and fixes none of the port collisions, the inherited descriptor, the early client EOF or the signal. Rejected.
 
 ### Popup deadline (I-01)
 
 | Option | Why not |
 | --- | --- |
-| Longer child budget | Excluded; above 25 ms left the popup approves |
-| `SIGSTOP` and `SIGCONT` the child | Still a timing window; loses the quiet-window detection |
-| Name the absolute deadline in a managed attempt path | Still a real window, and expiry is polled before the read |
-| Preloaded clock library or debugger injection | The clock is read through the vDSO or direct calls; external tooling in a gate |
+| Longer child budget | Excluded; above 25 ms the popup approves |
+| `SIGSTOP` and `SIGCONT` the child | Still a timing window |
+| Preloaded clock library or debugger injection | External tooling in a gate; the clock is read through direct calls |
 | Environment variable or feature in the binary | A test seam that changes behavior |
-| Accept either `Ok(0)` or `Ok(4)` | Wider acceptance |
+| Accept `Ok(0)` or `Ok(4)` | Wider acceptance |
 | **Chosen:** split | The real program proves what holds on every schedule; `DirectRun` on a controlled clock proves consumption. Cost: consumption is proven on the production pipeline, not in a separate executable |
 
 ### Approver budgets (I-02, I-09, I-10)
 
-A controlled clock exists and reaches `CallerFlow`, `DirectRun`, `Attempt` and `StreamTask`. Tradeoff: three assertions move from the integration target to unit tests, so they no longer go through `TmuxPrompt`'s public constructor. One new public case (`prompt_with_timeout(0)`) keeps the budget override visible there. A clock parameter for `AutoPrompt` was not added: its one test has not failed.
+A controlled clock already reaches `CallerFlow`, `DirectRun`, `Attempt` and `StreamTask`. Tradeoff: assertions move from the integration target to unit tests and no longer pass through the public constructor. One public case (`prompt_with_timeout(Duration::ZERO)`) keeps the per-call override visible there. A clock parameter for `AutoPrompt` was not added: its one test has not failed.
 
 ### HTTP addresses
 
 | Option | Tradeoff |
 | --- | --- |
-| Port from process ID, or bind and drop (today) | Collides |
-| Retry on bind failure | A retry |
-| A different loopback address per process | Not available by default on macOS; still a choice that can collide |
+| Port from the process ID, or bind and drop (today) | Collides |
+| Retry on a bind failure | A retry |
+| A loopback address per process | Not available by default on macOS; still a choice that can collide |
 | Print the bound address from the product | Changes output |
-| **Chosen:** child binds port 0, fixture reads it from `/proc` | No choice to collide and no identity question. Linux only; other Unix hosts keep the present probe, named as a limit and unverified. CI tests run on Linux |
+| **Chosen:** the child binds port 0 and the fixture reads it from `/proc` | No choice to collide and no identity question. Linux only; other Unix hosts keep the present probe, named as a limit and unverified |
 
 ### MCP replies
 
-Raising the 500 ms limit was excluded and would still race. Holding client input open until the expected frames arrive matches a client that listens. Tradeoff: these fixtures no longer exercise early EOF by accident; the dedicated EOF tests own it on purpose.
+| Option | Tradeoff |
+| --- | --- |
+| A longer shutdown window in the fixtures, as the trust and window fixtures already do | A longer timeout as the cure, which the commission excludes |
+| Repair only the three fixtures that have failed | Leaves the same cause in the rest of the family |
+| **Chosen:** hold client input until the expected frames arrive | Matches a client that listens. Cost: many fixtures change, and they no longer meet early EOF by accident; the dedicated EOF tests own it on purpose |
+
+Schedule E (window zero, upstream lines delayed) was chosen over delaying each fake upstream: it is one disturbance for the whole family, including the binary tests, and needs no edit of a fixture.
 
 ### Ledger
 
 | Option | Tradeoff |
 | --- | --- |
-| Temporary files in memory only | Removes the slow disk from the proof, not from the fixture; SC-007 asks for disk |
+| Temporary files in memory only | Removes the disk from the proof, not from the fixture |
 | Retry on busy, or accept busy | Excluded |
-| A writer clock override too, and move writer tests into the crate | Fully independent of the disk. Adds a second production seam and copies a large integration rig |
-| **Chosen:** reader clock override in-crate; bounded rounds through the public API | Readers in-crate do not depend on the disk at all. Public-API tests still need up to three transactions to finish within 5 s; a disk slower than that is reported busy, which the product documents. They no longer ask a reader to get in during an unbroken run of 30 or 40 writes, which the product does not promise |
+| A writer clock override, with writer tests moved into the crate | Independent of the disk; a second seam and a copied integration rig |
+| Barriers only at the ends of each round | Simple, but whether a read overlaps a write is left to scheduling |
+| **Chosen:** reader clock override in the crate; held first commit and two-write rounds through the public API | Overlap holds by construction. Public-API tests still need two transactions to finish within 5 s, which the product documents as busy on a slower disk. They stop asking a reader to get in during an unbroken run of 30 or 40 writes |
 
-The override must not be read as a longer timeout. The budget stays 5 s; the fixture states when the writer releases, which the test is about, instead of hoping the syncs finish in time. The busy cases keep the real clock.
+The override is not a longer timeout: the wait stays 5 s, and the fixture states when the writer releases.
 
 ### Source of a lost MCP reply
 
-A product defect would be a reply missing while the client still listens. Reading `session.rs` shows none; the plan requires a trace before any fixture changes and names the stop rule.
+A product defect would be a reply missing while the client still listens. Reading `session.rs` shows none behind the recorded failures; the plan requires a trace before any fixture changes and names the stop rule.
