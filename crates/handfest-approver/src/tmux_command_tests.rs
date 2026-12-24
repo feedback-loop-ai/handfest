@@ -457,6 +457,20 @@ impl Timeline<'_> {
         self.await_stamp();
     }
 
+    /// Waits until production has seen the end of a client that ends without the clock, if the run
+    /// has one.
+    fn await_client_ends(&self, clients: usize) {
+        if clients == 0 {
+            return;
+        }
+        let [_, stdout, stderr] = self.fake.process();
+        eventually("end of the client", || {
+            let is_open = holds_descriptor(&stdout) || holds_descriptor(&stderr);
+            self.fake.is_reaped() && !is_open
+        });
+        self.await_stamp();
+    }
+
     /// Lets the controlled time pass from `from` on until the caller is back. The caller sees each
     /// step, so a caller that is held up loses no time.
     fn pass_from(&self, from: u64) {
@@ -809,6 +823,11 @@ impl Failure {
         let job = fake.job().expect("ownership records stay");
         assert!(!job.root.join("result.txt").exists());
         assert!(!job.proposal.join("result.txt").exists());
+        if self.prefix > 0 {
+            // The owner retires the storage in time that this clock does not show. The caller must
+            // not need the cutoff for it.
+            eventually("retirement before the cutoff", || !job.root.exists());
+        }
         timeline.at(ended + 250);
         timeline.await_return();
         self.require_disposal(fake, watch, &before);
@@ -1087,7 +1106,10 @@ fn tmux_wrapped_system_runner_keeps_its_possible_jobs() {
             for route in ROUTES {
                 let fake = Fake::new(fixture.clone(), script);
                 fake.set("diagnostic", UNCONNECTED_TEXT);
-                let drive = |timeline: &Timeline<'_>| timeline.pass_from(1);
+                let drive = |timeline: &Timeline<'_>| {
+                    timeline.await_client_ends(submissions);
+                    timeline.pass_from(1);
+                };
                 let outcome = run_as(&runner, route, &fake, pool, 10_000, popup_bin, drive);
                 assert_eq!(outcome, expected, "{route:?}");
                 // The native discovery ran, so the attempt had a client of its own.

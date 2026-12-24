@@ -639,9 +639,16 @@ fn auto_prompt_spends_detection_time_from_its_own_deadline() {
     };
     let slow = Duration::from_millis(60);
 
-    // Detection ends after the deadline. Nothing is launched.
-    let (outcome, launched) = prompt(slow, false, Duration::from_millis(40));
-    assert_eq!((outcome, launched), (timed_out(), Vec::new()));
+    // Detection ends after the deadline. Nothing is launched. The clock takes no real time, so a
+    // wait that it does not see would make every prompt late.
+    let is_quick = |_| {
+        let started = Instant::now();
+        let (outcome, launched) = prompt(slow, false, Duration::from_millis(40));
+        let elapsed = started.elapsed();
+        assert_eq!((outcome, launched), (timed_out(), Vec::new()));
+        elapsed < Duration::from_millis(200)
+    };
+    assert!((0..20).any(is_quick), "every expired prompt was late");
     // Detection in time leaves only the remainder for the discovery.
     let (outcome, launched) = prompt(slow, false, Duration::from_millis(500));
     assert!(matches!(

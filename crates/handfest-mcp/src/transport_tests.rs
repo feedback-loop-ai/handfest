@@ -211,6 +211,16 @@ fn live_writer_failure_preserves_raw_os_error_via_event_and_take_writer_error() 
 
 #[test]
 fn send_upstream_never_blocks_when_writer_queue_is_full_and_wakes_on_drain() {
+    // Load can only lengthen a call, so one short one shows that the product does not wait.
+    let is_quick = |_| send_beside_a_full_queue() < Duration::from_millis(250);
+    assert!(
+        (0..20).any(is_quick),
+        "every send beside a full queue was late"
+    );
+}
+
+/// Real time that one more frame takes beside a full queue.
+fn send_beside_a_full_queue() -> Duration {
     let (gate_tx, gate_rx) = mpsc::sync_channel(1);
     let (entered_tx, entered_rx) = mpsc::sync_channel(1);
     let (_client_hold_tx, client_hold_rx) = mpsc::sync_channel(1);
@@ -247,10 +257,11 @@ fn send_upstream_never_blocks_when_writer_queue_is_full_and_wakes_on_drain() {
     let (sent_tx, sent_rx) = mpsc::sync_channel(1);
     let sender = thread::spawn(move || {
         let frame = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let started = Instant::now();
         let sent = transport.send_upstream(frame.to_string());
-        let _ = sent_tx.send((transport, sent));
+        let _ = sent_tx.send((transport, sent, started.elapsed()));
     });
-    let (mut transport, sent) = sent_rx
+    let (mut transport, sent, elapsed) = sent_rx
         .recv_timeout(Duration::from_secs(20))
         .expect("send_upstream blocked when writer queue was full");
     sender.join().unwrap();
@@ -271,6 +282,7 @@ fn send_upstream_never_blocks_when_writer_queue_is_full_and_wakes_on_drain() {
     transport
         .finish_writer(Duration::MAX)
         .expect("finish_writer(Duration::MAX) must succeed without panicking");
+    elapsed
 }
 
 #[test]

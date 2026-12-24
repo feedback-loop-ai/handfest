@@ -37,13 +37,19 @@ const CASE_LIMIT: Duration = Duration::from_secs(60);
 /// Runs `body` in its own process, so no case sees server reservations of another one. The parent
 /// starts this test binary again with the exact test name and requires the completion marker.
 fn isolated(test: &str, label: &str, body: impl FnOnce()) {
+    isolated_output(test, label, body);
+}
+
+/// Like [`isolated`]. Returns what the case printed, and nothing inside a process of a case.
+fn isolated_output(test: &str, label: &str, body: impl FnOnce()) -> Option<String> {
     let marker = format!("hf907 case complete: {test}/{label}");
     match std::env::var(CASE_VARIABLE) {
         Ok(selected) if selected == label => {
             body();
             println!("{marker}");
+            None
         }
-        Ok(_) => {}
+        Ok(_) => None,
         Err(_) => {
             let child = Command::new(std::env::current_exe().expect("test binary path"))
                 .args(["--exact", test, "--test-threads=1", "--nocapture"])
@@ -63,6 +69,7 @@ fn isolated(test: &str, label: &str, body: impl FnOnce()) {
                 output.status,
                 String::from_utf8_lossy(&output.stderr)
             );
+            Some(stdout.into_owned())
         }
     }
 }
@@ -634,23 +641,42 @@ fn beside_hung_command(
     elapsed
 }
 
-/// Load can only lengthen a prompt, so one short one shows what the product does.
+/// Load can only lengthen a prompt, so one short one shows what the product does. Each prompt has a
+/// process of its own, because a hung popup keeps one of the two server places of its process.
 #[test]
 fn tmux_prompt_leaves_a_hung_command_at_the_deadline_in_real_time() {
+    const IN_TIME: &str = "the prompt was left in time";
     const LIMIT: Duration = Duration::from_millis(800);
-    let hung_list = |_| {
+    let hung_list = || {
         beside_hung_command(Vec::new(), |outcome| {
             matches!(outcome, Err(PromptError::CommandFailed { program, detail })
                 if program == "tmux" && detail.contains("timed out"))
-        }) < LIMIT
+        })
     };
-    assert!((0..20).any(hung_list));
-    let hung_popup = |_| {
+    let hung_popup = || {
         let steps = vec![list_clients_step("0\t0\t100\t/dev/pts/1\n")];
         let expired = denial("tmux approval prompt timed out");
-        beside_hung_command(steps, |outcome| *outcome == expired) < LIMIT
+        beside_hung_command(steps, |outcome| *outcome == expired)
     };
-    assert!((0..20).any(hung_popup));
+    let cases: [(&str, &dyn Fn() -> Duration); 2] = [("list", &hung_list), ("popup", &hung_popup)];
+    for (label, prompt) in cases {
+        let is_left_in_time = |_| {
+            let printed = isolated_output(
+                "tmux_prompt_leaves_a_hung_command_at_the_deadline_in_real_time",
+                label,
+                || {
+                    if prompt() < LIMIT {
+                        println!("{IN_TIME}");
+                    }
+                },
+            );
+            printed.is_none_or(|printed| printed.contains(IN_TIME))
+        };
+        assert!(
+            (0..20).any(is_left_in_time),
+            "{label}: every prompt was late"
+        );
+    }
 }
 
 #[test]

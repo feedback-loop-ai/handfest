@@ -795,7 +795,20 @@ fn tmux_capacity_requires_owned_disposal() {
 
 #[test]
 fn tmux_attempt_retires_with_one_complete_cancellation_record() {
-    let trial = trial(ServerState::Waiting);
+    // The clock stands still, so load cannot end the disposal early. Its real time must still fit
+    // into the grace, and load can only prevent that for some.
+    let is_in_time = |_| conclusion_of_a_cancelled_attempt() < CLEANUP_GRACE;
+    assert!(
+        (0..20).any(is_in_time),
+        "every disposal outlasted the grace"
+    );
+}
+
+/// Real time that the conclusion needs once the retirement can go on.
+fn conclusion_of_a_cancelled_attempt() -> Duration {
+    let paced = Paced::at(1_000, |_, _| {});
+    let budget = Duration::from_secs(10);
+    let trial = trial_on(paced.clock.clone(), budget, ServerState::Waiting);
     let root = trial.display.ancestors().nth(2).unwrap().to_path_buf();
     let control = File::open(root.join("control")).unwrap();
     let lease = || flock(&control, FlockOperation::NonBlockingLockShared).is_ok();
@@ -816,13 +829,16 @@ fn tmux_attempt_retires_with_one_complete_cancellation_record() {
     assert_eq!(trial.attempt.cutoff(), Some(cutoff));
     trial.attempt.refine(denied("refined"));
     fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
+    let started = Instant::now();
     assert_eq!(trial.attempt.conclude(), denied("refined"));
+    let elapsed = started.elapsed();
     assert_eq!(fs::read_dir(trial.base.path()).unwrap().count(), 0);
     assert_eq!(
         free_slots(trial.pool),
         2,
         "closed and disposed without a job"
     );
+    elapsed
 }
 
 #[test]
@@ -877,57 +893,71 @@ fn release(hold: &mpsc::Sender<()>, step: &str) {
 
 #[test]
 fn tmux_caller_returns_by_cutoff_with_held_owner() {
+    // Hardly any real time passes on the paced clock. A wait that this clock does not see would
+    // lengthen every call, and load can only do that to some.
+    for step in ["allocation", "evaluate", "publish", "release", "disposal"] {
+        let is_in_time = |_| caller_beside_held_owner(step) < Duration::from_millis(200);
+        assert!((0..20).any(is_in_time), "{step}: every caller was late");
+    }
+}
+
+/// Real time that the caller needs at `step` once the owner is held.
+fn caller_beside_held_owner(step: &str) -> Duration {
     const BUDGET: Duration = Duration::from_millis(120);
-    // Every case runs on its own clock, which stands still until the owner is held.
-    let still = || Paced::at(1_000, |_, _| {});
+    // The clock stands still until the owner is held.
+    let paced = Paced::at(1_000, |_, _| {});
     let start = Tick::from_ns(1_000_000_000);
     let bound = start.plus(BUDGET + CLEANUP_GRACE).unwrap();
 
-    // Allocation and staging happen in one owner request behind the held operation.
-    let base = private_tempdir();
-    let paced = still();
-    let attempt = Attempt::begin(&paced.clock, start.plus(BUDGET).unwrap()).unwrap();
-    let hold = held(&attempt);
-    paced.starter()();
-    let paths = attempt.prepare(
-        base.path().to_path_buf(),
-        "view\n".to_string(),
-        ServerState::Waiting,
-    );
-    assert_eq!(paths, None, "allocation");
-    assert_eq!(attempt.conclude(), timed_out(), "allocation");
-    paced.require_return_by(bound, "allocation");
-    // The owner is still held, so a drop that joined it would never return.
-    drop(attempt);
-    release(&hold, "allocation");
-    eventually("disposal of the late preparation", || {
-        fs::read_dir(base.path()).unwrap().next().is_none()
-    });
-
-    for step in ["evaluate", "publish", "release", "disposal"] {
-        let paced = still();
-        let trial = trial_on(paced.clock.clone(), BUDGET, ServerState::Admitted);
-        Job::of(&trial.display).finish(b"approved\n");
-        let hold = held(&trial.attempt);
+    if step == "allocation" {
+        // Allocation and staging happen in one owner request behind the held operation.
+        let base = private_tempdir();
+        let attempt = Attempt::begin(&paced.clock, start.plus(BUDGET).unwrap()).unwrap();
+        let hold = held(&attempt);
+        let started = Instant::now();
         paced.starter()();
-        let is_unanswered = match step {
-            "evaluate" => trial.attempt.evaluate().is_none(),
-            "publish" => trial.attempt.publish(Proposal::Approved).is_none(),
-            "release" => trial.attempt.probe_release().is_none(),
-            _ => trial.attempt.dispose().is_none(),
-        };
-        assert!(is_unanswered, "{step}");
-        assert_eq!(trial.attempt.conclude(), timed_out(), "{step}");
-        paced.require_return_by(bound, step);
-        assert!(!trial.outer().exists(), "{step}: nothing published");
-        assert_eq!(free_slots(trial.pool), 1, "{step}: charged while pending");
-        release(&hold, step);
-        let base = trial.base;
-        drop(trial.attempt);
-        eventually("late disposal", || {
+        let paths = attempt.prepare(
+            base.path().to_path_buf(),
+            "view\n".to_string(),
+            ServerState::Waiting,
+        );
+        assert_eq!(paths, None, "allocation");
+        assert_eq!(attempt.conclude(), timed_out(), "allocation");
+        paced.require_return_by(bound, "allocation");
+        // The owner is still held, so a drop that joined it would never return.
+        drop(attempt);
+        let elapsed = started.elapsed();
+        release(&hold, "allocation");
+        eventually("disposal of the late preparation", || {
             fs::read_dir(base.path()).unwrap().next().is_none()
         });
+        return elapsed;
     }
+
+    let trial = trial_on(paced.clock.clone(), BUDGET, ServerState::Admitted);
+    Job::of(&trial.display).finish(b"approved\n");
+    let hold = held(&trial.attempt);
+    let started = Instant::now();
+    paced.starter()();
+    let is_unanswered = match step {
+        "evaluate" => trial.attempt.evaluate().is_none(),
+        "publish" => trial.attempt.publish(Proposal::Approved).is_none(),
+        "release" => trial.attempt.probe_release().is_none(),
+        _ => trial.attempt.dispose().is_none(),
+    };
+    assert!(is_unanswered, "{step}");
+    assert_eq!(trial.attempt.conclude(), timed_out(), "{step}");
+    let elapsed = started.elapsed();
+    paced.require_return_by(bound, step);
+    assert!(!trial.outer().exists(), "{step}: nothing published");
+    assert_eq!(free_slots(trial.pool), 1, "{step}: charged while pending");
+    release(&hold, step);
+    let base = trial.base;
+    drop(trial.attempt);
+    eventually("late disposal", || {
+        fs::read_dir(base.path()).unwrap().next().is_none()
+    });
+    elapsed
 }
 
 fn prepare_below(base: &Path) -> Result<PathBuf, PromptError> {

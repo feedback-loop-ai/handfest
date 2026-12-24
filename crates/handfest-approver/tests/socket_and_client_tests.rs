@@ -493,12 +493,18 @@ fn client_enforces_overall_request_deadline_against_slow_drip_peer() {
             if io_err.kind() == io::ErrorKind::TimedOut
     ));
 
-    // The peer drips one byte every 25ms and never ends its line, so each single read is in time.
-    // Only the overall 80ms deadline can make the client hang up. Its exact bound is asserted on a
-    // controlled clock in `client.rs`.
+    // Load can only lengthen a call, so one short one shows how long the client waits. The exact
+    // bound is asserted on a controlled clock in `client.rs`.
     let sock = dir_path.join("slow_drip_peer.sock");
     let listener = UnixListener::bind(&sock).unwrap();
-    let server = thread::spawn(move || {
+    let is_in_time = |_| beside_dripping_peer(&listener, &sock, &req) < Duration::from_millis(200);
+    assert!((0..20).any(is_in_time), "every call outlived its 80ms");
+}
+
+/// Real time that a request with 80ms takes beside a peer that drips one byte every 25ms and never
+/// ends its line, so that each single read is in time and only the overall deadline ends it.
+fn beside_dripping_peer(listener: &UnixListener, sock: &Path, req: &SignRequest) -> Duration {
+    let serve = || {
         let (mut stream, _) = listener.accept().unwrap();
         {
             let mut r = FrameReader::new(BufReader::new(&stream));
@@ -512,10 +518,13 @@ fn client_enforces_overall_request_deadline_against_slow_drip_peer() {
             thread::sleep(Duration::from_millis(25));
         }
         false
+    };
+    let (elapsed, err, has_hung_up) = thread::scope(|scope| {
+        let server = scope.spawn(serve);
+        let started = Instant::now();
+        let err = request_signature(sock, req, Some(Duration::from_millis(80))).unwrap_err();
+        (started.elapsed(), err, server.join().unwrap())
     });
-
-    let err = request_signature(&sock, &req, Some(Duration::from_millis(80))).unwrap_err();
-    let has_hung_up = server.join().unwrap();
     assert!(has_hung_up, "the client must leave a peer that still sends");
     match err {
         ClientError::Protocol(ref perr) => {
@@ -531,6 +540,7 @@ fn client_enforces_overall_request_deadline_against_slow_drip_peer() {
         }
         other => panic!("expected timeout protocol error, got {other:?}"),
     }
+    elapsed
 }
 
 #[test]
@@ -615,7 +625,7 @@ fn client_rejects_overflowing_timeout_without_hanging() {
         }
     });
 
-    let mut errors = Vec::new();
+    let (mut errors, mut were_quick) = (Vec::new(), true);
     for huge_timeout in [
         Duration::MAX,
         Duration::from_secs(1 << 54),
@@ -623,12 +633,20 @@ fn client_rejects_overflowing_timeout_without_hanging() {
             .checked_add(Duration::from_secs(1))
             .unwrap(),
     ] {
-        let err = request_signature(&sock, &req, Some(huge_timeout)).unwrap_err();
-        errors.push((huge_timeout, err));
+        // Load can only lengthen a call, so one short one shows that it does not wait.
+        let is_quick = (0..20).any(|_| {
+            let started = Instant::now();
+            let err = request_signature(&sock, &req, Some(huge_timeout)).unwrap_err();
+            let elapsed = started.elapsed();
+            errors.push((huge_timeout, err));
+            elapsed < Duration::from_millis(200)
+        });
+        were_quick &= is_quick;
     }
     is_done.store(true, Ordering::SeqCst);
     let reached = server.join().unwrap();
     assert_eq!(reached, 0, "a refused timeout never connects");
+    assert!(were_quick, "every refusal of a timeout was late");
     for (huge_timeout, err) in errors {
         assert!(
             matches!(
@@ -652,11 +670,20 @@ fn client_enforces_deadline_when_listener_backlog_is_full() {
         anchor_id: None,
     };
 
-    let sock = dir_path.join("full_backlog.sock");
-    let listener = UnixListener::bind(&sock).unwrap();
+    // Load can only lengthen a call, so one short one shows how long the client waits.
+    let is_in_time = |call| {
+        let sock = dir_path.join(format!("full_backlog_{call}.sock"));
+        beside_full_backlog(&sock, &req) < Duration::from_millis(250)
+    };
+    assert!((0..20).any(is_in_time), "every call outlived its 60ms");
+}
+
+/// Real time that a request with 60ms takes beside a listener that accepts nothing more.
+fn beside_full_backlog(sock: &Path, req: &SignRequest) -> Duration {
+    let listener = UnixListener::bind(sock).unwrap();
     // Each queued connection stays in the backlog after its client end was closed. A connect that
     // must not block tells when no further one fits.
-    let address = SocketAddrUnix::new(&sock).unwrap();
+    let address = SocketAddrUnix::new(sock).unwrap();
     let is_full = || {
         let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
         let kind = SocketType::STREAM;
@@ -678,7 +705,9 @@ fn client_enforces_deadline_when_listener_backlog_is_full() {
         drop(listener);
         is_back
     });
-    let err = request_signature(&sock, &req, Some(Duration::from_millis(60))).unwrap_err();
+    let started = Instant::now();
+    let err = request_signature(sock, req, Some(Duration::from_millis(60))).unwrap_err();
+    let elapsed = started.elapsed();
     let still_full = is_full();
     let _ = returned.send(());
     assert!(holder.join().unwrap(), "the client must leave first");
@@ -690,6 +719,7 @@ fn client_enforces_deadline_when_listener_backlog_is_full() {
         ),
         "expected ClientError::Connect(TimedOut) on full backlog, got {err:?}"
     );
+    elapsed
 }
 
 #[expect(

@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, TransactionBehavior};
 
 use super::tests::linux::proven;
-use super::tests::Stepped;
+use super::tests::{assert_quick, Stepped};
 use super::watched::{install, Watch};
-use super::WRITER_WAIT;
+use super::{RECOVERY_GRACE, WRITER_WAIT};
 use crate::lock_probe_test_util::{assert_cross_process_lock, LockProbeMode};
 use crate::log_files::faults::{self, Step};
 use crate::preflight::{active_handle_count, active_writer_count, open_read_only_guarded};
@@ -494,11 +494,10 @@ struct SharedLock {
 }
 
 impl SharedLock {
-    fn take(ledger: &Path, hold: Duration) -> Rc<Self> {
+    fn take(ledger: &Path, clock: Stepped, hold: Duration) -> Rc<Self> {
         let conn = Connection::open(ledger).unwrap();
         conn.execute_batch("BEGIN; SELECT count(*) FROM sqlite_master;")
             .unwrap();
-        let clock = Stepped::new();
         Rc::new(Self { clock, hold, conn })
     }
 }
@@ -539,8 +538,13 @@ const OPERATIONS: [Prepared; 3] = [
     ("reopen", prepare_reopen),
 ];
 
-/// Runs one operation beside a reader's lock that either ends in time or outlasts the bound.
-fn run_beside_a_shared_lock((label, prepare): Prepared, outlasts: bool) {
+/// Runs one operation beside a reader's lock that either ends in time or outlasts the bound. Returns
+/// its real time.
+fn run_beside_a_shared_lock(
+    (label, prepare): Prepared,
+    clock: Stepped,
+    outlasts: bool,
+) -> Duration {
     let site = if label == "upgrade" {
         v1_site(false)
     } else {
@@ -548,9 +552,11 @@ fn run_beside_a_shared_lock((label, prepare): Prepared, outlasts: bool) {
     };
     let hold = if outlasts { 2 * WRITER_WAIT } else { HOLD };
     let operation = prepare(&site);
-    let lock = SharedLock::take(&site.ledger, hold);
+    let lock = SharedLock::take(&site.ledger, clock, hold);
     let installed = install(Rc::clone(&lock) as Rc<dyn Watch>);
+    let started = Instant::now();
     let result = operation();
+    let elapsed = started.elapsed();
     drop(installed);
     if outlasts {
         assert_locked(result);
@@ -558,6 +564,7 @@ fn run_beside_a_shared_lock((label, prepare): Prepared, outlasts: bool) {
         assert!(result.is_ok(), "{label}: {result:?}");
     }
     assert_eq!(lock.clock.elapsed(), hold.min(WRITER_WAIT), "{label}");
+    elapsed
 }
 
 #[test]
@@ -571,7 +578,11 @@ fn upgrade_repair_and_reopen_wait_for_a_lock_up_to_the_bound() {
     std::thread::scope(|scope| {
         for prepared in OPERATIONS {
             for outlasts in [false, true] {
-                scope.spawn(move || run_beside_a_shared_lock(prepared, outlasts));
+                scope.spawn(move || {
+                    let run = |clock| run_beside_a_shared_lock(prepared, clock, outlasts);
+                    run(Stepped::new());
+                    assert_quick(|| run(Stepped::coarse()));
+                });
             }
         }
     });
@@ -666,14 +677,21 @@ fn journal_of_a_writer_killed_after_its_commit_hides_nothing() {
     // The lock mode that outlasts a commit zeroes the journal and does not delete it.
     assert_eq!(kill_at(&site, Step::MarkRename, "permit"), 0);
     for reader in [reader, open_reader(&site.ledger).unwrap()] {
-        let pauses = Rc::new(Pauses::default());
-        let watched = install(Rc::clone(&pauses) as Rc<dyn Watch>);
-        let (snapshot, files) =
-            audit_snapshot_with_checkpoint_path(&reader, None, &site.log).unwrap();
-        drop(watched);
-        assert_eq!(pauses.0.get(), 0, "must not wait");
-        assert_eq!(snapshot.verified_receipts, 2);
-        assert_eq!(files.unpublished.unwrap().in_ledger, Some(true));
+        // Load can only lengthen an audit, so one short one shows that it does not wait.
+        let is_quick = |_| {
+            let pauses = Rc::new(Pauses::default());
+            let watched = install(Rc::clone(&pauses) as Rc<dyn Watch>);
+            let started = Instant::now();
+            let (snapshot, files) =
+                audit_snapshot_with_checkpoint_path(&reader, None, &site.log).unwrap();
+            let elapsed = started.elapsed();
+            drop(watched);
+            assert_eq!(pauses.0.get(), 0, "must not wait");
+            assert_eq!(snapshot.verified_receipts, 2);
+            assert_eq!(files.unpublished.unwrap().in_ledger, Some(true));
+            elapsed < RECOVERY_GRACE
+        };
+        assert!((0..20).any(is_quick), "every audit was late");
     }
 }
 
@@ -714,12 +732,17 @@ fn upgrade_of_a_write_ahead_log_that_another_connection_uses_is_refused_unchange
         })
     };
     assert_eq!(count().unwrap(), 2);
-    let clock = Rc::new(Stepped::new());
-    let installed = install(Rc::clone(&clock) as Rc<dyn Watch>);
-    let refused = upgrade(&site);
-    drop(installed);
-    assert_locked(refused);
-    assert_eq!(clock.elapsed(), Duration::ZERO, "SQLite refuses at once");
+    assert_quick(|| {
+        let clock = Rc::new(Stepped::new());
+        let installed = install(Rc::clone(&clock) as Rc<dyn Watch>);
+        let started = Instant::now();
+        let refused = upgrade(&site);
+        let elapsed = started.elapsed();
+        drop(installed);
+        assert_locked(refused);
+        assert_eq!(clock.elapsed(), Duration::ZERO, "SQLite refuses at once");
+        elapsed
+    });
     assert_eq!(count().unwrap(), 2);
     drop(other);
     upgrade(&site).unwrap();

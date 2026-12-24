@@ -72,6 +72,7 @@ impl Fixture {
 
 /// A clock that only the pauses of a waiting call move, so that no load changes what it shows.
 pub(in crate::read_gate) struct Stepped {
+    step: Duration,
     start: Instant,
     now: Cell<Instant>,
 }
@@ -79,11 +80,21 @@ pub(in crate::read_gate) struct Stepped {
 impl Stepped {
     /// Divides the wait, so that a call which ends at its bound ends at exactly that time.
     const STEP: Duration = Duration::from_millis(10);
+    /// Leaves 25 passes of a whole wait, for a call whose real time counts. Each pass costs some.
+    const COARSE_STEP: Duration = Duration::from_millis(200);
 
     pub(in crate::read_gate) fn new() -> Self {
+        Self::by(Self::STEP)
+    }
+
+    pub(in crate::read_gate) fn coarse() -> Self {
+        Self::by(Self::COARSE_STEP)
+    }
+
+    fn by(step: Duration) -> Self {
         let start = Instant::now();
         let now = Cell::new(start);
-        Self { start, now }
+        Self { step, start, now }
     }
 
     pub(in crate::read_gate) fn elapsed(&self) -> Duration {
@@ -97,8 +108,17 @@ impl Watch for Stepped {
     }
 
     fn pause(&self, _span: Duration) {
-        self.now.set(self.now.get() + Self::STEP);
+        self.now.set(self.now.get() + self.step);
     }
+}
+
+/// Requires one of up to 20 calls on a stepped clock to end within the second that the tests once
+/// allowed beyond the wait. A wait of few steps takes hardly any real time, so a pause that the clock does
+/// not see makes every call late. Load can only do that to some.
+#[track_caller]
+pub(in crate::read_gate) fn assert_quick(mut call: impl FnMut() -> Duration) {
+    let is_quick = (0..20).any(|_| call() < Duration::from_secs(1));
+    assert!(is_quick, "every call waited beside its clock");
 }
 
 /// Header with zeroed magic, as a writer leaves it before its first sync.
@@ -636,6 +656,12 @@ fn a_pass_follows_a_lookup_after_the_poll_interval_and_not_when_the_next_lookup_
 /// before the reader can get in between.
 #[test]
 fn two_waits_that_follow_one_another_share_one_bound() {
+    two_waits(Stepped::new());
+    assert_quick(|| two_waits(Stepped::coarse()));
+}
+
+/// Real time of a call that waits twice on the clock `entered`.
+fn two_waits(entered: Stepped) -> Duration {
     let fx = Fixture::new();
     fx.write_journal(&unsynced_journal(7));
     let connect = |wait| {
@@ -647,11 +673,11 @@ fn two_waits_that_follow_one_another_share_one_bound() {
         let (release, released) = std::sync::mpsc::channel::<()>();
         let mut held_back = Some((connect(WRITER_WAIT * 6), released));
         let third = connect(Duration::ZERO);
-        let entered = Stepped::new();
         let timing = Timing {
             now: &|| entered.now(),
             pause: &|span| entered.pause(span),
         };
+        let started = Instant::now();
         let res = fx.rows_on(&timing, ReadCaller::Open, |_| {
             if entered.elapsed() < Duration::from_secs(2) {
                 return Ok(WriterLock::Unprovable);
@@ -673,7 +699,7 @@ fn two_waits_that_follow_one_another_share_one_bound() {
             }
             Ok(WriterLock::Unprovable)
         });
-        let elapsed = entered.elapsed();
+        let (elapsed, real) = (entered.elapsed(), started.elapsed());
         drop(release);
         assert!(held_back.is_none(), "the first wait must have ended");
         assert!(
@@ -681,7 +707,8 @@ fn two_waits_that_follow_one_another_share_one_bound() {
             "expected ledger busy, got: {res:?}"
         );
         assert_eq!(elapsed, WRITER_WAIT, "one bound for both waits");
-    });
+        real
+    })
 }
 
 /// Without a free descriptor SQLite requires a rollback of journals that it reads through otherwise.
@@ -735,7 +762,19 @@ mod shortage {
                 std::thread::sleep(span);
             },
         };
-        let refused = fx.rows_on(&timing, caller, |_| Ok(WriterLock::Unprovable));
+        // Load can only lengthen a call, so one short one shows that it does not wait.
+        let call = || {
+            let started = Instant::now();
+            let refused = fx.rows_on(&timing, caller, |_| Ok(WriterLock::Unprovable));
+            (refused, started.elapsed() < RECOVERY_GRACE)
+        };
+        let (mut refused, mut is_quick) = call();
+        for _ in 1..20 {
+            if is_quick {
+                break;
+            }
+            (refused, is_quick) = call();
+        }
         drop(taken);
         let expected = format!(
             "no file descriptor is free to open rollback journal '{}': ",
@@ -746,6 +785,7 @@ mod shortage {
             "expected Storage starting '{expected}', got: {refused:?}"
         );
         assert_eq!(pauses.get(), 0, "must not wait");
+        assert!(is_quick, "every refusal was late");
         assert_eq!(fs::read(fx.journal()).unwrap(), journal);
         assert_eq!(read().unwrap(), 1);
     }
@@ -1046,18 +1086,39 @@ pub(super) mod linux {
         read: impl FnOnce(&Timing<'_>) -> Result<T, LedgerError>,
         prefix: &str,
     ) {
-        let clock = Rc::new(Stepped::new());
+        storage_at_bound(Stepped::new(), read, prefix);
+    }
+
+    /// The same for a call that can be repeated, whose real time counts as well.
+    fn assert_quick_storage_at_bound<T: std::fmt::Debug>(
+        read: impl Fn() -> Result<T, LedgerError>,
+        prefix: &str,
+    ) {
+        assert_storage_at_bound(|_| read(), prefix);
+        assert_quick(|| storage_at_bound(Stepped::coarse(), |_| read(), prefix));
+    }
+
+    /// Real time of `read` on `clock`.
+    fn storage_at_bound<T: std::fmt::Debug>(
+        clock: Stepped,
+        read: impl FnOnce(&Timing<'_>) -> Result<T, LedgerError>,
+        prefix: &str,
+    ) -> Duration {
+        let clock = Rc::new(clock);
         let installed = install(Rc::clone(&clock) as Rc<dyn Watch>);
+        let started = Instant::now();
         let res = read(&Timing {
             now: &|| clock.now(),
             pause: &|span| clock.pause(span),
         });
+        let elapsed = started.elapsed();
         drop(installed);
         assert!(
             matches!(&res, Err(LedgerError::Storage(m)) if m.starts_with(prefix)),
             "expected Storage starting '{prefix}', got: {res:?}"
         );
         assert_eq!(clock.elapsed(), WRITER_WAIT);
+        elapsed
     }
 
     fn open(db: &Path, source: &LockSource) -> Result<SqliteLedger, LedgerError> {
@@ -1117,10 +1178,12 @@ pub(super) mod linux {
         let empty = dir.path().join("empty");
         fs::write(&empty, "").unwrap();
         let initial = "pid:[4026531836]";
-        let system_table = Path::new("/proc/locks");
+        // It lists the reader, so the namespace alone rules out a proof. A copy, because a read of the
+        // system's table takes long while other processes change their locks.
+        let listed = proven(&dir, &db).lock_table;
         let sources = [
             no_table(&dir),
-            source(&dir, "other-namespace", "pid:[4026531837]", system_table),
+            source(&dir, "other-namespace", "pid:[4026531837]", &listed),
             source(&dir, "other-device-link", initial, &other_device),
             source(&dir, "empty-link", initial, &empty),
         ];
@@ -1139,7 +1202,7 @@ pub(super) mod linux {
                         "writer not established: rollback journal '{}-journal' may need recovery",
                         db.display()
                     );
-                    assert_storage_at_bound(|_| open(db, source), &expected);
+                    assert_quick_storage_at_bound(|| open(db, source), &expected);
                 });
             }
         });
@@ -1417,7 +1480,8 @@ pub(super) mod linux {
         let mut writer = Peer::start(&db, UNSYNCED_WRITE);
         let before = stored_bytes(&db);
         assert_eq!(reader.verify_integrity().unwrap(), 0);
-        assert_storage_at_bound(|_| open(&db, &source), "writer not established: ");
+        let expected = "writer not established: ";
+        assert_quick_storage_at_bound(|| open(&db, &source), expected);
         assert_eq!(stored_bytes(&db), before);
 
         // The writer ends while a new open waits for its journal.
@@ -1447,8 +1511,9 @@ pub(super) mod linux {
         let mut writer = Peer::start(&db, SPILLED_WRITE);
         let before = stored_bytes(&db);
         std::thread::scope(|scope| {
-            scope.spawn(|| assert_storage_at_bound(|_| open(&db, &source), "ledger busy: "));
-            assert_storage_at_bound(|_| reader.verify_integrity(), "ledger busy: ");
+            let busy = "ledger busy: ";
+            scope.spawn(|| assert_quick_storage_at_bound(|| open(&db, &source), busy));
+            assert_quick_storage_at_bound(|| reader.verify_integrity(), busy);
         });
         assert_eq!(stored_bytes(&db), before);
         writer.execute("ROLLBACK;");
@@ -1488,6 +1553,9 @@ pub(super) mod linux {
             defer_fd_for_test((meta.dev(), meta.ino()), fs::File::open(&path).unwrap());
         }
 
+        // The lock table can omit the writer. A stalled reader looks only twice within the grace, and
+        // two misses would then report recovery. On this clock it looks as often as a normal one.
+        let installed = install(Rc::new(Stepped::new()) as Rc<dyn Watch>);
         let mut writer = Peer::start(&db, "SELECT 1;");
         for _ in 0..3 {
             writer.execute(UNSYNCED_WRITE);
@@ -1495,6 +1563,7 @@ pub(super) mod linux {
             assert_eq!(reader.verify_integrity().unwrap(), 0);
             writer.execute("ROLLBACK;");
         }
+        drop(installed);
         assert_eq!(deferred_fd_count(), 64);
         let err = SqliteLedger::open_read_only(&uncached).unwrap_err();
         assert!(

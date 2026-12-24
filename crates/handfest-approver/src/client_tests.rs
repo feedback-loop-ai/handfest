@@ -442,7 +442,7 @@ fn a_blocked_connect_is_left_at_the_deadline_in_real_time() {
                 Ok(99)
             });
         let elapsed = started.elapsed();
-        // The worker gives its place back before the next call.
+        // The worker has left its connect. It gives its place back right after that.
         drop(release);
         let _ = has_ended.recv();
         assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::TimedOut);

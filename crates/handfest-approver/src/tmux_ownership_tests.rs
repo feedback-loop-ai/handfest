@@ -267,73 +267,96 @@ fn paced_behind(step: &'static str, start_ms: u64) -> Paced {
 
 #[test]
 fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
-    const BUDGET: Duration = Duration::from_millis(150);
-    const START_MS: u64 = 1_000;
-    let start = Tick::from_ns(START_MS * 1_000_000);
-    let bound = start.plus(BUDGET + CLEANUP_GRACE).unwrap();
-    let in_use = "internal popup prompt process input is already in use";
-
-    for step in ["acquisition", "render", "restore"] {
-        let paths = Paths::new();
-        let slot = new_slot();
-        let (release, held) = mpsc::channel::<()>();
-        let (answers, _writer) = preloaded(b"yes\n");
-        let flags = rustix::fs::fcntl_getfl(&answers).unwrap();
-        let retained = answers.try_clone().unwrap();
-        let (drain, output) = private_pipe();
-        let mut adapter: Arc<dyn DescriptorAdapter> = Arc::new(SystemDescriptors);
-        let mut open = streams(answers, output.try_clone().unwrap());
-        let paced = paced_behind(step, START_MS);
-        let is_held = paced.starter();
-        match step {
-            "acquisition" => {
-                let ready = open;
-                open = Box::new(move || {
-                    is_held();
-                    let _ = held.recv();
-                    ready()
-                });
-            }
-            "render" => {
-                // The capture pipe is full and nobody drains it.
-                let status = rustix::fs::fcntl_getfl(&output).unwrap();
-                rustix::fs::fcntl_setfl(&output, status | rustix::fs::OFlags::NONBLOCK).unwrap();
-                while rustix::io::write(&output, &[b'x'; 4096]).is_ok() {}
-                rustix::fs::fcntl_setfl(&output, status).unwrap();
-            }
-            _ => {
-                adapter = Arc::new(SlowRestore {
-                    calls: Mutex::new(0),
-                    is_held: Box::new(is_held),
-                    release: Mutex::new(held),
-                });
-            }
-        }
-        let report = paths.run_on(paced.clock.clone(), slot, adapter, open, BUDGET);
-        paced.require_return_by(bound, step);
-        assert_eq!(report.outcome, Ok(InternalPopupOutcome::TimedOut), "{step}");
-        assert_eq!(report.cleanup, Some(Rollback::Complete), "{step}");
-        assert!(!paths.result.exists(), "{step}");
-        if step == "render" {
-            assert_eq!(available(&retained), b"yes\n", "no answer without display");
-        } else {
-            // The retained thread still owns the streams. A second request cannot enter.
-            let refusal = slot.acquire().unwrap_err();
-            assert_eq!(refusal, PromptError::Io(in_use.to_string()), "{step}");
-            assert_eq!(report.streams, None, "{step}: the report says so");
-        }
-        drop(release);
-        let deadline = Instant::now() + LIMIT;
-        while slot.acquire().is_err() {
-            assert!(Instant::now() < deadline, "{step}: never restored");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert_eq!(rustix::fs::fcntl_getfl(&retained), Ok(flags), "{step}");
-        assert!(!paths.result.exists(), "{step}: no late result");
-        drop(drain);
+    // Hardly any real time passes on the paced clock. A wait that this clock does not see would
+    // lengthen every request, and load can only do that to some.
+    for step in ["acquisition", "render", "restore", "display read"] {
+        let is_in_time = |_| {
+            let elapsed = match step {
+                "display read" => request_beside_held_display(),
+                _ => request_beside_held_streams(step),
+            };
+            elapsed < Duration::from_millis(200)
+        };
+        assert!((0..20).any(is_in_time), "{step}: every request was late");
     }
+}
 
-    // A stalled private display read ends the same way and never reaches the streams.
+const BUDGET: Duration = Duration::from_millis(150);
+const START_MS: u64 = 1_000;
+
+fn latest_return() -> Tick {
+    let start = Tick::from_ns(START_MS * 1_000_000);
+    start.plus(BUDGET + CLEANUP_GRACE).unwrap()
+}
+
+/// Real time of a direct request whose stream owner is held at `step`.
+fn request_beside_held_streams(step: &'static str) -> Duration {
+    let in_use = "internal popup prompt process input is already in use";
+    let paths = Paths::new();
+    let slot = new_slot();
+    let (release, held) = mpsc::channel::<()>();
+    let (answers, _writer) = preloaded(b"yes\n");
+    let flags = rustix::fs::fcntl_getfl(&answers).unwrap();
+    let retained = answers.try_clone().unwrap();
+    let (drain, output) = private_pipe();
+    let mut adapter: Arc<dyn DescriptorAdapter> = Arc::new(SystemDescriptors);
+    let mut open = streams(answers, output.try_clone().unwrap());
+    let paced = paced_behind(step, START_MS);
+    let is_held = paced.starter();
+    match step {
+        "acquisition" => {
+            let ready = open;
+            open = Box::new(move || {
+                is_held();
+                let _ = held.recv();
+                ready()
+            });
+        }
+        "render" => {
+            // The capture pipe is full and nobody drains it.
+            let status = rustix::fs::fcntl_getfl(&output).unwrap();
+            rustix::fs::fcntl_setfl(&output, status | rustix::fs::OFlags::NONBLOCK).unwrap();
+            while rustix::io::write(&output, &[b'x'; 4096]).is_ok() {}
+            rustix::fs::fcntl_setfl(&output, status).unwrap();
+        }
+        _ => {
+            adapter = Arc::new(SlowRestore {
+                calls: Mutex::new(0),
+                is_held: Box::new(is_held),
+                release: Mutex::new(held),
+            });
+        }
+    }
+    let started = Instant::now();
+    let report = paths.run_on(paced.clock.clone(), slot, adapter, open, BUDGET);
+    let elapsed = started.elapsed();
+    paced.require_return_by(latest_return(), step);
+    assert_eq!(report.outcome, Ok(InternalPopupOutcome::TimedOut), "{step}");
+    assert_eq!(report.cleanup, Some(Rollback::Complete), "{step}");
+    assert!(!paths.result.exists(), "{step}");
+    if step == "render" {
+        assert_eq!(available(&retained), b"yes\n", "no answer without display");
+    } else {
+        // The retained thread still owns the streams. A second request cannot enter.
+        let refusal = slot.acquire().unwrap_err();
+        assert_eq!(refusal, PromptError::Io(in_use.to_string()), "{step}");
+        assert_eq!(report.streams, None, "{step}: the report says so");
+    }
+    drop(release);
+    let deadline = Instant::now() + LIMIT;
+    while slot.acquire().is_err() {
+        assert!(Instant::now() < deadline, "{step}: never restored");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(rustix::fs::fcntl_getfl(&retained), Ok(flags), "{step}");
+    assert!(!paths.result.exists(), "{step}: no late result");
+    drop(drain);
+    elapsed
+}
+
+/// Real time of a direct request whose private display read is held. It ends the same way and never
+/// reaches the streams.
+fn request_beside_held_display() -> Duration {
     let paths = Paths::new();
     let slot = new_slot();
     let paced = Paced::at(START_MS, |_, _| {});
@@ -350,12 +373,15 @@ fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
         open: Box::new(|| panic!("streams stay untouched")),
         policy: HostPolicy { is_dedicated: true },
     };
+    let started = Instant::now();
     let report = run.decide(access, &paths.display, &paths.result);
+    let elapsed = started.elapsed();
     assert_eq!(report.outcome, Ok(InternalPopupOutcome::TimedOut));
     assert_eq!(report.streams, Some(Settled::Verified), "never used");
-    paced.require_return_by(bound, "display read");
+    paced.require_return_by(latest_return(), "display read");
     assert!(slot.acquire().is_ok());
     drop(release);
+    elapsed
 }
 
 #[test]
