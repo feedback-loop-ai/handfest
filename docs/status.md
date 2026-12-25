@@ -1,6 +1,6 @@
 # Handfest Status Matrix
 
-This inventory covers the nine-crate workspace at `ef40b08`, with domain profiles (HF-201), decisions from a server's own facts (HF-202), enforcement on a server's own resource (HF-203), lists and searches filtered by row (HF-204), the choice of one grant among several chains (HF-205), limits over a period of time (HF-206), identified operations (HF-207), a conformance suite for mail reads and waits (HF-209), an example of a run broker (HF-211), decision records with offline replay (HF-212), an example of exact-draft approval (HF-210) and the recheck of waits, streams and queued effects (HF-208) added since. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
+This inventory covers the nine-crate workspace at `7b965c1c`, which holds every merged story of v0.1 and v0.2. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
 
 ---
 
@@ -104,4 +104,20 @@ These are configuration for the shared gate. The operator supplies the signed ch
 | Homebrew, Nix, AUR | *Checked-in definition. Publication and installation unverified, for each of the three* | [Evidence needed for each channel](../packaging/README.md#channel-status) |
 | APT, DNF | *Not offered in `v0.1.0`. Checked-in definition, unverified.* The `.deb` and `.rpm` files attached to a release come from no signed repository | [How they are switched on](../packaging/README.md#switching-apt-and-dnf-on) |
 
-A channel counts as available once its publication and an installation from it on a compatible target are both recorded. [HF-111](../backlog/stories/HF-111.md) proposes the release checklist.
+A channel counts as available once its publication and an installation from it on a compatible target are both recorded. The [release checklist](reference/release-checklist.md) says who shows what, and the [release rehearsal record](reference/release-rehearsal.md) says what was shown locally.
+
+---
+
+## 7. Tests that depend on load or time
+
+This is the one list of tests that can fail because of the machine and not because of the code. A failure of a test that is not listed here is a defect until it is explained. A listed failure is recorded as failed and is not repeated until it passes. The figures come from the [record of HF-103](reference/test-determinism-delivery.md), which gives the load, the runs and the commands of each series.
+
+| Test or item | When it can fail | Answer |
+| --- | --- | --- |
+| `killed_writer_journal_with_zeroed_magic_follows_what_the_reader_can_prove`, `blocked_handles_take_the_lock_soon_after_it_is_free` | Many ledger programs at once. Together they failed in 4 of 50 runs beside ten such programs | Kept. A waiting reader reads `/proc/locks` often, and that delays every file lock of the machine. No read was accepted wrongly |
+| `hardlink_open_read_only_preserves_writer_lock_and_limit_one_across_processes` | A child reports a locked database after its whole wait of 5 seconds. Seen in 1 of 25 runs of the ledger library under load | Kept. The lock wait ended as documented. HF-103 did not change this test |
+| Any test that writes a ledger on disk | A single sync of the disk takes about 5 seconds or more, or every sync about 60 ms beside 32 busy processes | Kept. The ledger waits about 5 seconds for a lock and then refuses. Put `TMPDIR` in memory to tell a slow disk from a defect |
+| `tmux` tests of the approver with real processes | A load far above the declared one. One test met its bound of 60 seconds in 1 of 50 runs at a load average of 144, and its rows have a process each since | Kept with their bounds. The declared load is eight busy loops and one sync writer on eight CPUs |
+| `plugins/tests/test-operator-handoffs.py`, the interrupt cases | The caller ignores SIGINT, as a shell does for a background job | The release matrix restores the default. Run the script in the foreground otherwise |
+
+The other items of that record were repaired there and wait for events now. To repeat the whole set on one revision, run `python3 scripts/release-matrix.py --tmpdir /dev/shm --tmpdir /tmp`.
