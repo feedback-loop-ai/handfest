@@ -1,0 +1,2 @@
+# A checkout must not change the pinned bytes of the published files.
+suite/*.json text eol=lf

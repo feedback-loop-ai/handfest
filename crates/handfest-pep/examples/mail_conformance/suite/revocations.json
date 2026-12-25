@@ -1,0 +1,42 @@
+{
+  "alpha-code-list-now": {
+    "canonical_words": "HANDFEST REVOKE v1\nBY agent \"assistant\" (key: ed25519:a4437f9bb198e5d0a24ef826a1723a57232726a47a889b95e411528f89e2650a)\nTARGET mandate sha256:e40c231ef659ded7882ba25f88ee7427479625dc1120c4e781cf1bd41ab61f6f\nEFFECTIVE 2026-11-25T09:46:40Z\n",
+    "anchor_id": "local-ed25519",
+    "assurance": "local_key",
+    "actor_kind": "agent",
+    "signer_key": "ed25519:a4437f9bb198e5d0a24ef826a1723a57232726a47a889b95e411528f89e2650a",
+    "valid_from": 1700000000,
+    "valid_until": 4000000000,
+    "signature_hex": "3aba3efa6676aeb904d8b9656440dd72b957c18d1cdec177302b372005ed6ef75fb3fc8b0f14b56bda4e8908e698d6ec21de47a1ffa66f03656725191455010f"
+  },
+  "alpha-code-now": {
+    "canonical_words": "HANDFEST REVOKE v1\nBY agent \"assistant\" (key: ed25519:a4437f9bb198e5d0a24ef826a1723a57232726a47a889b95e411528f89e2650a)\nTARGET mandate sha256:1e936809907d134b5dcb5bba858f41b3b454755743ab3f98e21c4b4831c3fc59\nEFFECTIVE 2026-11-25T09:46:40Z\n",
+    "anchor_id": "local-ed25519",
+    "assurance": "local_key",
+    "actor_kind": "agent",
+    "signer_key": "ed25519:a4437f9bb198e5d0a24ef826a1723a57232726a47a889b95e411528f89e2650a",
+    "valid_from": 1700000000,
+    "valid_until": 4000000000,
+    "signature_hex": "96b3b8b2407908bcb9ba55b4dd6eeb5093e2c892cddd43a00fb21671752cdd1296ba746399fb0a0a6347af6ac91714e25ef77f85eaad21e4d66efacce477c208"
+  },
+  "alpha-root-later": {
+    "canonical_words": "HANDFEST REVOKE v1\nBY org \"owner-alpha\" (key: ed25519:705c9a495594b26deb63635664e5b333b95cb0e2421533a5e9c1193f7b944912)\nTARGET mandate sha256:426240b9a69c6e44d2896c665b68238aaec055540b52db953e2c5de6bdea30f7\nEFFECTIVE 2026-11-25T09:47:10Z\n",
+    "anchor_id": "local-ed25519",
+    "assurance": "local_key",
+    "actor_kind": "org",
+    "signer_key": "ed25519:705c9a495594b26deb63635664e5b333b95cb0e2421533a5e9c1193f7b944912",
+    "valid_from": 1700000000,
+    "valid_until": 4000000000,
+    "signature_hex": "50c3470f3c5b1cb3373e880c8c39f24a48b18019c0158a9e8f5f350fb9bcc40ee9e746d245d650ad4ccf8799f3fde964e7dbd128bfb5a5e761fbb9753f5ee10d"
+  },
+  "alpha-root-now": {
+    "canonical_words": "HANDFEST REVOKE v1\nBY org \"owner-alpha\" (key: ed25519:705c9a495594b26deb63635664e5b333b95cb0e2421533a5e9c1193f7b944912)\nTARGET mandate sha256:426240b9a69c6e44d2896c665b68238aaec055540b52db953e2c5de6bdea30f7\nEFFECTIVE 2026-11-25T09:46:40Z\n",
+    "anchor_id": "local-ed25519",
+    "assurance": "local_key",
+    "actor_kind": "org",
+    "signer_key": "ed25519:705c9a495594b26deb63635664e5b333b95cb0e2421533a5e9c1193f7b944912",
+    "valid_from": 1700000000,
+    "valid_until": 4000000000,
+    "signature_hex": "d88440982c9aea241de48108be485382a80a87032307a9875d619e273bde3c0a0738b82d8d0885581deb83c8a1914f5ea2313c0889d33d3bfff3aec0fb345e0a"
+  }
+}

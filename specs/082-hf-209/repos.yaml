@@ -1,0 +1,50 @@
+{
+  "feature": "082-hf-209",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-pep/examples/mail_conformance/.gitattributes",
+        "crates/handfest-pep/examples/mail_conformance/main.rs",
+        "crates/handfest-pep/examples/mail_conformance/closed.rs",
+        "crates/handfest-pep/examples/mail_conformance/identity.rs",
+        "crates/handfest-pep/examples/mail_conformance/store.rs",
+        "crates/handfest-pep/examples/mail_conformance/server.rs",
+        "crates/handfest-pep/examples/mail_conformance/events.rs",
+        "crates/handfest-pep/examples/mail_conformance/rest.rs",
+        "crates/handfest-pep/examples/mail_conformance/mcp.rs",
+        "crates/handfest-pep/examples/mail_conformance/fixtures.rs",
+        "crates/handfest-pep/examples/mail_conformance/generate.rs",
+        "crates/handfest-pep/examples/mail_conformance/table.rs",
+        "crates/handfest-pep/examples/mail_conformance/client.rs",
+        "crates/handfest-pep/examples/mail_conformance/runner.rs",
+        "crates/handfest-pep/examples/mail_conformance/suite/mail-access-v1.json",
+        "crates/handfest-pep/examples/mail_conformance/suite/mailboxes.json",
+        "crates/handfest-pep/examples/mail_conformance/suite/cases.json",
+        "crates/handfest-pep/examples/mail_conformance/suite/keys.json",
+        "crates/handfest-pep/examples/mail_conformance/suite/grants.json",
+        "crates/handfest-pep/examples/mail_conformance/suite/revocations.json",
+        "crates/handfest-pep/examples/mail_conformance/suite/policy.json",
+        "crates/handfest-pep/tests/mail_conformance/main.rs",
+        "crates/handfest-pep/tests/mail_conformance/adapters.rs",
+        "crates/handfest-pep/tests/mail_conformance/disclosure.rs",
+        "crates/handfest-pep/tests/mail_conformance/identity.rs",
+        "crates/handfest-pep/tests/mail_conformance/facts.rs",
+        "crates/handfest-pep/tests/mail_conformance/waits.rs",
+        "crates/handfest-pep/tests/mail_conformance/runner.rs",
+        "crates/handfest-pep/tests/mail_conformance/published.rs",
+        "scripts/check-hf209-documents.py",
+        "docs/reference/mail-conformance.md",
+        "docs/reference/mail-conformance-format.md",
+        "docs/reference/mail-conformance-mapping.md",
+        "docs/guides/embedding-facts.md",
+        "docs/reference/mail-conformance-delivery.md",
+        "docs/status.md",
+        "docs/guides/README.md",
+        "docs/security-model.md"
+      ]
+    }
+  ]
+}
