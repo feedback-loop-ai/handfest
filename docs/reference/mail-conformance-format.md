@@ -164,4 +164,4 @@ These are checked in this order, and before the grants. Every other reason and c
 | `Lapsed` | The lifetime has passed |
 | `ClockWentBack` | A clock read less than before |
 
-A registration that is refused for want of a place gets `refused` and leaves no record.
+A registration that is refused for want of a place, or because a clock reads less than before, gets `refused` and leaves no record.
