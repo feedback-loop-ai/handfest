@@ -1,0 +1,65 @@
+# Contracts: 073-hf-111
+
+## Interface
+
+### Release matrix
+
+`python3 scripts/release-matrix.py [--out DIR] [--tmpdir DIR]... [--only ID]... [--list]`
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | No item failed. The summary still counts items not run |
+| 1 | At least one item failed |
+| 2 | Refused before any item: uncommitted or untracked files, an unknown item or a bad argument |
+
+It runs committed content in a fresh clone with its own build directory and a disposable `HOME`. `CARGO_HOME` and `RUSTUP_HOME` are inherited, Cargo is offline and the git configuration is empty. Each `--tmpdir` repeats the two workspace suites with `TMPDIR` there and names its file system. It never retries.
+
+### Signing key job
+
+| Input | Output | Run |
+| --- | --- | --- |
+| secret unset or empty, stable tag | `present=false` and one `::notice::` saying that the signed APT and DNF repositories are left out and that the `.deb` and `.rpm` files come from no signed repository | `pages` is skipped; the run can end green |
+| secret set, stable tag | `present=true` | `pages` runs as today; a failed import, signature, upload or deployment fails the run |
+| pre-release tag | job skipped | `pages` and `tap` skipped, as today |
+
+The job has `permissions: {}`, no `environment`, no checkout and no action.
+
+### Release creation
+
+If `docs/releases/${TAG_NAME}.md` exists, `gh release create` takes it with `--notes-file`. Otherwise it takes `--generate-notes`. Other flags are unchanged.
+
+### Archive writer
+
+`python3 packaging/make-archive.py --stage DIR --out FILE --mtime SECONDS`
+
+Exit 0 writes the archive. It exits non-zero and leaves no output file when a member is missing or is not a regular file, when the stage holds anything else, or when `--mtime` is not a non-negative integer. The workflow passes `git log -1 --format=%ct`.
+
+### Dependency check
+
+CI job `dependencies` runs `cargo-deny --locked --all-features check licenses bans sources advisories`. It fails on a licence or source outside the policy, a second duplicate version, any advisory other than `RUSTSEC-2026-0620` (unmaintained and unsound included) and a lockfile that would have to change. A yanked version is a warning.
+
+`bash scripts/install-cargo-deny.sh <root>` installs the pinned tool under `<root>`. It exits non-zero before extracting anything when the download fails or the digest differs.
+
+### Document checks
+
+`python3 scripts/check-release-documents.py [--record]` exits 1 and names each violation:
+
+- a `v0.1.0` document (README, packaging README, guides, status, product brief, pages index, release notes) with an `apt`, `apt-get`, `dnf`, `yum` or `zypper` command that installs Handfest, or with the Handfest APT source or DNF repository address;
+- such a document that mentions `.deb` or `.rpm` without the words "no signed repository";
+- a job of `release.yml` with no section in the checklist, or a matrix item that is not exactly once in the checklist's machine group;
+- missing release notes while the workspace version is 0.1.0, a required limit without its source link, or a link whose file or quoted source text is absent;
+- with `--record`: not exactly 23 core and 16 release rows, a closed row without check, revision and observation, or not exactly one verdict.
+
+### Checklist and release notes
+
+`docs/reference/release-checklist.md` has, in this order: what a tag does job by job, with what is published, what is half done and what to do; three tables (machine here, real run only, person); the signing key and tap token cases; how to switch APT and DNF on; the terminal prompt trial with exact commands and expected lines, marked not performed. `docs/releases/v0.1.0.md` uses absolute links to the tagged tree.
+
+## Compatibility
+
+- **Programs and libraries:** no change of behavior. The `--help` output of every command stays byte for byte equal, although three doc comments of the CLI change.
+- **Release assets:** same names, checksum files and attestations. Archive bytes and member metadata change; member names are the same, so the installer, Homebrew, AUR and Nix read them as before.
+- **Pre-release tags and `tap`:** unchanged.
+- **Stable tag without the key:** was a failed `pages` job; becomes a green run without repositories.
+- **Stable tag with the key:** unchanged. The deployed index is the one of the tagged tree, which for `v0.1.0` has no install command.
+- **`deny.toml`:** licence, source and duplicate rules unchanged apart from the one exception.
+- **Git:** the packaging suite needs git 2.32 or newer for `GIT_CONFIG_GLOBAL`.
