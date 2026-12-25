@@ -56,6 +56,7 @@ Switching on later: set the repository secret, copy the recipes and the index ba
 ### 5. Release notes, checklist and record (FR-009, FR-015 to FR-020, SC-005, SC-006)
 
 - `docs/releases/v0.1.0.md`: the limits of FR-019, each with an absolute link to its source; also that no APT or DNF is offered and no channel is verified. `publish` passes it as in [release creation](contracts/README.md#release-creation).
+- The checklist's machine group names `repro-packages` like every item and says that an item which the record reports as `not run` was tested by nothing: the real `build` job builds the packages but neither compares two builds nor indexes them without the key. A person can run the item on a machine that has the tools.
 - `docs/reference/release-checklist.md`: the jobs in order `verify`, `build`, `publish`, `signing-key`, `pages`, `tap`, each with what is published, what is half done and what to do. A failed platform leaves no release, while the other artifacts and attestations exist. A repeated run fails at `gh release create` when the release exists; the other jobs can be run again. Then the key and token cases, the three groups and the person's duties of FR-017.
 - The `--prompt tty` trial in the checklist follows [the terminal prompt reference](../../docs/reference/cli.md#terminal-prompt): a disposable `HANDFEST_HOME`, a synthetic `--key`, `handfest-approver --prompt tty`, `handfest request` from a second terminal, the question `Approve and sign this mandate? [yes/N]:`, the line after `yes` and after `n`, and what the caller receives. It is recorded as not performed.
 - `docs/reference/release-rehearsal.md`: the record described in the [data model](data-model.md#state-and-constraints).
@@ -85,7 +86,7 @@ Switching on later: set the repository secret, copy the recipes and the index ba
 
 ### 8. The matrix (FR-001 to FR-008, FR-033, FR-034, SC-001, SC-002, SC-014, SC-015)
 
-`scripts/release-matrix.py` (driver and item table) and `scripts/release-checks.py` (the items with more than one command), standard library only, each under 800 lines. `scripts/test-release-matrix.py` has two parts. With a synthetic item table: a dirty tree is refused, a failing item gives exit 1, a missing tool gives `not run`, each item runs once and the tracked tree is unchanged. With the real item table (SC-001): in a disposable clone it commits one named defect and runs that clone's own command with `--only`, once with a misformatted line in core `lib.rs` (`fmt` fails) and once with an APT install command restored in the README (`documents` fails). Each gives exit 1, names the item as `failed` and leaves the tracked trees unchanged.
+`scripts/release-matrix.py` (driver and item table), `scripts/release-checks.py` (the items with more than one command) and `scripts/release-packages.py` (the [unsigned package check](contracts/README.md#unsigned-package-check)), standard library only, each under 800 lines. `scripts/test-release-matrix.py` has two parts. With a synthetic item table: a dirty tree is refused, a failing item gives exit 1, a missing tool gives `not run`, each item runs once and the tracked tree is unchanged. With the real item table (SC-001): in a disposable clone it commits one named defect and runs that clone's own command with `--only`, once with a misformatted line in core `lib.rs` (`fmt` fails) and once with an APT install command restored in the README (`documents` fails). Each gives exit 1, names the item as `failed` and leaves the tracked trees unchanged.
 
 | Items | What runs |
 | --- | --- |
@@ -100,15 +101,22 @@ Switching on later: set the repository secret, copy the recipes and the index ba
 | `bootstrap` | `install-release.sh` from a locally built archive, then `handfest init` and `plugins/install.sh`, in a default and a custom home under a disposable `HOME`; compare programs, modes and named paths |
 | `release-concerns` | the concerns of the release register: agreement of installed instructions, templates and commands with the profile and ledger; Git work tree refusal; output conflicts; paths from another directory; parallel `init` on one home; a stored revocation that `init` accepts and one it refuses for its signature; the actor and revocation examples |
 | `repro-programs`, `repro-archives` | two release builds in separate target directories; the archive step twice on each set |
+| `repro-packages` | unsigned `.deb` and `.rpm` with the pinned `nfpm` from one set of those programs: two builds as the workflow runs it and two with `SOURCE_DATE_EPOCH`, their contents and modes, and local unsigned APT and RPM indexes; a missing tool gives `not run` and names it ([below](#unsigned-linux-packages)) |
 | `package-core`, `package-anchors` | `cargo package --offline --locked --no-verify`, extraction outside the checkout, build and all-feature tests; anchors patched to the extracted core and lock entries compared |
 | `observations` | the 23 and 16 rows against the named results; structural rows are read and marked so |
 | `sizes` | file line limits; function limits are Clippy's |
 | `deny`, `dependency-policy` | step 6 |
 | `retrospec`, `packet`, `documents`, `brief`, `spec-delivery`, `story-documents` | the retrospective and packet checks and tests, the check of step 4, the [HF-101 document check](../063-hf-101/quickstart.md#document-check) at the brief's revision, `test-spec-delivery.py` and the `check-hf2*-documents.py` |
 
+#### Unsigned Linux packages
+
+The brief's [unsigned package section](../../.brokkr/state/tasks/handfest-roadmap/HF-111.md#unsigned-linux-packages) asks for the payloads and the local indexes apart from the tarball timestamps, and the specification's assumptions report package reproducibility only if the pinned tool is here. `repro-packages` does both under the [contract](contracts/README.md#unsigned-package-check). It takes `nfpm` from `PATH`, only at the version of [nfpm-version.txt](../../packaging/nfpm-version.txt), downloads nothing and changes no workflow. It renders [nfpm.yaml](../../packaging/nfpm.yaml) with `envsubst` for the same three variables as the `build` job, for amd64 alone, from the programs of the first `repro-programs` build. The release builds are made once in a run, on first need, so that `--only` works for each item that uses them. A difference between the builds as the workflow runs it does not fail the item, because FR-022 covers the release archives alone; it is recorded as a finding. A difference with `SOURCE_DATE_EPOCH` set does fail it.
+
+The record holds a line for every matrix item, this one included, and `--record` refuses a record without it. A missing package tool does not block the verdict: the commission does not list package builds among its local checks. `nfpm` was not found on this host in design, so without it here the line says `not run` and nothing has tested the packages' reproducibility or indexes.
+
 `package-anchors` requires that the build as packaged fails only for `docs/reference/verified-evidence.md`, then tests with a byte-identical copy (`cmp`), named as a stand-in; any other missing file fails the item. The package items record yanked warnings, the lock and policy digests and the `cargo tree -d` paths. The record holds the suite results in memory and on disk, the MCP response order and shutdown timing, ledger lock and journal errors and the receipt fixtures of the joint trial, each from the named tests.
 
-Order of measurement: commit steps 1 to 7 and the matrix; that commit M is the content revision of the packet and the evidence revision of the brief. Write the documents. Run the full matrix at the documents commit F. The record states the results at F; the commit after it changes only the record and task marks, which `git diff F..HEAD` shows, and the document checks run again on it. A failed item is recorded and rated, never retried.
+Order of measurement: commit steps 1 to 7 and the matrix; that commit M is the content revision of the packet and the evidence revision of the brief. Write the documents. Run the full matrix at the documents commit F, on the same tools. The record states the results at F; the commit after it changes only the record and task marks, which `git diff F..HEAD` shows, and the document checks run again on it. A failed item is recorded and rated, never retried.
 
 ### 9. Documents (FR-028 to FR-032, SC-012, SC-013)
 
@@ -124,6 +132,7 @@ Order of measurement: commit steps 1 to 7 and the matrix; that commit M is the c
 | Finding | Where | Note |
 | --- | --- | --- |
 | The `nfpm` checksum list is fetched from the same upstream release; this repository records no digest | `release.yml` | Not commissioned for repair. The job holds `id-token` and `attestations` write and `nfpm` runs before the attest steps, so the design author reads this as at least medium, which by FR-009 blocks the verdict. The record rates it from the evidence; the operator decides whether to commission a pin |
+| The `nfpm` step sets no `SOURCE_DATE_EPOCH`, so two builds of the same programs give different `.deb` and `.rpm` bytes. [Seen at an earlier revision](../../.brokkr/state/tasks/handfest-roadmap/UNSIGNED-PACKAGES.md), not on this one | `release.yml` | Not commissioned for repair. `repro-packages` measures it when the tools are present; the design author reads it as low |
 | Packaged anchors tests read a document outside the package | `verified_evidence/compatibility.rs` | The release publishes no crate |
 | The existing CI job uses actions by tag | `ci.yml` | Outside the new dependency check |
 
@@ -167,5 +176,6 @@ Commands are in [quickstart](quickstart.md). Run the three gates of the house ru
 | FR-028, FR-029, FR-030, FR-031, FR-032, SC-012, SC-013 | 9 | brief, packet and story document checks; one answered row per left-over statement in the record; a reviewer repeats numbers; a search of the diff |
 | FR-033, SC-014 | 8 | 16 rows from `release-concerns` and named tests; a concern that cannot be checked stays open |
 | FR-034, SC-015 | 8 | each named observation has a result with command and revision, or `not run` with a reason |
+| FR-034, SC-015 (unsigned packages, also the specification's assumption on `.deb` and `.rpm`) | 8 | `repro-packages` has a result line in the record, or the `--record` check fails; its outcome rules are proved with stub tools in `test-release-matrix.py` |
 
-Behavior of the real workflow on GitHub, the download and build in the new CI job, macOS, arm64, attestation, Pages, the tap, real channel installs, `.deb` and `.rpm` builds with `nfpm` and the terminal trial are not proved here.
+Behavior of the real workflow on GitHub, the download and build in the new CI job, macOS, arm64, attestation, Pages, the tap, real channel installs and the terminal trial are not proved here. `.deb` and `.rpm` builds with `nfpm` are proved here for amd64 only if `repro-packages` finds its tools; the workflow's download of `nfpm`, arm64 packages and package installation are never proved here.

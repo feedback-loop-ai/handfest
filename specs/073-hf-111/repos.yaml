@@ -16,6 +16,7 @@
         "packaging/pages/index-apt-dnf.html",
         "scripts/release-matrix.py",
         "scripts/release-checks.py",
+        "scripts/release-packages.py",
         "scripts/release-observations.json",
         "scripts/test-release-matrix.py",
         "scripts/compare-cli-help.py",

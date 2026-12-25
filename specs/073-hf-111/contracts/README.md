@@ -14,6 +14,19 @@
 
 An advisory result names the revision of the advisory database. It runs committed content in a fresh clone with its own build directory and a disposable `HOME`. `CARGO_HOME` and `RUSTUP_HOME` are inherited, Cargo is offline and the git configuration is empty. Each `--tmpdir` repeats the two workspace suites with `TMPDIR` there and names its file system. It never retries.
 
+### Unsigned package check
+
+The matrix item `repro-packages`. It needs `nfpm` at exactly the version of `packaging/nfpm-version.txt` and `envsubst`; `dpkg-deb` and `dpkg-scanpackages` for the Debian side; `rpm`, `rpm2cpio`, `cpio` and `createrepo_c` for the RPM side. It downloads and installs none of them. All files are made in a temporary directory from copies of the inputs, with the input file times changed and more than a second between two builds.
+
+| Part | Passes when |
+| --- | --- |
+| Builds with `SOURCE_DATE_EPOCH` at the commit time | the two `.deb` files are equal, and the two `.rpm` files are equal |
+| Builds as the workflow runs `nfpm`, without it | always; equal or different is noted for each format, and a difference is a finding of the record |
+| Contents of each package | exactly the eight files of `nfpm.yaml`, owned by root; the five programs equal the built ones byte for byte at mode 0755; both licence files and the service example at 0644; architecture `amd64` or `x86_64`; a C library dependency of at least 2.39 |
+| Local unsigned indexes (`dpkg-scanpackages`; `createrepo_c` with gzip) | location, size, version, architecture and SHA-256 in the plain and compressed APT index and in the RPM primary metadata match the package, and `repomd.xml` checksums match both forms of that metadata |
+
+The outcome is `failed` if any part that ran did not pass; otherwise `not run` if any part could not run, with a reason that names each missing tool, or the found and the wanted `nfpm` version, and the parts that did pass; otherwise `passed`. An unsigned index never leaves the temporary directory.
+
 ### Signing key job
 
 | Input | Output | Run |
@@ -58,7 +71,7 @@ CI job `dependencies` runs `cargo-deny --locked --all-features check licenses ba
 - such a document that mentions `.deb` or `.rpm` without the words "no signed repository";
 - a job of `release.yml` with no section in the checklist, or a matrix item that is not exactly once in the checklist's machine group;
 - missing release notes while the workspace version is 0.1.0, a required limit without its source link, or a link whose file or quoted source text is absent;
-- with `--record`: not exactly 23 core and 16 release rows, a closed row without check, revision and observation, or not exactly one verdict.
+- with `--record`: not exactly 23 core and 16 release rows, a closed row without check, revision and observation, not exactly one verdict, not exactly one result row for every item that `release-matrix.py --list` names, or a `not run` row without a reason.
 
 ### Checklist and release notes
 

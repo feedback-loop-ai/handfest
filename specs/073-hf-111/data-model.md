@@ -15,10 +15,12 @@ One for each item of a run, written to `results.json` in an output directory out
 | `command` | the argv as run, with the environment the driver sets for it |
 | `outcome` | `passed`, `failed` or `not run`; no other value |
 | `reason` | required for `not run` (the missing tool, target or database) and for `failed` |
-| `notes` | stand-ins, findings met, the file system of `TMPDIR` for suite items and the advisory database revision for advisory items |
+| `notes` | stand-ins, findings met, the file system of `TMPDIR` for suite items, the advisory database revision for advisory items and, for `repro-packages`, the `nfpm` version, the SHA-256 of the program used and of every package built |
 | `log` | file in the output directory |
 
 Each item runs once. The run also records the umask, tool versions, the digests of `Cargo.lock` and `deny.toml`, and whether it was complete or a selection.
+
+The record copies one result row for every matrix item: identifier, outcome, command, revision and, unless `passed`, the reason. No RPM build host name is copied into it.
 
 ### Observation tables
 

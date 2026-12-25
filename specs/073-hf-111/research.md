@@ -44,7 +44,18 @@ Found by searching for `release rehearsal`, `HF-111` and `refresh`. It may not b
 - Whether the SHA-256 of the `cargo-deny` 0.20.2 crate can be read here from the local Cargo cache or the index.
 - Whether the packaging suite has a further umask or git dependence after the two found ones.
 
+### Unsigned packages
+
+- The [earlier comparison](../../.brokkr/state/tasks/handfest-roadmap/UNSIGNED-PACKAGES.md), on other revisions, found the packages different between two runs of the workflow's step and equal with `SOURCE_DATE_EPOCH` set, with input file times alone not enough. It says where to look and is no result here.
+- The `build` job renders `nfpm.yaml` and sets no `SOURCE_DATE_EPOCH`. The packaging suite renders and validates that file and never runs `nfpm`.
+- On this host in design: `dpkg-deb`, `dpkg-scanpackages`, `cpio` and `envsubst` are on `PATH`; `nfpm`, `rpm`, `rpm2cpio` and `createrepo_c` are not.
+- Not verified, for lack of the tools: the form of the version output of `nfpm` 2.41.1, the RPM query formats and the `createrepo_c` compression option. The stub cases prove the outcome rules alone.
+
 ## Alternatives
+
+### Unsigned package check
+
+One matrix item that runs what the present tools allow and reports `not run` for the rest. Listing the package builds only as not proved was the simpler choice, but then a machine that has `nfpm` skips the check silently and the record can omit a handed-over observation. Separate items for each format were the other choice; one item with a reason that names each missing tool says the same with less. Setting `SOURCE_DATE_EPOCH` in the workflow is not done here: the specification leaves package reproducibility outside the repairs.
 
 ### How the pages job learns that there is no key
 
