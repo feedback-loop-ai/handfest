@@ -187,12 +187,13 @@ jobs:
           trap 'rm -rf "$NFPM_TMP"' EXIT
           NFPM_TARBALL="nfpm_${NFPM_VERSION}_Linux_${NFPM_ARCH}.tar.gz"
           NFPM_BASE="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}"
+          # The digests of this repository decide, not a list from the place of the download.
+          NFPM_SUMS="$PWD/packaging/nfpm-checksums.txt"
 
-          curl -fsSL "${NFPM_BASE}/checksums.txt" -o "${NFPM_TMP}/checksums.txt"
           curl -fsSL "${NFPM_BASE}/${NFPM_TARBALL}" -o "${NFPM_TMP}/${NFPM_TARBALL}"
           (
             cd "$NFPM_TMP"
-            grep -E "^[0-9a-f]{64}  ${NFPM_TARBALL}$" checksums.txt | sha256sum -c -
+            grep -E "^[0-9a-f]{64}  ${NFPM_TARBALL}$" "$NFPM_SUMS" | sha256sum -c -
           )
           tar -xzf "${NFPM_TMP}/${NFPM_TARBALL}" -C "$NFPM_TMP" nfpm
           chmod 0755 "${NFPM_TMP}/nfpm"

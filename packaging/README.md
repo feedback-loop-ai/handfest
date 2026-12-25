@@ -20,7 +20,7 @@ Upgrading stops every agent that uses a v1 ledger until you run `handfest transi
 Every distribution channel consumes the **exact same release artifacts** compiled once in the cold-tree `build` job of [`.github/workflows/release.yml`](../.github/workflows/release.yml):
 
 1. Zero build caches are restored (`persist-credentials: false`, `cargo build --release --locked --all-features --bins`).
-2. Each platform builds the 5 binaries once and packages `handfest-<platform>.tar.gz` (plus `.deb` and `.rpm` via pinned `nfpm` from the exact same `target/<triple>/release/` directory on Linux).
+2. Each platform builds the 5 binaries once and packages `handfest-<platform>.tar.gz` (plus `.deb` and `.rpm` via pinned `nfpm`, checked against [`nfpm-checksums.txt`](nfpm-checksums.txt), from the exact same `target/<triple>/release/` directory on Linux).
 3. Every archive and package is attested with `actions/attest-build-provenance` before publication.
 4. Downstream channels (GitHub Pages APT/DNF repos, Homebrew tap, Arch AUR `handfest-bin`, Nix flake) consume those exact SHA-256-verified attested artifacts and `SHA256SUMS` — they never recompile from source or mutate `.deb`/`.rpm` payloads.
    - Arch AUR (`packaging/aur/PKGBUILD`) sets `options=('!strip' '!debug')` so `makepkg` never strips or modifies the attested release binaries.

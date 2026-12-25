@@ -203,6 +203,60 @@ class Archives(Steps):
                 self.assertEqual({p.name for p in self.work.iterdir()}, before)
 
 
+class Packager(Steps):
+    """The packages step with a stand-in for the download. Its `nfpm` leaves a mark when it runs."""
+
+    NAME = "Build .deb and .rpm via pinned nfpm (same compiled binaries)"
+    SUMS = "packaging/nfpm-checksums.txt"
+
+    def setUp(self):
+        super().setUp()
+        self.version = (ROOT / "packaging/nfpm-version.txt").read_text().strip()
+        self.archive = f"nfpm_{self.version}_Linux_x86_64.tar.gz"
+        self.served = self.work / "served"
+        self.served.mkdir()
+        (self.repo / "dist").mkdir()
+        tool = self.work / "nfpm"
+        tool.write_text(f'#!/usr/bin/env bash\ntouch "{self.work}/ran"\nprintf package > "${{@: -1}}"\n')
+        with tarfile.open(self.served / self.archive, "w:gz") as archive:
+            archive.add(tool, "nfpm")
+        self.digest = sha256(self.served / self.archive)
+        (self.served / "checksums.txt").write_text(f"{self.digest}  {self.archive}\n")
+        self.stub("curl", f'printf "%s\\n" "$2" >> "{self.work}/asked"\ncp "{self.served}/${{2##*/}}" "$4"\n')
+
+    def package(self):
+        run = self.run_step("build", self.NAME, TARGET="x86_64-unknown-linux-gnu", PKG_ARCH="amd64",
+                            RPM_ARCH="x86_64", NFPM_ARCH="x86_64", TAG_NAME="v0.1.0")
+        return run, (self.work / "ran").exists()
+
+    def test_a_replaced_download_with_its_own_list_never_runs(self):
+        run, ran = self.package()
+        self.assertEqual((run.returncode != 0, ran), (True, False), run.stdout)
+        self.assertIn(f"{self.archive}: FAILED", run.stdout)
+        self.assertEqual(list((self.repo / "dist").iterdir()), [])
+        print("a replaced nfpm with a matching upstream list is refused before it runs")
+
+    def test_only_a_digest_of_this_repository_admits_the_download(self):
+        sums = self.repo / self.SUMS
+        for text in ("", f"{self.digest}  nfpm_0.0.1_Linux_x86_64.tar.gz\n"):
+            with self.subTest(text=text):
+                sums.write_text(text)
+                run, ran = self.package()
+                self.assertEqual((run.returncode != 0, ran), (True, False), run.stdout)
+        sums.write_text(f"{self.digest}  {self.archive}\n")
+        run, ran = self.package()
+        self.assertEqual((run.returncode, ran), (0, True), run.stdout)
+        asked = (self.work / "asked").read_text().split()
+        self.assertEqual({url.rsplit("/", 1)[1] for url in asked}, {self.archive})
+
+    def test_each_linux_build_has_one_recorded_digest(self):
+        arches = re.findall(r'nfpm_arch: (\w+)', FLOW.read_text())
+        names = re.findall(r"^[0-9a-f]{64}  (\S+)$", (ROOT / self.SUMS).read_text(), re.M)
+        self.assertEqual(len((ROOT / self.SUMS).read_text().splitlines()), len(names))
+        self.assertEqual(sorted(names), sorted(f"nfpm_{self.version}_Linux_{arch}.tar.gz" for arch in arches))
+        self.assertEqual(len(names), 2)
+
+
 class Publish(Steps):
     def setUp(self):
         super().setUp()
