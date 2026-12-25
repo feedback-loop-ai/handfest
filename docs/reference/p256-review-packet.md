@@ -18,7 +18,7 @@ The [decision record](p256-dependency-decision.md) explains why the review is wa
 
 ## Content under review
 
-* The reviewed files are those of `7b965c1c7561bcbaf4f2e2adf1f3ec942542483d`, the content revision (`checked` against its Git objects). It adds the stories merged since the earlier basis `a5fadd82627fe6b41a3dfe00aec59f7898008591`, among them the trust policy, limits over time and the authentication of stored revocations. The decision record lists [what changed](p256-dependency-decision.md#hf-111-recheck). The digests in [reviewed-files](#1-reviewed-files) identify them.
+* The reviewed files are those of `59e8d83cbe18321cc1b86e471199816d6ff13b54`, the content revision (`checked` against its Git objects). It adds the stories merged since the earlier basis `a5fadd82627fe6b41a3dfe00aec59f7898008591`, among them the trust policy, limits over time and the authentication of stored revocations. The decision record lists [what changed](p256-dependency-decision.md#hf-111-recheck). The digests in [reviewed-files](#1-reviewed-files) identify them.
 * The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file. These steps were followed against a local clone only (`unverified U5`).
 
 ```text
@@ -186,8 +186,8 @@ c60de693930e386c3a5472d08081623ef8504decc54b38ac01ec6b2a2575c986  crates/handfes
 5130f97cdd447d50ea5a5a6ba773abb6336621c4e0f6e16317e52771ad61cbec  crates/handfest-mcp/tests/fixtures/hf105-ssh-sk-p256-revocation.json
 0c26e90177715711ed6bc58922c50dedeb7c1acc49b1eee604689642e893c0fa  Cargo.toml
 6249ad3f2a2cafcee5b30f7f39ff3e328b0fe58292c218436fe6efd8f96637d8  Cargo.lock
-ebd7cf07fa16805e447ad31aea3cc310d83e967358348fa15ffcb00d7b8e9de2  crates/handfest-anchors/Cargo.toml
-2bf93b30a3edc36e8293d422bdf8a366796a4c5232b156d4043bcb41ab42c02f  crates/handfest-core/Cargo.toml
+9a0c7a9a4e5dd0bd4bf0076ba1efb19c97ad7133e3b1db88cdb23b0109a81b33  crates/handfest-anchors/Cargo.toml
+70c48d13e8fbc57265b4282dc52c3e74bf36424a92cda619202a836e5017c976  crates/handfest-core/Cargo.toml
 cb1b1fcced361c44e20f5c1f058e9fbaf4a14cedeabba002da92dcfe02408ab0  crates/handfest-mcp/Cargo.toml
 e54b29bfcd69d7a8573cc47d91b31da82f192b5c6d1c240c67543627ce26a6b1  deny.toml
 2d4ec63fa017442c601706b110ad05a05a7a075714832a9eb7f0914565fa30ad  rust-toolchain.toml

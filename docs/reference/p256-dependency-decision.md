@@ -547,9 +547,10 @@ The changes to the 42 reviewed files since the HF-201 recheck were read on 25 De
 | Reviewed set | Unchanged. No file of the verifier path was added or split |
 | Release tests | `cargo test --release --offline --locked -p handfest-anchors` passed at that revision, 226 tests (`internal`) |
 | Use of `satisfies` | An earlier table says that no production code calls it yet. That was true at its revision. Since HF-108 the trust policy in core [trust.rs](../../crates/handfest-core/src/trust.rs) calls it for each requirement of a grant. The anchors `evidence.rs` is unchanged, so the adapters record the same evidence, and what a verified signer may do is still decided outside the packet's scope |
+| Afterwards | Two of the 42 changed up to `59e8d83c`, to which the packet was reissued: the manifests of core and anchors leave the tests that read files of the repository out of the packages |
 | Effect on this comparison | None on the choice. The new code uses no P-256 type |
 
-No security gap was seen in this reading. The packet was reissued for that revision. It still asks for the first independent review.
+No security gap was seen in this reading. The packet still asks for the first independent review.
 
 ## Statements bound to this revision
 
