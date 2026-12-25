@@ -105,7 +105,7 @@ Two rules hold for every transport, and only the Rust tests of the adapters ask 
 | `commit` | Inside the committing transaction, right after the monotonic clock was read there. The ledger is locked, so only `advance` is possible |
 | `use` | Inside the use of the permit, right after the push was written |
 
-With `ledger_fault` the ledger can be neither read nor written during this one step, and is whole again afterwards. The server must note exactly one failure of its ledger for its operator in such a step, and none in any other. A registration that is open stays so, and its caller is told nothing.
+With `ledger_fault` the ledger can be neither read nor written during this one step, and is whole again afterwards. The server must note exactly one failure of its ledger for its operator in such a step, and none in any other. A registration whose lifetime has not passed stays open, and its caller is told nothing. One whose lifetime has passed ends at the tick, and its caller gets the notice, as at any other tick.
 
 ## Expectations
 

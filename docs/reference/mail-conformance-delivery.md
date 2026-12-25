@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Eighteen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557`, `f1071eb0`, `11383b5b`, `d0472718`, `f9026bae`, `8cc46614` and `92207e1b`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Nineteen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557`, `f1071eb0`, `11383b5b`, `d0472718`, `f9026bae`, `8cc46614`, `92207e1b` and `7c522216`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -327,11 +327,17 @@ Eighteen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32f
 | No case showed that a fact that is not usable, a ledger that fails or a withheld use leaves the time of the notice alone | `notice.after-fact`, `notice.after-ledger-fault` and `notice.after-withheld` |
 | The format page did not say which action the cause of a left-out row names. The operator noticed it while writing a case | It names the first asked field that is refused |
 | No notice fell due at a tick at which the ledger fails | `notice.ledger-fault` |
+| The format page said that an open registration stays so when the ledger fails, whatever its lifetime. `notice.ledger-fault` states the opposite, and is right | Corrected |
+| No body, preview, code or search text ended in a blank, a line feed or a carriage return where the others did not already, so a server that trims a body passed | Steps in `read.preview`, `code.form` and `search.code` |
+| No read named a folder that no mailbox has. A server that refuses it before the gate gives the same reply and another record | A step in `read.elsewhere` |
+| The planned table of the data model left out 17 of the cases | All 190 are in it |
+| A server that takes its own cursor in capitals or small letters alike passes | Not changed. The table does not know the text of a cursor, so it cannot state another spelling of it. Such a cursor stands for the same place, caller and request, and shows nothing more |
+| The suite page named only some of the denied lists that differ from the permitted one in more than one respect | It names what all of them differ in |
 | No result of the DMARC check had a blank beside it, so a server that trims it passed | `fact.dmarc` and `fact.senders.list` |
 | A search text of six characters that are all hexadecimal stood in a digest by chance, with the new signed files | Four values were changed, and `no_case_shows_a_hidden_value` refuses such a text |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 190 cases with 1,597 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 190 cases with 1,607 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 
