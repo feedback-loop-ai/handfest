@@ -270,7 +270,7 @@ This is reported for the operator, who has not ruled on it. HF-907 asks in its S
 | 1,000 and 500 ms for a command and for a held pipe | `tmux_tests.rs` | The process is gone and its script had not ended. The public runner stops at exactly its timeout on a controlled clock, and in real time one of up to 20 runs must end below the old limits | The deadline, the kill, the wait for the reap, or a pause behind them |
 | 800 ms for a hung list and a hung popup | `tmux_and_auto_prompt` | The runner receives exactly 120 ms, then the limit passes on a controlled clock. In real time one of up to 20 prompts, each in a process of its own, must end below the old 800 ms | The limit that is passed on, or a pause behind it |
 | 200 ms above the detection of a display | `tmux_outcome_tests.rs` | The clock reads exactly the 60 ms of the detection. The detection takes no real time, and one of up to 20 expired prompts must end within 200 ms of it | The deadline taken before the detection, or a pause behind it |
-| Limits of held owners and streams | `tmux_attempt_tests.rs`, `tmux_ownership_tests.rs` | The same limit on a controlled clock, while the owner is still held. That clock takes hardly any real time once it runs, and one of up to 20 calls for each held step must end within 200 ms of it. For the held image the 200 ms begin with the clock | The cutoff, or a pause that the clock does not see |
+| Limits of held owners and streams | `tmux_attempt_tests.rs`, `tmux_ownership_tests.rs` | The same limit on a controlled clock, while the owner is still held. That clock takes hardly any real time once it runs, and one of up to 20 calls for each held step must end within 100 ms of it, the allowance of the old tests. For the held image the 100 ms begin with the clock | The cutoff, or a pause that the clock does not see |
 | "Does not wait" below 500 ms | `read_gate_tests.rs`, `read_gate_v2_tests.rs` | The call makes no pause, and one of up to 20 ends below the old limit | The check before the wait, or a pause of another kind |
 | 5 to 6 s for one wait | `read_gate_tests.rs`, `read_gate_v2_tests.rs` | Exactly 5 s on a stepped clock, also for the public open and audit. That clock takes hardly any real time, and one of up to 20 calls must end within the old second. This holds for the two waits in a row, the open and the audit without a lock table, and the lock wait of an upgrade, a repair and a reopen | The limit of the wait, or a pause that the clock does not see |
 | 5 to 6 s for one wait beside a process | `read_beside_writer` | 5 to 10 s. This is wider, and only tells one wait from two. The row above holds the exact value | The limit of the wait |
@@ -444,7 +444,7 @@ A sixth review found no fault in the product. One of the new real-time limits fa
 
 | Item | Cause | Repair | Fault that the check finds |
 | --- | --- | --- | --- |
-| `tmux_direct_request_returns_by_cutoff_with_held_streams`, step `render` | The new limit in real time failed in 14 of 15 runs beside 32 busy loops on 16 processors, and `main` in none. The fixture knows that the pipe is full only after the owner has looked at the clock 50 times, about 120 ms on an idle host, and the 200 ms held them too | The 200 ms begin when the clock starts to run | A pause of 300 ms behind the expired streams |
+| `tmux_direct_request_returns_by_cutoff_with_held_streams`, step `render` | The new limit in real time failed in 14 of 15 runs beside 32 busy loops on 16 processors, and `main` in none. The fixture knows that the pipe is full only after the owner has looked at the clock 50 times, about 120 ms on an idle host, and the limit, then 200 ms, held them too | The limit begins when the clock starts to run | A pause of 300 ms behind the expired streams |
 | `popup_direct_waiting_yes_with_under_25ms_left_times_out` | With a quiet interval of 20 ms the case never ended | The clock goes to the limit after 10 s whatever the reply does | A quiet interval of 20 ms now fails the case |
 | `a_new_wait_for_the_lock_has_its_whole_time` | Only a test in real time held the 1 ms between two attempts of a writable handle, and load can hide a longer span from it | The span itself is asserted | A span of 100 ms |
 | `a_meeting_ends_only_when_every_thread_has_come` | The test of the meeting point passed 300 of 300 runs with one that holds nobody, so nothing would have shown the loss of the simultaneous starts | The early thread must still wait after 100 ms, when only the test can let it go on | A meeting point that returns at once |
@@ -501,6 +501,12 @@ The approver library with the last three repairs ran 15 times, three copies at o
 ### Tenth review
 
 The first report of a tenth review found no fault in the product and three low points. The thread that holds an owner in `tmux_caller_returns_by_cutoff_with_held_owner` was not joined; a drop now lets the owner go and joins it. The plan left out one new test file and the `cfg(test)` clock of `tmux_deadline.rs`, and this record the texts of the failed assertions, three items and two of the edits. A recovery process that a test of the managed program stops now goes on when that test fails.
+
+### After the merge
+
+A security review of the tree before the last repairs ended after this change was merged. It found no fault of the product. It put 66 faults into copies of this tree and of the base, and found two tests that had become weaker: `tmux_caller_returns_by_cutoff_with_held_owner` (I-10) and `tmux_direct_request_returns_by_cutoff_with_held_streams` (S-04) allowed 200 ms of real time beside the controlled clock, where the base allowed 100 ms beyond its limit. A pause of 150 ms at the end of `Attempt::conclude` or of `DirectRun::expire` failed at the base and passed here.
+
+Both allow 100 ms again. With both pauses in place both tests fail. Without them the two tests passed 40 of 40 runs, two at a time, and the library of the approver passed 6 of 6, three at a time, beside 32 busy loops on 16 processors.
 
 ## For the release rehearsal
 
