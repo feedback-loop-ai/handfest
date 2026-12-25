@@ -546,6 +546,7 @@ The changes to the 42 reviewed files since the HF-201 recheck were read on 25 De
 | Dependency policy | One exception for the exact version `syn` 2.0.119, and one ignored advisory, RUSTSEC-2026-0620, with its reason and owner. `cargo deny` passes all four checks with the advisory data of 24 December 2026 (`internal`), and CI runs it now |
 | Reviewed set | Unchanged. No file of the verifier path was added or split |
 | Release tests | `cargo test --release --offline --locked -p handfest-anchors` passed at that revision, 226 tests (`internal`) |
+| Use of `satisfies` | An earlier table says that no production code calls it yet. That was true at its revision. Since HF-108 the trust policy in core [trust.rs](../../crates/handfest-core/src/trust.rs) calls it for each requirement of a grant. The anchors `evidence.rs` is unchanged, so the adapters record the same evidence, and what a verified signer may do is still decided outside the packet's scope |
 | Effect on this comparison | None on the choice. The new code uses no P-256 type |
 
 No security gap was seen in this reading. The packet was reissued for that revision. It still asks for the first independent review.
