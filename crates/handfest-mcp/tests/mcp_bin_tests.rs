@@ -2,9 +2,8 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::io::Write;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use handfest_core::ast::parse_rfc3339_utc;
 use handfest_core::cnl::parse_mandate;
@@ -18,6 +17,12 @@ use tempfile::tempdir;
     reason = "shared test utilities used selectively across integration test binaries"
 )]
 mod common;
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+#[path = "support/held_client.rs"]
+mod held_client;
 use common::{sign_text, write_pr_chain_fixtures};
 
 #[test]
@@ -40,7 +45,7 @@ fn subprocess_binary_smoke_test() {
         calls_log.display()
     );
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
+    let child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
         .args([
             "--chain",
             root_path.to_str().unwrap(),
@@ -65,9 +70,7 @@ fn subprocess_binary_smoke_test() {
         .spawn()
         .expect("spawn handfest-mcp binary");
 
-    write_smoke_session_frames(child.stdin.take().unwrap());
-
-    let output = child.wait_with_output().expect("wait handfest-mcp");
+    let output = held_client::converse(child, SMOKE_SESSION.as_bytes(), 4);
     assert!(
         output.status.success(),
         "handfest-mcp failed: stderr={}",
@@ -175,8 +178,8 @@ fn subprocess_kills_blocked_upstream_without_hanging_on_client_eof_and_error() {
         write_pr_chain_fixtures(dir.path());
 
     for send_oversized_error in [false, true] {
-        let started = Instant::now();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
+        let marker = dir.path().join(format!("started-{send_oversized_error}"));
+        let child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
             .args([
                 "--chain",
                 root_path.to_str().unwrap(),
@@ -193,23 +196,25 @@ fn subprocess_kills_blocked_upstream_without_hanging_on_client_eof_and_error() {
                 "--",
                 "sh",
                 "-c",
-                "exec sleep 30",
+                ": > \"$0\"; exec sleep 30",
             ])
+            .arg(&marker)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn handfest-mcp with blocked upstream");
 
-        {
-            let mut stdin = child.stdin.take().unwrap();
-            if send_oversized_error {
-                let huge = "a".repeat(1024 * 1024 + 32);
-                let _ = writeln!(stdin, "{huge}");
-            }
-        }
-        let output = child.wait_with_output().expect("wait handfest-mcp");
-        let elapsed = started.elapsed();
+        // The limit covers the end of the session beside a running upstream, not the start.
+        let mut client = held_client::HeldChild::new(child);
+        held_client::wait_for_file(&marker);
+        let last = if send_oversized_error {
+            format!("{}\n", "a".repeat(1024 * 1024 + 32))
+        } else {
+            String::new()
+        };
+        client.finish_input(last.into_bytes());
+        let output = client.ended_within(Duration::from_secs(5));
 
         if send_oversized_error {
             assert!(!output.status.success());
@@ -220,21 +225,13 @@ fn subprocess_kills_blocked_upstream_without_hanging_on_client_eof_and_error() {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        assert!(
-            elapsed < Duration::from_secs(5),
-            "handfest-mcp hung waiting on blocked upstream (error={send_oversized_error}): {elapsed:?}"
-        );
     }
 }
 
-fn write_smoke_session_frames(mut stdin: std::process::ChildStdin) {
-    for line in [
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
-        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
-        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"merge_pr","arguments":{"repo":"org/app"}}}"#,
-        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"delete_repo","arguments":{"repo":"org/app"}}}"#,
-    ] {
-        writeln!(stdin, "{line}").unwrap();
-    }
-}
+/// Three requests that the upstream answers, one that is denied, and a notification.
+const SMOKE_SESSION: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"merge_pr","arguments":{"repo":"org/app"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"delete_repo","arguments":{"repo":"org/app"}}}
+"#;

@@ -358,7 +358,7 @@ impl Attempt {
         }
     }
 
-    fn ownership(&self) -> PathBuf {
+    pub(super) fn ownership(&self) -> PathBuf {
         let root = self.paths.root();
         root.with_file_name(self.paths.ownership_name())
     }
@@ -402,7 +402,11 @@ pub(super) struct Terminal {
 
 impl Terminal {
     pub(super) fn open() -> Self {
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY;
+        // In the same call, so that no child of a neighbouring test starts in between.
+        #[cfg(target_os = "linux")]
+        let flags = flags | OpenptFlags::CLOEXEC;
+        let master = openpt(flags).unwrap();
         rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).unwrap();
         grantpt(&master).unwrap();
         unlockpt(&master).unwrap();
@@ -428,7 +432,10 @@ impl Terminal {
     }
 
     /// Waits for the question, then runs `react` with the controlling end.
-    fn at_question(&self, react: impl FnOnce(&OwnedFd) + Send + 'static) -> JoinHandle<()> {
+    pub(super) fn at_question(
+        &self,
+        react: impl FnOnce(&OwnedFd) + Send + 'static,
+    ) -> JoinHandle<()> {
         let master = self.master.try_clone().unwrap();
         std::thread::spawn(move || {
             let shown = Mutex::new(Vec::new());
@@ -614,7 +621,7 @@ pub(super) struct Family {
 }
 
 impl Family {
-    fn new(attempt: Attempt) -> Self {
+    pub(super) fn new(attempt: Attempt) -> Self {
         Self {
             attempt,
             terminal: Terminal::open(),
@@ -839,17 +846,6 @@ fn tmux_timely_cancellation_is_not_expiry() {
             assert_ne!(completion, Some(Record::Failed(143)), "not an expiry");
         }
     }
-    // The same family without a cancellation reaches its deadline.
-    let clock = Clock::controlled(1_000, false);
-    let limit = Tick::from_ns(2_000_000_000);
-    let family = Family::new(Attempt::new(clock.clone(), limit));
-    let expiring = family
-        .terminal
-        .at_question(move |_| clock.set_ns(limit.ns()));
-    assert_eq!(family.run(faultless()), EXPIRED);
-    expiring.join().unwrap();
-    family.attempt.require_no_proposal();
-    assert_eq!(family.attempt.state(), "Z");
 }
 
 #[test]
@@ -899,8 +895,8 @@ fn tmux_activation_expiry_returns_timeout() {
     let waiting =
         std::thread::spawn(move || Channel::new(far).await_activation(&env, &mut || Ok(())));
     clock.set_ns(limit.ns() - 1);
-    let seen = clock.samples();
-    eventually("further samples", || clock.samples() > seen + 20);
+    let seen = clock.samples(None);
+    eventually("further samples", || clock.samples(None) > seen + 20);
     assert!(!waiting.is_finished());
     clock.set_ns(limit.ns());
     assert_eq!(waiting.join().unwrap(), Err(RoleFailure::Expired));

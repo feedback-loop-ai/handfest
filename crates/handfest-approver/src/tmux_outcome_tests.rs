@@ -2,6 +2,7 @@
 //! both caller routes with an injected runner.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ use rustix::fs::{flock, FlockOperation};
 use super::caller::{run_tmux_prompt, CallerFlow};
 use super::tests::{
     finished_process, free_slots, isolated_in, private_tempdir, sample_view, unlock, write_private,
-    Job,
+    Job, Paced,
 };
 use super::tmux_attempt::{denied, timed_out, Attempt, Verdict};
 use super::tmux_command::{BoundedCommandOutcome, BoundedCommandRunner};
@@ -348,7 +349,7 @@ fn attempt_in(
 fn tmux_timely_denial_reaches_outer_result() {
     let test = "tmux::outcome_tests::tmux_timely_denial_reaches_outer_result";
     isolated_in(test, "managed", |_| {
-        let (base, attempt, mut job) = submitted_attempt(&Clock::default(), AMPLE);
+        let (base, attempt, mut job) = submitted_attempt(&Paced::standing(), AMPLE);
         job.finish(b"denied\n");
         let outer = job.root.join("result.txt");
         let (seen, observed) = mpsc::channel();
@@ -371,6 +372,20 @@ fn tmux_timely_denial_reaches_outer_result() {
     });
 }
 
+/// Clock of an attempt whose caller finds its cutoff passed once the live tree is retired. Only a
+/// recorded decision retires it. A tree that stays ends the wait after ample real time.
+fn cleanup_behind_decision(source: &Clock, root: Arc<OnceLock<PathBuf>>) -> Clock {
+    let (moved, made) = (source.clone(), Instant::now());
+    let caller = std::thread::current().id();
+    source.watched(move |_| {
+        let is_decided = || root.get().is_some_and(|root| !root.exists());
+        let is_caller = std::thread::current().id() == caller;
+        if is_caller && (is_decided() || made.elapsed() > AMPLE) {
+            moved.advance_to(3_000_000_000);
+        }
+    })
+}
+
 #[test]
 fn tmux_observation_time_decides_expiry() {
     let test = "tmux::outcome_tests::tmux_observation_time_decides_expiry";
@@ -383,7 +398,10 @@ fn tmux_observation_time_decides_expiry() {
     ] {
         isolated_in(test, label, |_| {
             let clock = Clock::controlled(1_000, false);
-            let (_base, attempt, mut job) = submitted_attempt(&clock, budget);
+            let root = Arc::new(OnceLock::<PathBuf>::new());
+            let watched = cleanup_behind_decision(&clock, Arc::clone(&root));
+            let (_base, attempt, mut job) = submitted_attempt(&watched, budget);
+            root.set(job.root.clone()).unwrap();
             job.finish(b"approved\n");
             job.open(STATE_FILE).write_all_at(b"N", 0).unwrap();
             let owner_clock = clock.clone();
@@ -395,16 +413,7 @@ fn tmux_observation_time_decides_expiry() {
                     owner_clock.set_ns(now.max(probe_ends_ms * 1_000_000));
                 }
             }));
-            let (stop, stopped) = mpsc::channel::<()>();
-            let cleanup_clock = clock.clone();
-            let cleanup = std::thread::spawn(move || {
-                // Moves the clock past the cutoff once the decision had ample real time.
-                let _ = stopped.recv_timeout(Duration::from_millis(500));
-                cleanup_clock.set_ns(3_000_000_000);
-            });
             assert_eq!(resolve(&attempt, output("")), expected);
-            let _ = stop.send(());
-            cleanup.join().unwrap();
         });
     }
     // On both routes the first conclusive invalidity is known one tick early or at the deadline.
@@ -486,7 +495,7 @@ fn tmux_lost_terminal_denial_publishes_without_credit() {
     isolated_in(test, "denials", |_| {
         let mut attempts = Vec::new();
         for cleaned in [false, true] {
-            let (base, attempt, mut job) = submitted_attempt(&Clock::default(), AMPLE);
+            let (base, attempt, mut job) = submitted_attempt(&Paced::standing(), AMPLE);
             claim(&mut job, cleaned);
             job.propose(b"denied\n");
             job.exit();
@@ -524,7 +533,7 @@ fn tmux_lost_terminal_denial_publishes_without_credit() {
             "approval_at_B"
         };
         isolated_in(test, label, |_| {
-            let (_base, attempt, mut job) = submitted_attempt(&Clock::default(), AMPLE);
+            let (_base, attempt, mut job) = submitted_attempt(&Paced::standing(), AMPLE);
             claim(&mut job, cleaned);
             job.propose(b"approved\n");
             job.confirm();
@@ -572,15 +581,17 @@ fn tmux_prompt_revokes_attempt_before_cleanup() {
     });
 }
 
-/// Desktop detection that takes `delay`.
+/// Desktop detection that takes `delay` on the clock of the prompt.
 struct SlowDetector {
+    clock: Clock,
     delay: Duration,
     found: bool,
 }
 
 impl DisplayDetector for SlowDetector {
     fn has_desktop_display(&self) -> bool {
-        std::thread::sleep(self.delay);
+        let ended = self.clock.now().plus(self.delay).unwrap();
+        self.clock.advance_to(ended.ns());
         self.found
     }
 }
@@ -613,29 +624,39 @@ fn auto_prompt_spends_detection_time_from_its_own_deadline() {
     let calls = RefCell::new(Vec::new());
     let prompt = |delay, found, timeout| {
         calls.borrow_mut().clear();
-        let detector = SlowDetector { delay, found };
+        let clock = Clock::controlled(1_000, true);
+        let detector = SlowDetector {
+            clock: clock.clone(),
+            delay,
+            found,
+        };
         let runner = DesktopRunner(&calls);
-        let outcome = AutoPrompt::with_backend(runner, detector, DesktopBackend::Zenity)
-            .prompt_with_timeout(&sample_view(), timeout);
+        let auto = AutoPrompt::with_backend(runner, detector, DesktopBackend::Zenity);
+        let outcome = auto.run_on(clock.clone(), &sample_view(), timeout);
+        // Any wait would move this clock on. Only the detection did.
+        assert_eq!(clock.now().ns(), 1_060_000_000, "{timeout:?}");
         (outcome, calls.borrow().clone())
     };
     let slow = Duration::from_millis(60);
 
-    // Detection ends after the deadline. Nothing is launched.
-    let started = Instant::now();
-    let (outcome, launched) = prompt(slow, false, Duration::from_millis(40));
-    assert_eq!((outcome, launched), (timed_out(), Vec::new()));
-    assert!(started.elapsed() < slow + Duration::from_millis(200));
+    // Detection ends after the deadline. Nothing is launched. The clock takes no real time, so a
+    // wait that it does not see would make every prompt late.
+    let is_quick = |_| {
+        let started = Instant::now();
+        let (outcome, launched) = prompt(slow, false, Duration::from_millis(40));
+        let elapsed = started.elapsed();
+        assert_eq!((outcome, launched), (timed_out(), Vec::new()));
+        elapsed < Duration::from_millis(200)
+    };
+    assert!((0..20).any(is_quick), "every expired prompt was late");
     // Detection in time leaves only the remainder for the discovery.
-    let budget = Duration::from_millis(500);
-    let (outcome, launched) = prompt(slow, false, budget);
+    let (outcome, launched) = prompt(slow, false, Duration::from_millis(500));
     assert!(matches!(
         outcome,
         Err(PromptError::CommandFailed { ref program, .. }) if program == "auto"
     ));
-    assert_eq!(launched.len(), 1);
-    assert_eq!(launched[0].0, "tmux");
-    assert!(launched[0].1 <= budget - slow, "{:?}", launched[0].1);
+    let remainder = Duration::from_millis(440);
+    assert_eq!(launched, [("tmux".to_string(), remainder)]);
     // The desktop keeps its own unchanged timeout.
     let (outcome, launched) = prompt(slow, true, Duration::from_secs(7));
     assert_eq!(outcome, Ok(ApprovalOutcome::Approved));
@@ -658,6 +679,142 @@ fn flow_on(clock: Clock, popup: impl Fn(&Path) -> BoundedCommandOutcome) -> Verd
         ..CallerFlow::new(&runner, None, &view, clock, limit)
     };
     run_tmux_prompt(&flow, |err| err)
+}
+
+/// One runner call: its arguments and the timeout that it received.
+type Call = (Vec<String>, Duration);
+type Step<'a> = Box<dyn FnOnce(&[&str]) -> BoundedCommandOutcome + 'a>;
+
+/// Runner that records every call and answers it with its next step.
+struct Stepped<'a> {
+    steps: RefCell<VecDeque<Step<'a>>>,
+    calls: RefCell<Vec<Call>>,
+}
+
+impl CommandRunner for Stepped<'_> {
+    fn run(&self, program: &str, _: &[&str], _: &[u8]) -> Result<CommandOutput, AnchorError> {
+        panic!("unexpected unbounded run of {program}");
+    }
+}
+
+impl BoundedCommandRunner for Stepped<'_> {
+    fn run_bounded(&self, program: &str, args: &[&str], limit: Duration) -> BoundedCommandOutcome {
+        assert_eq!(program, "tmux");
+        let recorded = args.iter().map(ToString::to_string).collect();
+        self.calls.borrow_mut().push((recorded, limit));
+        let step = self.steps.borrow_mut().pop_front().expect("one more step");
+        step(args)
+    }
+}
+
+/// Runs one explicit prompt with `budget_ms` on `clock`. An approval must have disposed of the
+/// attempt and of its private parent before it returns.
+fn stepped_flow(clock: &Clock, budget_ms: u64, steps: Vec<Step<'_>>) -> (Verdict, Vec<Call>) {
+    let (storage, view) = (private_tempdir(), sample_view());
+    let runner = Stepped {
+        steps: RefCell::new(steps.into()),
+        calls: RefCell::default(),
+    };
+    let limit = Tick::from_ns((1_000 + budget_ms) * 1_000_000);
+    let flow = CallerFlow {
+        popup_bin: Some(Path::new("/fixture/handfest-approver")),
+        storage: storage.path().to_path_buf(),
+        pool: Box::leak(Box::new(ServerPool::new())),
+        ..CallerFlow::new(&runner, None, &view, clock.clone(), limit)
+    };
+    let outcome = run_tmux_prompt(&flow, |err| err);
+    if outcome == Ok(ApprovalOutcome::Approved) {
+        let left = fs::read_dir(storage.path()).unwrap().count();
+        assert_eq!(left, 0, "the attempt and its private parent are disposed");
+    }
+    (outcome, runner.calls.into_inner())
+}
+
+/// Answers the client selection with `clients`.
+fn listing<'a>(clients: &'static str) -> Step<'a> {
+    Box::new(move |args| {
+        assert_eq!(
+            args,
+            ["list-clients", "-F", super::TMUX_LIST_CLIENTS_FORMAT]
+        );
+        output(clients)
+    })
+}
+
+/// Popup job for `client` that finds the complete view of the prompt and approves it.
+fn approving<'a>(client: &'static str) -> Step<'a> {
+    Box::new(move |args| {
+        assert_eq!(args[..4], ["display-popup", "-c", client, "-E"]);
+        let flag = args.iter().position(|&arg| arg == "--display-file");
+        let display = Path::new(args[flag.unwrap() + 1]);
+        let shown = fs::read_to_string(display).unwrap();
+        assert_eq!(shown, sample_view().format_display());
+        Job::of(display).finish(b"approved\n");
+        output("")
+    })
+}
+
+/// Requires that `call` forwarded exactly `ms` to the popup program.
+fn require_forwarded(call: &Call, ms: &str) {
+    let (args, _) = call;
+    assert_eq!(args[args.len() - 2..], ["--timeout-ms", ms]);
+}
+
+#[test]
+fn tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent() {
+    let clients = "\
+        1\t0\t1760000999\t/dev/pts/1\n\
+        0\t1\t1760000888\t/dev/pts/2\n\
+        0\t0\t1760000100\t/dev/pts/3\n\
+        0\t0\t1760000500\t/dev/pts/4\n\
+        0\t0\t1760000200\t/dev/pts/5\n";
+    let clock = Clock::controlled(1_000, false);
+    let steps = vec![listing(clients), approving("/dev/pts/4")];
+    let (outcome, calls) = stepped_flow(&clock, 250, steps);
+    assert_eq!(outcome, Ok(ApprovalOutcome::Approved));
+    assert_eq!(calls.len(), 2);
+    require_forwarded(&calls[1], "250");
+}
+
+#[test]
+fn tmux_prompt_passes_millisecond_timeout_never_exceeding_remaining_budget() {
+    let clock = Clock::controlled(1_000, false);
+    let slow: Step<'_> = Box::new(|_| {
+        clock.advance_to(1_060_000_000);
+        output("0\t0\t500\t/dev/pts/3\n")
+    });
+    let (outcome, calls) = stepped_flow(&clock, 1_500, vec![slow, approving("/dev/pts/3")]);
+    assert_eq!(outcome, Ok(ApprovalOutcome::Approved));
+    assert_eq!(calls.len(), 2);
+    // What the discovery left, never rounded up to whole seconds.
+    require_forwarded(&calls[1], "1440");
+}
+
+#[test]
+fn tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup() {
+    let budget = Duration::from_millis(120);
+    // A hung step returns only once the timeout that it received has passed.
+    let hung = |paced: &Paced| -> Step<'static> {
+        let (clock, starts) = (paced.clock.clone(), paced.starter());
+        Box::new(move |_| {
+            clock.advance_to(1_120_000_000);
+            starts();
+            BoundedCommandOutcome::TimedOut
+        })
+    };
+    let paced = Paced::at(1_000, |_, _| {});
+    let (outcome, calls) = stepped_flow(&paced.clock, 120, vec![hung(&paced)]);
+    assert_eq!(outcome, command_failed("tmux list-clients timed out"));
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].1, budget, "the discovery gets the whole budget");
+
+    let paced = Paced::at(1_000, |_, _| {});
+    let steps = vec![listing("0\t0\t100\t/dev/pts/1\n"), hung(&paced)];
+    let (outcome, calls) = stepped_flow(&paced.clock, 120, steps);
+    assert_eq!(outcome, timed_out());
+    // Without a dismissal of the whole client.
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].1, budget, "the popup gets what is left");
 }
 
 /// Clock that reaches the deadline at sample `due` of the calling thread and then moves on with
@@ -711,10 +868,11 @@ fn tmux_prompt_expiry_wins_at_every_observation() {
     }
 }
 
-/// Finished job of a fresh attempt with its own pool.
-fn finished_attempt(decision: &[u8]) -> (tempfile::TempDir, Rc<Attempt>, Job) {
+/// Finished job of a fresh attempt with its own pool. A case that waits for an interval of the product
+/// needs the clock of the system.
+fn finished_attempt(clock: &Clock, decision: &[u8]) -> (tempfile::TempDir, Rc<Attempt>, Job) {
     let pool = Box::leak(Box::new(ServerPool::new()));
-    let (base, attempt, mut job) = attempt_in(pool, &Clock::default(), AMPLE);
+    let (base, attempt, mut job) = attempt_in(pool, clock, AMPLE);
     job.finish(decision);
     (base, attempt, job)
 }
@@ -737,12 +895,12 @@ fn tmux_disposal_fault_refuses_only_an_approval() {
         ),
         (b"denied\n", denied(DENIED)),
     ] {
-        let (base, attempt, job) = finished_attempt(decision);
+        let (base, attempt, job) = finished_attempt(&Clock::default(), decision);
         replace_control(&base, &job);
         assert_eq!(resolve(&attempt, output("")), expected);
     }
     // A record that can never prove its release does not take a published denial back.
-    let (_base, attempt, job) = finished_attempt(b"denied\n");
+    let (_base, attempt, job) = finished_attempt(&Clock::default(), b"denied\n");
     let record = job.open(STATE_FILE);
     attempt.observe(Box::new(move |event| {
         if event == "published" {
@@ -754,7 +912,7 @@ fn tmux_disposal_fault_refuses_only_an_approval() {
 
 #[test]
 fn tmux_denial_waits_for_exclusion_and_for_the_registered_process() {
-    let (base, attempt, mut job) = finished_attempt(b"denied\n");
+    let (base, attempt, mut job) = finished_attempt(&Paced::standing(), b"denied\n");
     job.register(finished_process());
     let has_exited = Arc::new(AtomicBool::new(false));
     let (exiting, exited) = (Arc::clone(&has_exited), Arc::new(OnceLock::new()));
@@ -764,12 +922,12 @@ fn tmux_denial_waits_for_exclusion_and_for_the_registered_process() {
             published.set(has_exited.load(Ordering::SeqCst)).unwrap();
         }
     }));
+    let started = Instant::now();
     let ends = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(60));
         exiting.store(true, Ordering::SeqCst);
         job.exit();
     });
-    let started = Instant::now();
     assert_eq!(resolve(&attempt, output("")), denied(DENIED));
     assert!(started.elapsed() >= Duration::from_millis(50));
     ends.join().unwrap();
@@ -778,27 +936,29 @@ fn tmux_denial_waits_for_exclusion_and_for_the_registered_process() {
 
     let mut process = std::process::Command::new("sleep").arg("30").spawn();
     let process = process.as_mut().unwrap();
-    let (base, attempt, mut job) = finished_attempt(b"denied\n");
+    let (base, attempt, mut job) = finished_attempt(&Paced::standing(), b"denied\n");
     job.register(i32::try_from(process.id()).unwrap());
     job.exit();
-    let killer = std::thread::scope(|scope| {
+    let (killed_at, returned_at) = std::thread::scope(|scope| {
         let killer = scope.spawn(|| {
             std::thread::sleep(Duration::from_millis(60));
+            let killed_at = Instant::now();
             process.kill().unwrap();
             process.wait().unwrap();
-            Instant::now()
+            killed_at
         });
         assert_eq!(resolve(&attempt, output("")), denied(DENIED));
-        killer.join().unwrap()
+        let returned_at = Instant::now();
+        (killer.join().unwrap(), returned_at)
     });
-    assert!(killer <= Instant::now());
+    assert!(killed_at <= returned_at, "returned beside a live process");
     assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
 }
 
 #[test]
 fn tmux_approval_needs_the_finished_record_at_its_release() {
     // The record turns into a finished one only after another state proved the release.
-    let (_base, attempt, job) = finished_attempt(b"approved\n");
+    let (_base, attempt, job) = finished_attempt(&Paced::standing(), b"approved\n");
     let record = job.open(STATE_FILE);
     record.write_all_at(b"Z", 0).unwrap();
     attempt.observe(Box::new(move |event| {
@@ -810,17 +970,22 @@ fn tmux_approval_needs_the_finished_record_at_its_release() {
 }
 
 /// Resolves a finished approval whose deadline passes at the caller sample `due` behind the
-/// disposal. Also returns how many samples saw the expired clock before the result was final.
+/// disposal. Also returns how many samples saw the expired clock before the result was final. After
+/// 20 s of real time the deadline passes, also when the disposal never ends, so no run hangs.
 fn approve_with_late_samples(due: usize) -> (Verdict, usize) {
     let clock = Clock::controlled(1_000, false);
     let limit = 1_000_000_000 + u64::try_from(AMPLE.as_nanos()).unwrap();
     let (storage, late) = (Arc::new(OnceLock::<PathBuf>::new()), Arc::default());
     let (watched_storage, expired) = (Arc::clone(&storage), Arc::<AtomicUsize>::clone(&late));
     let (is_disposed, taken) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let gave_up = Arc::new(AtomicBool::new(false));
+    let giving_up = Arc::clone(&gave_up);
     let (source, caller) = (clock.clone(), std::thread::current().id());
     let is_empty =
         |path: &PathBuf| fs::read_dir(path).is_ok_and(|mut names| names.next().is_none());
+    let started = Instant::now();
     let watched = clock.watched(move |_| {
+        let is_stuck = started.elapsed() > Duration::from_secs(20);
         if std::thread::current().id() != caller {
             // The owner stamps its finished disposal only when the caller already waits for it.
             if watched_storage.get().is_some_and(is_empty)
@@ -830,13 +995,16 @@ fn approve_with_late_samples(due: usize) -> (Verdict, usize) {
                     std::thread::sleep(Duration::from_micros(100));
                 }
             }
-        } else if is_disposed.load(Ordering::SeqCst) {
+        } else if is_stuck || is_disposed.load(Ordering::SeqCst) {
+            if !is_disposed.load(Ordering::SeqCst) {
+                giving_up.store(true, Ordering::SeqCst);
+            }
             let sample = taken.fetch_add(1, Ordering::SeqCst);
             if sample == 0 {
                 // Time for the reply of the owner.
                 std::thread::sleep(Duration::from_millis(5));
             }
-            if sample >= due {
+            if is_stuck || sample >= due {
                 let past = u64::try_from(expired.fetch_add(1, Ordering::SeqCst)).unwrap();
                 source.advance_to(limit + past * 5_000_000);
             }
@@ -847,6 +1015,7 @@ fn approve_with_late_samples(due: usize) -> (Verdict, usize) {
     job.finish(b"approved\n");
     storage.set(base.path().to_path_buf()).unwrap();
     let outcome = resolve(&attempt, output(""));
+    assert!(!gave_up.load(Ordering::SeqCst), "the disposal never ended");
     let late = late.load(Ordering::SeqCst);
     (outcome, late)
 }
@@ -863,7 +1032,7 @@ fn tmux_approval_needs_time_behind_its_disposal() {
         assert_eq!(outcome, expected, "expired at sample {due}, {late} late");
     }
     assert_eq!(
-        approve_with_late_samples(100),
+        approve_with_late_samples(usize::MAX),
         (Ok(ApprovalOutcome::Approved), 0)
     );
 }
@@ -871,14 +1040,14 @@ fn tmux_approval_needs_time_behind_its_disposal() {
 #[test]
 fn tmux_result_needs_an_unused_name_in_the_live_tree() {
     for decision in [b"approved\n".as_slice(), b"denied\n"] {
-        let (_base, attempt, job) = finished_attempt(decision);
+        let (_base, attempt, job) = finished_attempt(&Clock::default(), decision);
         let outer = job.root.join("result.txt");
         write_private(&outer, b"approved\n");
         let detail = "failed to install private popup entry: the name is already in use";
         let refused = Err(PromptError::Io(detail.to_string()));
         assert_eq!(resolve(&attempt, output("")), refused);
 
-        let (_base, attempt, job) = finished_attempt(decision);
+        let (_base, attempt, job) = finished_attempt(&Clock::default(), decision);
         fs::rename(&job.root, job.root.with_file_name("moved")).unwrap();
         assert_eq!(resolve(&attempt, output("")), timed_out());
     }

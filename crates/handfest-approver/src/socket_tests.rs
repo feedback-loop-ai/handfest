@@ -2,6 +2,11 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{ExitStatus, Output};
 
 use super::*;
+use crate::protocol::{FrameReader, ProtocolError, MAX_FRAME_BYTES};
+use program::write_program;
+
+#[path = "../tests/support/program.rs"]
+mod program;
 
 #[test]
 fn stale_socket_recheck_rejects_replaced_inode() {
@@ -64,60 +69,164 @@ fn deadline_stream_writer_and_reader_share_single_overall_budget() {
     assert_eq!(unbounded_writer.write(b"ok").unwrap(), 2);
     unbounded_writer.flush().unwrap();
 
-    // 3. Shared deadline (100ms): after writing and sleeping 60ms, the reader only receives
-    // the remaining ~40ms rather than a fresh 100ms timeout.
+    // 3. One deadline (100ms) covers a write that takes 60ms, the read behind it and every retry
+    // of that read: exactly what is left each time and never a fresh 100ms. A frame reader, as
+    // both callers use it, repeats an interrupted read until the deadline has passed.
+    let clock = StillClock(std::cell::Cell::new(Instant::now()));
+    let budget = |ms| clock.now().checked_add(Duration::from_millis(ms));
+    let shared = budget(100);
+    let mut stream = InterruptedStream::new(&clock);
+    let mut writer = DeadlineStreamWriter::with_clock(&mut stream, shared, &clock);
+    writer.write_all(b"ping").unwrap();
+    let reader = DeadlineStreamReader::with_clock(&mut stream, shared, &clock);
+    let mut frames = FrameReader::new(io::BufReader::new(reader));
+    let Err(ProtocolError::Io(err)) = frames.read_frame_line(MAX_FRAME_BYTES) else {
+        panic!("a read behind the deadline must fail");
+    };
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    let ms = |ms| Some(Duration::from_millis(ms));
+    assert_eq!(stream.write_timeouts, [ms(100)]);
+    assert_eq!(stream.read_timeouts, [ms(40), ms(15)]);
+
+    // A write gets exactly its remaining 60ms, and none once they have passed.
+    let mut stream = InterruptedStream::new(&clock);
+    let mut writer = DeadlineStreamWriter::with_clock(&mut stream, budget(60), &clock);
+    writer.write_all(b"ping").unwrap();
+    let err = writer.write_all(b"late").unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(stream.write_timeouts, [ms(60)]);
+
+    // 4. Stalled peer (never sending, never draining): both directions abort on a real socket.
+    // Load can only lengthen a call, so one short one shows how long the socket waits.
+    let (mut reads, mut writes) = (0..20, 0..20);
+    assert!(reads.any(|_| stalled_read() < Duration::from_millis(160)));
+    assert!(writes.any(|_| stalled_write() < Duration::from_millis(200)));
+}
+
+/// Real time that a read with 100ms takes beside a peer that never sends.
+fn stalled_read() -> Duration {
     let started = Instant::now();
-    let shared_deadline = started.checked_add(Duration::from_millis(100));
-    let mut shared_writer =
-        DeadlineStreamWriter::with_clock(&a, shared_deadline, SystemDeadlineClock);
-    shared_writer.write_all(b"ping").unwrap();
-    std::thread::sleep(Duration::from_millis(60));
-    let mut shared_reader =
-        DeadlineStreamReader::with_clock(&a, shared_deadline, SystemDeadlineClock);
-    let mut buf = [0u8; 8];
-    let read_err = shared_reader.read(&mut buf).unwrap_err();
-    let total_elapsed = started.elapsed();
+    let read_err = beside_stalled_peer(|stream| {
+        let deadline = started.checked_add(Duration::from_millis(100));
+        let reader = DeadlineStreamReader::with_clock(stream, deadline, SystemDeadlineClock);
+        let mut frames = FrameReader::new(io::BufReader::new(reader));
+        match frames.read_frame_line(MAX_FRAME_BYTES) {
+            Err(ProtocolError::Io(err)) => err,
+            other => panic!("expected an I/O error, got {other:?}"),
+        }
+    });
+    let elapsed = started.elapsed();
     assert!(
-        matches!(
-            read_err.kind(),
-            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-        ),
+        is_timeout(read_err.kind()),
         "expected TimedOut/WouldBlock, got {read_err:?}"
     );
-    assert!(
-        total_elapsed < Duration::from_millis(160),
-        "write+read must share one 100ms budget, elapsed {total_elapsed:?}"
-    );
+    elapsed
+}
 
-    // 4. Stalled peer (never draining buffer): DeadlineStreamWriter aborts within overall deadline.
-    let (sender, _stalled_receiver) = UnixStream::pair().unwrap();
-    let write_start = Instant::now();
-    let mut bounded_writer = DeadlineStreamWriter::with_clock(
-        &sender,
-        write_start.checked_add(Duration::from_millis(60)),
-        SystemDeadlineClock,
-    );
-    let block = [0x55u8; 16_384];
-    let mut write_err = None;
-    for _ in 0..256 {
-        if let Err(err) = bounded_writer.write_all(&block) {
-            write_err = Some(err);
-            break;
-        }
-    }
-    let write_err = write_err.expect("filling stalled UnixStream must hit write deadline");
+/// Real time that writes with 60ms for all of them take beside a peer that never drains.
+fn stalled_write() -> Duration {
+    let started = Instant::now();
+    let write_err = beside_stalled_peer(|stream| {
+        let deadline = started.checked_add(Duration::from_millis(60));
+        let mut writer = DeadlineStreamWriter::with_clock(stream, deadline, SystemDeadlineClock);
+        let block = [0x55u8; 16_384];
+        (0..256)
+            .find_map(|_| writer.write_all(&block).err())
+            .expect("filling stalled UnixStream must hit write deadline")
+    });
+    let elapsed = started.elapsed();
     assert!(
-        matches!(
-            write_err.kind(),
-            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-        ),
+        is_timeout(write_err.kind()),
         "expected TimedOut/WouldBlock on stalled write, got {write_err:?}"
     );
-    assert!(
-        write_start.elapsed() < Duration::from_millis(200),
-        "stalled write must abort within 60ms deadline, elapsed {:?}",
-        write_start.elapsed()
-    );
+    elapsed
+}
+
+fn is_timeout(kind: io::ErrorKind) -> bool {
+    matches!(kind, io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+}
+
+/// Clock that only the stream of the test moves.
+struct StillClock(std::cell::Cell<Instant>);
+
+impl StillClock {
+    fn pass(&self, ms: u64) {
+        let later = self.0.get().checked_add(Duration::from_millis(ms));
+        self.0.set(later.unwrap());
+    }
+}
+
+impl DeadlineClock for StillClock {
+    fn now(&self) -> Instant {
+        self.0.get()
+    }
+}
+
+/// Stream that records each timeout, takes 60ms for a write and is interrupted after each 25ms of
+/// a read. It never delivers anything.
+struct InterruptedStream<'a> {
+    clock: &'a StillClock,
+    write_timeouts: Vec<Option<Duration>>,
+    read_timeouts: Vec<Option<Duration>>,
+}
+
+impl<'a> InterruptedStream<'a> {
+    const fn new(clock: &'a StillClock) -> Self {
+        Self {
+            clock,
+            write_timeouts: Vec::new(),
+            read_timeouts: Vec::new(),
+        }
+    }
+}
+
+impl Read for InterruptedStream<'_> {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        assert!(self.read_timeouts.len() < 100, "no deadline ends this read");
+        self.clock.pass(25);
+        Err(io::ErrorKind::Interrupted.into())
+    }
+}
+
+impl Write for InterruptedStream<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.clock.pass(60);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl ClientIoStream for InterruptedStream<'_> {
+    fn set_read_timeout(&mut self, dur: Option<Duration>) -> io::Result<()> {
+        self.read_timeouts.push(dur);
+        Ok(())
+    }
+
+    fn set_write_timeout(&mut self, dur: Option<Duration>) -> io::Result<()> {
+        self.write_timeouts.push(dur);
+        Ok(())
+    }
+}
+
+/// Runs `work` against a peer that neither reads nor writes. The peer hangs up only if `work` does
+/// not return, which then fails with another error than a timeout.
+fn beside_stalled_peer(work: impl FnOnce(&UnixStream) -> io::Error) -> io::Error {
+    let (stream, stalled) = UnixStream::pair().unwrap();
+    let (returned, until) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // The channel also closes when `work` panics.
+            let ended = until.recv_timeout(Duration::from_secs(10));
+            if ended == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let _ = stalled.shutdown(std::net::Shutdown::Both);
+            }
+        });
+        let _returned = returned;
+        work(&stream)
+    })
 }
 
 type PostBindHook = Box<dyn FnMut(&Path) -> Result<PostBindMeta, DaemonError>>;
@@ -485,48 +594,55 @@ fn bind_resolves_relative_socket_path_once_and_drops_resolved_absolute_path() {
 
 #[test]
 fn bind_cleans_up_socket_on_first_post_bind_metadata_error_but_preserves_foreign_file() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let canonical = fs::canonicalize(dir.path()).unwrap();
-    fs::set_permissions(&canonical, fs::Permissions::from_mode(0o700)).unwrap();
-    let host_euid = current_euid().unwrap();
+    // The product removes its socket only if nobody answers on it. A child of a neighbouring test
+    // would hold a copy of the closed listener until its `exec`, so this case has its own process.
+    let test = "socket::tests::bind_cleans_up_socket_on_first_post_bind_metadata_error_but_preserves_foreign_file";
+    crate::tmux::tests::isolated_in(test, "alone", |_| {
+        let dir = tempfile::TempDir::new().unwrap();
+        let canonical = fs::canonicalize(dir.path()).unwrap();
+        fs::set_permissions(&canonical, fs::Permissions::from_mode(0o700)).unwrap();
+        let host_euid = current_euid().unwrap();
 
-    // 1. Injected EIO on first post_bind_metadata must return Io AND remove our freshly bound socket.
-    let eio_sock = canonical.join("post_bind_eio.sock");
-    let eio_ops = MockBindOps::new(host_euid);
-    eio_ops
-        .post_bind_results
-        .borrow_mut()
-        .push(Err(DaemonError::Io {
-            path: Some(eio_sock.clone()),
-            source: io::Error::other("injected EIO"),
+        // 1. Injected EIO on first post_bind_metadata must return Io AND remove our freshly bound socket.
+        // It first asks for 50 ms whether anybody answers there, and leaves the socket if it learns
+        // nothing by then. Load can only do that to some.
+        let is_removed = |attempt| {
+            let eio_sock = canonical.join(format!("post_bind_eio_{attempt}.sock"));
+            let eio_ops = MockBindOps::new(host_euid);
+            let injected = DaemonError::Io {
+                path: Some(eio_sock.clone()),
+                source: io::Error::other("injected EIO"),
+            };
+            eio_ops.post_bind_results.borrow_mut().push(Err(injected));
+            let bound = BoundSocket::bind_with_ops(&eio_sock, SocketMode::OwnerOnly, &eio_ops);
+            assert!(matches!(bound.unwrap_err(), DaemonError::Io { .. }));
+            fs::symlink_metadata(&eio_sock).is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+        };
+        assert!(
+            (0..20).any(is_removed),
+            "freshly bound socket must be removed on post_bind_metadata EIO"
+        );
+
+        // 2. If a foreign regular file occupies the path when post_bind_metadata fails, preserve it.
+        let foreign_sock = canonical.join("post_bind_foreign.sock");
+        let foreign_ops = MockBindOps::new(host_euid);
+        *foreign_ops.post_bind_hook.borrow_mut() = Some(Box::new(|path: &Path| {
+            fs::remove_file(path).unwrap();
+            fs::write(path, b"foreign-keep").unwrap();
+            Err(DaemonError::Io {
+                path: Some(path.to_path_buf()),
+                source: io::Error::other("injected EIO after swap"),
+            })
         }));
-    let err = BoundSocket::bind_with_ops(&eio_sock, SocketMode::OwnerOnly, &eio_ops).unwrap_err();
-    assert!(matches!(err, DaemonError::Io { .. }));
-    assert_eq!(
-        fs::symlink_metadata(&eio_sock).unwrap_err().kind(),
-        io::ErrorKind::NotFound,
-        "freshly bound socket must be removed on post_bind_metadata EIO"
-    );
-
-    // 2. If a foreign regular file occupies the path when post_bind_metadata fails, preserve it.
-    let foreign_sock = canonical.join("post_bind_foreign.sock");
-    let foreign_ops = MockBindOps::new(host_euid);
-    *foreign_ops.post_bind_hook.borrow_mut() = Some(Box::new(|path: &Path| {
-        fs::remove_file(path).unwrap();
-        fs::write(path, b"foreign-keep").unwrap();
-        Err(DaemonError::Io {
-            path: Some(path.to_path_buf()),
-            source: io::Error::other("injected EIO after swap"),
-        })
-    }));
-    let err =
-        BoundSocket::bind_with_ops(&foreign_sock, SocketMode::OwnerOnly, &foreign_ops).unwrap_err();
-    assert!(matches!(err, DaemonError::Io { .. }));
-    assert_eq!(
-        fs::read(&foreign_sock).unwrap(),
-        b"foreign-keep",
-        "foreign regular file must be preserved on post_bind_metadata error cleanup"
-    );
+        let err = BoundSocket::bind_with_ops(&foreign_sock, SocketMode::OwnerOnly, &foreign_ops)
+            .unwrap_err();
+        assert!(matches!(err, DaemonError::Io { .. }));
+        assert_eq!(
+            fs::read(&foreign_sock).unwrap(),
+            b"foreign-keep",
+            "foreign regular file must be preserved on post_bind_metadata error cleanup"
+        );
+    });
 }
 
 #[test]
@@ -784,8 +900,7 @@ fn run_trusted_id_command_clears_env_and_passes_dash_u() {
     let missing_bin = dir.path().join("no_such_id");
     let fake_id = dir.path().join("fake_id");
     let script = "#!/bin/sh\nif [ \"$#\" -ne 1 ] || [ \"$1\" != \"-u\" ]; then exit 2; fi\nfor line in $(env); do\n  case \"$line\" in\n    PWD=*|SHLVL=*|_\\=*) ;;\n    *) exit 3 ;;\n  esac\ndone\nprintf '31337\\n'\n";
-    fs::write(&fake_id, script).unwrap();
-    fs::set_permissions(&fake_id, fs::Permissions::from_mode(0o700)).unwrap();
+    write_program(&fake_id, script);
 
     let paths = [missing_bin.to_str().unwrap(), fake_id.to_str().unwrap()];
     let out = run_trusted_id_from_paths(&paths)

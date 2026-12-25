@@ -1,9 +1,11 @@
 //! Ordinary command cases under one absolute deadline. They compile and run on every host.
 
+use std::cell::RefCell;
 use std::io::{self, Read};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use handfest_anchors::{AnchorError, CommandOutput};
@@ -129,9 +131,80 @@ fn eventually(what: &str, condition: impl Fn() -> bool) {
     }
 }
 
+const CALLER: &str = "fixture-caller";
+/// Threads of one run that sample the clock, by the names under which they are started.
+const THREADS: [&str; 4] = [
+    CALLER,
+    "handfest-launch",
+    "handfest-stdout",
+    "handfest-stderr",
+];
+
+/// Marks the end of the capture thread that holds it.
+struct Ending(Arc<AtomicBool>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+thread_local! {
+    static ENDING: RefCell<Option<Ending>> = const { RefCell::new(None) };
+}
+
+/// What the threads of one run have done so far.
+#[derive(Default)]
+struct Progress {
+    /// Samples that each thread has begun. The next one of a thread shows that this was taken.
+    begun: [AtomicU64; 4],
+    is_handed_over: AtomicBool,
+    /// A capture thread ends directly after it has sent its stamped result.
+    ended: [Arc<AtomicBool>; 2],
+}
+
+impl Progress {
+    fn count(&self, name: &str) {
+        let Some(thread) = THREADS.iter().position(|&known| known == name) else {
+            return;
+        };
+        if let Some(stream) = thread.checked_sub(2) {
+            ENDING.with_borrow_mut(|ending| {
+                ending.get_or_insert_with(|| Ending(Arc::clone(&self.ended[stream])));
+            });
+        }
+        self.begun[thread].fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Waits until every waiting thread has sampled the step at `offset` and whatever happens at
+    /// it has been recorded, or until the caller is back.
+    fn settle(&self, script: Script, offset: u64, caller: &JoinHandle<()>) {
+        let seen = [0, 1, 2, 3].map(|thread: usize| self.begun[thread].load(Ordering::SeqCst));
+        let has_sampled =
+            |thread: usize| self.begun[thread].load(Ordering::SeqCst) >= seen[thread] + 2;
+        // An event that never comes is waited for without the clock.
+        let still_waits =
+            |thread: usize, at: u64| offset < at && (at == NEVER || has_sampled(thread));
+        let is_captured = |stream: usize, ends: u64| {
+            still_waits(2 + stream, ends) || self.ended[stream].load(Ordering::SeqCst)
+        };
+        eventually("samples of every waiting thread", || {
+            let are_seen = if self.is_handed_over.load(Ordering::SeqCst) {
+                is_captured(0, script.stdout) && is_captured(1, script.stderr)
+            } else {
+                still_waits(1, script.launch)
+            };
+            (has_sampled(0) && are_seen) || caller.is_finished()
+        });
+    }
+}
+
 /// Runs `script` on a clock that advances by one millisecond at a time.
 fn run(script: Script) -> Trace {
-    let clock = Clock::controlled(ORIGIN, false);
+    let source = Clock::controlled(ORIGIN, false);
+    let progress = Arc::new(Progress::default());
+    let counting = Arc::clone(&progress);
+    let clock = source.watched(move |name| counting.count(name));
     let released = Arc::new(AtomicBool::new(false));
     let event = |at| Event {
         clock: clock.clone(),
@@ -156,6 +229,7 @@ fn run(script: Script) -> Trace {
     );
     let (spawned, launch) = (Arc::new(AtomicBool::new(false)), event(script.launch));
     let was_spawned = Arc::clone(&spawned);
+    let handed_over = Arc::clone(&progress);
     let command = OrdinaryCommand {
         program: "fixture",
         clock: clock.clone(),
@@ -166,6 +240,7 @@ fn run(script: Script) -> Trace {
                 std::thread::sleep(Duration::from_micros(100));
             }
             let pipes: CapturePipes = (Box::new(stdout), Box::new(stderr));
+            handed_over.is_handed_over.store(true, Ordering::SeqCst);
             Ok(Spawned {
                 child: Box::new(child),
                 pipes,
@@ -173,23 +248,22 @@ fn run(script: Script) -> Trace {
         }),
     };
     let (done, finished) = mpsc::channel();
-    let runner = std::thread::spawn(move || drop(done.send(command.run())));
+    let runner = std::thread::Builder::new()
+        .name(CALLER.to_string())
+        .spawn(move || drop(done.send(command.run())))
+        .unwrap();
     eventually("the slot starts the process", || {
         spawned.load(Ordering::SeqCst)
     });
     let mut offset = 0;
     let outcome = loop {
-        // Every waiting thread sees each step before the next one.
-        match finished.recv_timeout(Duration::from_micros(1_500)) {
-            Ok(outcome) => break outcome,
-            Err(_) => offset += 1,
+        progress.settle(script, offset, &runner);
+        if runner.is_finished() {
+            break finished.recv().expect("outcome of the caller");
         }
+        offset += 1;
         assert!(offset < 5 * BUDGET, "the caller never returned");
-        clock.set_ns((ORIGIN + offset) * MS);
-        let seen = clock.samples();
-        while clock.samples() < seen + 4 && !runner.is_finished() {
-            std::thread::sleep(Duration::from_micros(100));
-        }
+        source.set_ns((ORIGIN + offset) * MS);
     };
     runner.join().unwrap();
     let was_terminated = is_terminated.load(Ordering::SeqCst);

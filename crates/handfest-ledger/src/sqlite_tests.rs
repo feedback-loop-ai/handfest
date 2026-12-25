@@ -1889,3 +1889,20 @@ fn hf107_revocation_count_fault_refuses_insert() {
         .unwrap();
     assert_eq!(last, 200);
 }
+
+#[test]
+fn a_new_wait_for_the_lock_has_its_whole_time() {
+    let first = Instant::now();
+    // The span between two attempts is judged here, because load can hide a longer one from a test
+    // in real time.
+    let is_short = |span| assert_eq!(span, Duration::from_millis(1));
+    let keeps_on = |attempts, after| keeps_waiting(attempts, first + after, is_short);
+    let nearly = LOCK_WAIT - Duration::from_nanos(1);
+    assert!(keeps_on(0, Duration::ZERO));
+    assert!(keeps_on(1, nearly));
+    assert!(!keeps_on(2, LOCK_WAIT));
+    // SQLite counts from zero again for its next wait, which owes nothing to the one before.
+    assert!(keeps_on(0, LOCK_WAIT));
+    assert!(keeps_on(1, LOCK_WAIT + nearly));
+    assert!(!keeps_on(2, LOCK_WAIT * 2));
+}

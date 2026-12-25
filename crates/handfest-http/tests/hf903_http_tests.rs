@@ -7,11 +7,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::{Command, Output, Stdio};
 
 use handfest_anchors::{
     revocation_signing_payload, verify_revocation, Ed25519Keypair, MandateSigner, SignedRevocation,
@@ -23,8 +21,11 @@ use handfest_core::ActorKind;
 use handfest_ledger::SqliteLedger;
 use serde_json::{json, Value};
 
-/// Bounds every wait for a socket or a process, so that a fault fails instead of hanging.
-const LIMIT: Duration = Duration::from_secs(20);
+#[path = "support/server.rs"]
+mod server;
+
+use server::{launch, Launch, Server, Upstream, HANG};
+
 const NOW: i64 = 1_795_600_000;
 const BEFORE: i64 = NOW - 500;
 const START: i64 = NOW - 1_000;
@@ -169,9 +170,9 @@ impl Fixture {
     }
 
     /// Routes one path to `upstream`, with a credential that comes from `secret`.
-    fn policy(&self, upstream: &TcpListener, secret: &Path) -> PathBuf {
+    fn policy(&self, upstream: SocketAddr, secret: &Path) -> PathBuf {
         let policy = json!({
-            "upstream_base_url": format!("http://{}", upstream.local_addr().unwrap()),
+            "upstream_base_url": format!("http://{upstream}"),
             "upstream_auth": {"bearer": {"source": {"file": {"path": secret}}}},
             "routes": [{
                 "method": "GET",
@@ -186,12 +187,11 @@ impl Fixture {
         path
     }
 
-    fn start(&self, db: &Path, policy: &Path, now: i64, extra: &[&str]) -> Host {
-        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = probe.local_addr().unwrap().to_string();
-        drop(probe);
-        let child = Command::new(env!("CARGO_BIN_EXE_handfest-http"))
-            .args(["--bind", &address, "--timeout-secs", "5"])
+    /// Runs the program until it listens or ends.
+    fn run(&self, db: &Path, policy: &Path, now: i64, extra: &[&str]) -> Launch {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_handfest-http"));
+        command
+            .args(["--timeout-secs", "5"])
             .arg("--ledger")
             .arg(db)
             .arg("--chain")
@@ -203,44 +203,35 @@ impl Fixture {
             .arg(&self.trust)
             .args(extra)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        Host { child, address }
+            .stderr(Stdio::piped());
+        launch(&mut command, HANG, |_| ())
+    }
+
+    fn start(&self, db: &Path, policy: &Path, now: i64) -> Host {
+        match self.run(db, policy, now, &[]) {
+            Launch::Listening { server, address } => Host { server, address },
+            Launch::Exited(output) => panic!("the program ended early: {output:?}"),
+            Launch::Expired { stderr } => {
+                panic!(
+                    "the program never listened: {}",
+                    String::from_utf8_lossy(&stderr)
+                )
+            }
+        }
     }
 }
 
 /// One running program. It is killed when a test ends without waiting for it.
 struct Host {
-    child: Child,
-    address: String,
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+    server: Server,
+    address: SocketAddr,
 }
 
 impl Host {
-    fn connect(&mut self) -> TcpStream {
-        let deadline = Instant::now() + LIMIT;
-        loop {
-            if let Ok(stream) = TcpStream::connect(&self.address) {
-                return stream;
-            }
-            let ended = self.child.try_wait().unwrap();
-            assert!(ended.is_none(), "the program ended early: {ended:?}");
-            assert!(Instant::now() < deadline, "the program never listened");
-            thread::sleep(Duration::from_millis(5));
-        }
-    }
-
     /// Sends one request and returns the status and the JSON body of the answer.
-    fn get(&mut self, target: &str) -> (u16, Value) {
-        let mut stream = self.connect();
-        stream.set_read_timeout(Some(LIMIT)).unwrap();
+    fn get(&self, target: &str) -> (u16, Value) {
+        let mut stream = TcpStream::connect(self.address).unwrap();
+        stream.set_read_timeout(Some(HANG)).unwrap();
         write!(
             stream,
             "GET {target} HTTP/1.1\r\nHost: {}\r\n\r\n",
@@ -254,46 +245,27 @@ impl Host {
         (status, serde_json::from_str(body).unwrap())
     }
 
-    /// The exit status and the line of a program that ends by itself.
-    fn ended(mut self) -> Value {
-        let deadline = Instant::now() + LIMIT;
-        while self.child.try_wait().unwrap().is_none() {
-            assert!(Instant::now() < deadline, "the program did not end");
-            thread::sleep(Duration::from_millis(5));
-        }
-        let mut out = Output {
-            status: self.child.wait().unwrap(),
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        };
-        let (stdout, stderr) = (self.child.stdout.take(), self.child.stderr.take());
-        stdout.unwrap().read_to_end(&mut out.stdout).unwrap();
-        stderr.unwrap().read_to_end(&mut out.stderr).unwrap();
-        assert_eq!(out.status.code(), Some(1), "{out:?}");
-        assert!(out.stdout.is_empty(), "{out:?}");
-        serde_json::from_slice(&out.stderr).unwrap_or_else(|_| panic!("{out:?}"))
+    /// The line of a program that ends by itself after it listened.
+    fn ended(self) -> Value {
+        refusal(self.server.ended())
     }
 }
 
-/// Answers `count` requests, each of which must carry the credential.
-fn serve(upstream: &TcpListener, count: usize) -> thread::JoinHandle<()> {
-    let upstream = upstream.try_clone().unwrap();
-    thread::spawn(move || {
-        for _ in 0..count {
-            let (mut stream, _) = upstream.accept().unwrap();
-            stream.set_read_timeout(Some(LIMIT)).unwrap();
-            let mut received = Vec::new();
-            while !received.ends_with(b"\r\n\r\n") {
-                let mut byte = [0];
-                stream.read_exact(&mut byte).unwrap();
-                received.push(byte[0]);
-            }
-            let received = String::from_utf8(received).unwrap();
-            assert!(received.contains("Bearer token"), "{received}");
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}")
-                .unwrap();
-        }
+/// The line of a program that ended with status 1.
+fn refusal(out: Output) -> Value {
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    serde_json::from_slice(&out.stderr).unwrap_or_else(|_| panic!("{out:?}"))
+}
+
+/// Answers every request, each of which must carry the credential.
+fn serve() -> Upstream {
+    Upstream::start(|request| {
+        let sent = |(name, value): &(String, String)| {
+            name.eq_ignore_ascii_case("authorization") && value == "Bearer token"
+        };
+        assert!(request.headers.iter().any(sent), "{request:?}");
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}".to_vec()
     })
 }
 
@@ -342,16 +314,15 @@ fn a_trust_policy_keeps_the_denial_of_a_genuine_stored_revocation() {
 fn assert_genuine_row_denies(f: &Fixture) {
     let (db, secret) = (f.path("db"), f.path("secret"));
     secret_file(&secret);
-    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
-    let policy = f.policy(&upstream, &secret);
-    let served = serve(&upstream, 2);
-    let mut early = f.start(&db, &policy, BEFORE, &[]);
+    let upstream = serve();
+    let policy = f.policy(upstream.address(), &secret);
+    let early = f.start(&db, &policy, BEFORE);
     assert_eq!(early.get(MAPPED), (200, json!({"ok": true})));
     let genuine = f.genuine();
     let id = record(&db, &genuine, &genuine.signature_hex);
     let reason = format!("hop 0: mandate {} revoked by {id}", f.id);
     for _ in 0..2 {
-        let mut host = f.start(&db, &policy, NOW, &[]);
+        let host = f.start(&db, &policy, NOW);
         for target in [MAPPED, UNMAPPED] {
             let (status, body) = host.get(target);
             assert_eq!((status, &body["error"]), (403, &json!("handfest_denied")));
@@ -363,8 +334,7 @@ fn assert_genuine_row_denies(f: &Fixture) {
     let (status, spent) = early.get(MAPPED);
     assert_eq!(status, 403);
     assert!(spent["reason"].as_str().unwrap().contains("quota"));
-    served.join().unwrap();
-    assert_untouched(&upstream, "denied");
+    assert_eq!(upstream.finish().len(), 2, "a denied request was sent on");
 }
 
 #[test]
@@ -388,18 +358,20 @@ fn assert_unrelated_rows_permit(f: &Fixture) {
         let signed = revocation(&kp(0x44), target);
         record(&db, &signed, &signed.signature_hex);
     }
-    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
-    let policy = f.policy(&upstream, &secret);
-    let served = serve(&upstream, 2);
-    let mut host = f.start(&db, &policy, NOW, &[]);
+    let upstream = serve();
+    let policy = f.policy(upstream.address(), &secret);
+    let host = f.start(&db, &policy, NOW);
     for _ in 0..2 {
         assert_eq!(host.get(MAPPED), (200, json!({"ok": true})));
     }
     let (status, spent) = host.get(MAPPED);
     assert_eq!(status, 403);
     assert!(spent["reason"].as_str().unwrap().contains("quota"));
-    served.join().unwrap();
-    assert_untouched(&upstream, "denied by quota");
+    assert_eq!(
+        upstream.finish().len(),
+        2,
+        "sent on although the quota was spent"
+    );
 }
 
 #[test]
@@ -415,8 +387,8 @@ fn each_bad_row_is_refused_alike_under_a_trust_policy() {
 fn assert_bad_rows_refused(f: &Fixture) {
     let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
     // The credential source is absent, so reading it would report `credential_error` instead.
-    let policy = f.policy(&upstream, &f.path("absent-secret"));
-    let mut clean = f.start(&f.path("clean"), &policy, NOW, &[]);
+    let policy = f.policy(upstream.local_addr().unwrap(), &f.path("absent-secret"));
+    let clean = f.start(&f.path("clean"), &policy, NOW);
     let (status, body) = clean.get(MAPPED);
     assert_eq!((status, &body["error"]), (500, &json!("credential_error")));
     for row in f.bad_rows() {
@@ -425,7 +397,7 @@ fn assert_bad_rows_refused(f: &Fixture) {
         let before = fs::read(&db).unwrap();
         let detail = format!("ledger integrity error: stored revocation {id} at seq 1 failed authentication: {SIGNATURE_ERROR}");
         for target in [MAPPED, UNMAPPED] {
-            let mut host = f.start(&db, &policy, NOW, &[]);
+            let host = f.start(&db, &policy, NOW);
             let context = format!("{} {target}", row.kind);
             assert_eq!(host.get(target), ledger_error(&detail), "{context}");
             assert_eq!(host.ended(), runtime_error(&detail), "{context}");
@@ -442,12 +414,12 @@ fn restart_over_a_bad_ledger_starts_and_ends_again_at_the_next_enforcing_request
     let f = Fixture::new();
     let db = f.path("db");
     let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
-    let policy = f.policy(&upstream, &f.path("absent-secret"));
+    let policy = f.policy(upstream.local_addr().unwrap(), &f.path("absent-secret"));
     let [row, ..] = f.bad_rows();
     let id = record(&db, &row.signed, &row.signature);
     let detail = format!("ledger integrity error: stored revocation {id} at seq 1 failed authentication: {SIGNATURE_ERROR}");
     for _ in 0..2 {
-        let mut host = f.start(&db, &policy, NOW, &[]);
+        let host = f.start(&db, &policy, NOW);
         // A malformed request is refused without the ledger, so the program has started and stays.
         let (status, body) = host.get("not-a-path");
         assert_eq!(status, 400, "{body}");
@@ -463,12 +435,12 @@ fn structural_failure_and_invalid_startup_target_keep_their_own_refusals() {
     let f = Fixture::new();
     let db = f.path("db");
     let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
-    let policy = f.policy(&upstream, &f.path("absent-secret"));
+    let policy = f.policy(upstream.local_addr().unwrap(), &f.path("absent-secret"));
     let genuine = f.genuine();
     record(&db, &genuine, &genuine.signature_hex);
     damage(&db, &genuine.signature_hex);
     for target in [MAPPED, UNMAPPED] {
-        let mut host = f.start(&db, &policy, NOW, &[]);
+        let host = f.start(&db, &policy, NOW);
         let (status, body) = host.get(target);
         let detail = body["message"].as_str().unwrap();
         let start = "ledger integrity error: revocation seq 1: entry_hash mismatch (";
@@ -481,7 +453,10 @@ fn structural_failure_and_invalid_startup_target_keep_their_own_refusals() {
     fs::write(&file, serde_json::to_vec(&invalid_target()).unwrap()).unwrap();
     let unused = f.path("unused");
     let extra = ["--revocation", file.to_str().unwrap()];
-    let line = f.start(&unused, &policy, NOW, &extra).ended();
+    let Launch::Exited(output) = f.run(&unused, &policy, NOW, &extra) else {
+        panic!("the program did not refuse the target");
+    };
+    let line = refusal(output);
     assert_eq!(line["code"], "chain_invalid");
     let start = "startup revocation verification failed: mandate signature verification failed: invalid or non-canonical revocation: ";
     let message = line["message"].as_str().unwrap();

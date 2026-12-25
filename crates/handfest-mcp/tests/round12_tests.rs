@@ -2,10 +2,8 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::thread;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use handfest_anchors::{Ed25519Keypair, SignedMandate};
@@ -13,6 +11,13 @@ use handfest_core::ast::parse_rfc3339_utc;
 use handfest_core::cnl::parse_canonical;
 use handfest_core::exact_json::{parse_exact_json, ExactJson};
 use tempfile::tempdir;
+
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+#[path = "support/held_client.rs"]
+mod held_client;
 
 struct Fixtures {
     chain: PathBuf,
@@ -93,52 +98,6 @@ fn run_expect_failure(args: &[&str]) -> (String, String) {
         .expect("run handfest-mcp");
     assert!(!out.status.success(), "expected non-zero exit for {args:?}");
     parse_startup_error_json(&out.stderr)
-}
-
-fn wait_for_child_with_timeout(
-    mut child: Child,
-    timeout: Duration,
-) -> (ExitStatus, Vec<u8>, Vec<u8>) {
-    let mut stdout_pipe = child.stdout.take().expect("child stdout must be piped");
-    let mut stderr_pipe = child.stderr.take().expect("child stderr must be piped");
-    let stdout_thread = thread::spawn(move || {
-        let mut buf = Vec::new();
-        stdout_pipe
-            .read_to_end(&mut buf)
-            .expect("read child stdout");
-        buf
-    });
-    let stderr_thread = thread::spawn(move || {
-        let mut buf = Vec::new();
-        stderr_pipe
-            .read_to_end(&mut buf)
-            .expect("read child stderr");
-        buf
-    });
-
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("poll child exit status") {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            drop(child.stdin.take());
-            let _ = stdout_thread.join();
-            let _ = stderr_thread.join();
-            panic!(
-                "handfest-mcp did not exit within {}s on malformed upstream output",
-                timeout.as_secs()
-            );
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
-
-    drop(child.stdin.take());
-    let stdout_bytes = stdout_thread.join().expect("join stdout reader thread");
-    let stderr_bytes = stderr_thread.join().expect("join stderr reader thread");
-    (status, stdout_bytes, stderr_bytes)
 }
 
 #[test]
@@ -276,6 +235,27 @@ fn handfest_mcp_emits_structured_json_for_chain_and_policy_errors() {
     assert_eq!(codes.len(), 4);
 }
 
+/// An upstream that writes one line that is not JSON, and stays until its input ends.
+#[cfg(unix)]
+fn malformed_upstream(marker: &Path) -> [&std::ffi::OsStr; 4] {
+    let script = r#": > "$0"; printf 'no JSON\n'; cat > /dev/null"#;
+    [
+        "sh".as_ref(),
+        "-c".as_ref(),
+        script.as_ref(),
+        marker.as_ref(),
+    ]
+}
+
+/// Other hosts have no such shell. Their upstream leaves no marker.
+#[cfg(not(unix))]
+fn malformed_upstream(_: &Path) -> [&std::ffi::OsStr; 2] {
+    [
+        env!("CARGO_BIN_EXE_handfest-mcp").as_ref(),
+        "--help".as_ref(),
+    ]
+}
+
 #[test]
 fn handfest_mcp_emits_structured_json_for_ledger_spawn_and_runtime_errors() {
     let dir = tempdir().unwrap();
@@ -322,6 +302,7 @@ fn handfest_mcp_emits_structured_json_for_ledger_spawn_and_runtime_errors() {
     codes.insert(code);
 
     // Malformed upstream response during active session -> "runtime_error".
+    let marker = dir.path().join("started");
     let child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
         .args([
             "--chain",
@@ -334,9 +315,8 @@ fn handfest_mcp_emits_structured_json_for_ledger_spawn_and_runtime_errors() {
             "--policy-map",
             policy,
             "--",
-            env!("CARGO_BIN_EXE_handfest-mcp"),
-            "--help",
         ])
+        .args(malformed_upstream(&marker))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -345,11 +325,14 @@ fn handfest_mcp_emits_structured_json_for_ledger_spawn_and_runtime_errors() {
     // Keep child stdin open without writing so the test neither races with BrokenPipe
     // after the proxy exits on malformed upstream output nor triggers clean client EOF.
     // Bound the wait so a regression that discards malformed upstream lines fails fast
-    // and reaps the child instead of hanging indefinitely.
-    let (status, _stdout_bytes, stderr_bytes) =
-        wait_for_child_with_timeout(child, Duration::from_secs(5));
-    assert!(!status.success());
-    let (code, msg) = parse_startup_error_json(&stderr_bytes);
+    // and reaps the child instead of hanging indefinitely. The bound starts when the upstream
+    // runs, so the start of two programs does not use it up.
+    let client = held_client::HeldChild::new(child);
+    #[cfg(unix)]
+    held_client::wait_for_file(&marker);
+    let output = client.ended_within(Duration::from_secs(5));
+    assert!(!output.status.success());
+    let (code, msg) = parse_startup_error_json(&output.stderr);
     assert_eq!(code, "runtime_error");
     assert!(
         msg.contains("upstream MCP protocol error: invalid upstream JSON"),

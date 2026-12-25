@@ -7,6 +7,13 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use program::write_program;
+
+#[cfg(unix)]
+#[path = "../../handfest-approver/tests/support/program.rs"]
+mod program;
+
 // RFC 6979 Appendix A.2.5 NIST P-256 test key (`ssh:handfest` application).
 const P256_KEY_ID: &str = "ssh-sk-p256:0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299";
 const P256_PUB_LINE: &str = "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBGD+1LolWp0xyWHrdMY1bWjASbiSO2H6bOZpYi5g8p+2eQP+EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpkAAAAMc3NoOmhhbmRmZXN0 yubikey-p256@test\n";
@@ -41,8 +48,6 @@ fn install_dual_ns_fake_ssh_keygen(
     mandate_pem: &str,
     revocation_pem: &str,
 ) -> String {
-    use std::os::unix::fs::PermissionsExt;
-
     let mandate_pem_path = dir.join("mandate.sig");
     let rev_pem_path = dir.join("revocation.sig");
     fs::write(&mandate_pem_path, mandate_pem).unwrap();
@@ -73,8 +78,7 @@ fn install_dual_ns_fake_ssh_keygen(
         mpem = sh_quote(&mandate_pem_path),
         rpem = sh_quote(&rev_pem_path),
     );
-    fs::write(&fake_bin, script).unwrap();
-    fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&fake_bin, &script);
 
     format!(
         "{}:{}",

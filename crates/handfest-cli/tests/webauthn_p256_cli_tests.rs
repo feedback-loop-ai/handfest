@@ -15,6 +15,13 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
+#[cfg(target_os = "linux")]
+use program::write_program;
+
+#[cfg(target_os = "linux")]
+#[path = "../../handfest-approver/tests/support/program.rs"]
+mod program;
+
 const KEY_ID: &str = "webauthn-p256:040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794";
 // Ed25519 agent keys for the seeds `0x44 * 32` (dispatcher) and `0x55 * 32` (worker).
 #[cfg(target_os = "linux")]
@@ -122,8 +129,6 @@ fn write_root_mandate(dir: &Path) -> String {
 /// expected challenge with `body`, returning a `PATH` that resolves it first.
 #[cfg(target_os = "linux")]
 fn install_fake_powershell(dir: &Path, body: &str) -> String {
-    use std::os::unix::fs::PermissionsExt;
-
     let bin_dir = dir.join("bin");
     fs::create_dir_all(&bin_dir).unwrap();
     let script = format!(
@@ -141,8 +146,7 @@ fn install_fake_powershell(dir: &Path, body: &str) -> String {
          {body}\n"
     );
     let fake = bin_dir.join("powershell.exe");
-    fs::write(&fake, script).unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&fake, &script);
     format!(
         "{}:{}",
         bin_dir.display(),

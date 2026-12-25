@@ -390,6 +390,10 @@ fn main() -> ExitCode {
 #[path = "tmux_exec_tests.rs"]
 mod tests;
 
+#[cfg(all(test, unix))]
+#[path = "tmux_expiry_tests.rs"]
+mod expiry_tests;
+
 /// Single decisions of the executable at process limits and on faulty private objects.
 #[cfg(all(test, unix))]
 mod boundary_tests {

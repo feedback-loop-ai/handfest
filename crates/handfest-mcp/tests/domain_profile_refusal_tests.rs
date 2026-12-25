@@ -28,6 +28,13 @@ mod profiled_rows;
 mod profiled_trust;
 use profiled_rows::Row;
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+#[path = "support/held_client.rs"]
+mod held_client;
+
 fn policy() -> Value {
     let [action, resource_kind, resource_id] = profiled_chains::REQUEST;
     json!({ "tools": { "send": {
@@ -227,21 +234,26 @@ fn reload_to_every_refused_shape(owner: Option<u8>) {
     }
 }
 
-/// Runs the binary on `chain` with an upstream that leaves a marker and exits.
-fn run_binary(dir: &Path, chain: &[SignedMandate], owner: Option<u8>) -> Output {
+/// The binary on `chain` with an upstream that leaves a marker.
+fn binary(dir: &Path, chain: &[SignedMandate], owner: Option<u8>) -> Command {
     fs::write(dir.join("policy.json"), policy().to_string()).unwrap();
     let actor = profiled_chains::key(3).key_id().to_string();
-    Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"));
+    command
         .current_dir(dir)
         .arg("--chain")
         .args(write_chain(dir, chain))
         .args(["--ledger", "ledger.sqlite", "--policy-map", "policy.json"])
         .args(["--actor-key", &actor, "--now", profiled_chains::NOW])
         .args(profiled_trust::options(dir, owner))
-        .args(["--", "sh", "-c", "touch marker; cat"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
+        .args(["--", "sh", "-c", "touch marker; cat"]);
+    command
+}
+
+/// A run that is refused, with an empty input.
+fn run_binary(dir: &Path, chain: &[SignedMandate], owner: Option<u8>) -> Output {
+    let mut command = binary(dir, chain, owner);
+    command.stdin(Stdio::null()).output().unwrap()
 }
 
 #[test]
@@ -266,7 +278,11 @@ fn the_binary_never_spawns_the_upstream_on_a_chain_with_a_profiled_hop() {
     }
     for owner in profiled_trust::OWNERS {
         let dir = tempfile::TempDir::new().unwrap();
-        let output = run_binary(dir.path(), &profiled_chains::control(5), owner);
+        let mut control = binary(dir.path(), &profiled_chains::control(5), owner);
+        control.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let child = control.stderr(Stdio::piped()).spawn().unwrap();
+        let marker = dir.path().join("marker");
+        let output = held_client::run_beside_started_upstream(child, &marker);
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!((output.status.code(), stderr.as_str()), (Some(0), ""));
         assert!(dir.path().join("marker").exists());

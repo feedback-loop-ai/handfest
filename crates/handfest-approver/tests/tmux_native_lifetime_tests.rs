@@ -17,7 +17,7 @@ use handfest_approver::prompt::{ApprovalOutcome, PromptError};
 use rustix::fs::{Mode, OFlags};
 
 use native::{
-    approver_bin, denied, eventually, is_alive, native_case, write_script, Client, Route, Server,
+    approver_bin, denied, eventually, is_alive, native_case, write_program, Client, Route, Server,
     Verdict, AMPLE, ROUTES, TIMED_OUT,
 };
 
@@ -44,7 +44,7 @@ impl RefusingJob {
             "#!/bin/sh\nD=${{0%/*}}\necho \"$$ $3\" > \"$D/new\"\nmv \"$D/new\" \"$D/started\"\nread -r _ < \"$D/barrier\"\nchmod 000 \"$3\"\nexec '{}' \"$@\" 2> \"$D/diagnostic\"\n",
             approver_bin().display()
         );
-        write_script(&directory.join("popup"), &text);
+        write_program(&directory.join("popup"), &text);
         let flags = OFlags::RDWR | OFlags::NONBLOCK | OFlags::CLOEXEC;
         let path = directory.join("diagnostic");
         let diagnostic = rustix::fs::open(path, flags, Mode::empty()).unwrap();

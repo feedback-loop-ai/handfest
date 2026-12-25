@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use handfest_anchors::{AnchorError, AnchorVerifier, Ed25519Keypair, SignedMandate};
 use handfest_core::ast::parse_rfc3339_utc;
@@ -31,6 +31,12 @@ use tempfile::tempdir;
     reason = "shared test utilities used selectively across integration test binaries"
 )]
 mod common;
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+#[path = "support/held_client.rs"]
+mod held_client;
 #[cfg(unix)]
 use common::write_pr_chain_fixtures;
 use common::{build_pr_chain, mem_pipe, pr_policy_map, sign_text, PipeReader, PipeWriter};
@@ -153,13 +159,14 @@ fn run_proxy_session(
 ) -> (Result<(), ProxyError>, Vec<Value>, Arc<FakeUpstreamState>) {
     let (up_in, up_out, state, handle) = spawn_fake_upstream(advertised_tools);
     let input_blob = client_lines.join("\n") + "\n";
-    let client_in = BufReader::new(Cursor::new(input_blob.into_bytes()));
-    let mut client_out = Vec::new();
+    // Every frame with an id is owed one answer.
+    let expected = client_lines.iter().filter(|l| l.contains("\"id\"")).count();
+    let (client_in, mut client_out) = held_client::held(input_blob, expected);
 
     let run_res = proxy.run(client_in, &mut client_out, up_in, up_out);
     handle.join().expect("fake upstream thread exited cleanly");
 
-    let responses = String::from_utf8(client_out)
+    let responses = String::from_utf8(client_out.into_bytes())
         .expect("proxy stdout is valid UTF-8")
         .lines()
         .filter(|l| !l.trim().is_empty())
@@ -633,6 +640,8 @@ impl Write for SharedWriter {
     }
 }
 
+/// One upstream answer to a client that is owed one frame. Without an answer the upstream has
+/// ended before the session starts, so nothing is owed and the input just ends.
 fn run_raw_proxy_io(
     proxy: &mut McpProxy<FixedClock>,
     client_bytes: &[u8],
@@ -643,21 +652,21 @@ fn run_raw_proxy_io(
     } else {
         vec![upstream_bytes.to_vec()]
     };
-    run_scripted_proxy_io(proxy, client_bytes, scripted)
+    run_scripted_proxy_io(proxy, client_bytes, scripted, 1)
 }
 
 fn run_scripted_proxy_io(
     proxy: &mut McpProxy<FixedClock>,
     client_bytes: &[u8],
     scripted_replies: Vec<Vec<u8>>,
+    expected: usize,
 ) -> (Result<(), ProxyError>, Vec<u8>, Vec<u8>) {
-    let client_in = BufReader::new(Cursor::new(client_bytes.to_vec()));
-    let mut client_out = Vec::new();
-
     if scripted_replies.is_empty() {
         let up_buf = Arc::new(Mutex::new(Vec::new()));
         let up_in = SharedWriter(Arc::clone(&up_buf));
         let up_out = BufReader::new(Cursor::new(Vec::new()));
+        let client_in = BufReader::new(Cursor::new(client_bytes.to_vec()));
+        let mut client_out = Vec::new();
         let res = proxy.run(client_in, &mut client_out, up_in, up_out);
         let captured = up_buf.lock().unwrap().clone();
         return (res, client_out, captured);
@@ -690,10 +699,11 @@ fn run_scripted_proxy_io(
         }
     });
 
+    let (client_in, mut client_out) = held_client::held(client_bytes, expected);
     let res = proxy.run(client_in, &mut client_out, up_in_w, up_out_r);
     let _ = bg.join();
     let up_bytes = captured.lock().unwrap().clone();
-    (res, client_out, up_bytes)
+    (res, client_out.into_bytes(), up_bytes)
 }
 
 #[test]
@@ -815,10 +825,12 @@ fn upstream_server_requests_and_numeric_id_equivalence_correlate_strictly() {
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"executed:merge_pr\"}]}}\n"
     );
 
-    let (res, client_out, upstream_in) = run_raw_proxy_io(
+    // The client gets the notification and then the answer.
+    let (res, client_out, upstream_in) = run_scripted_proxy_io(
         &mut proxy,
         client_req.as_bytes(),
-        upstream_stream.as_bytes(),
+        vec![upstream_stream.as_bytes().to_vec()],
+        2,
     );
     res.expect("interleaved upstream server requests must not confuse response correlation");
 
@@ -860,6 +872,7 @@ fn upstream_server_requests_and_numeric_id_equivalence_correlate_strictly() {
             b"{\"jsonrpc\":\"2.0\",\"id\":9007199254740991.0,\"result\":{}}\n".to_vec(),
             b"{\"jsonrpc\":\"2.0\",\"id\":-9.007199254740991e15,\"result\":{}}\n".to_vec(),
         ],
+        3,
     );
     eq_res.expect("numerically equivalent safe-integer upstream response ids must match");
     assert_eq!(String::from_utf8(eq_out).unwrap().lines().count(), 3);
@@ -1128,17 +1141,12 @@ fn idle_upstream_notifications_and_bidirectional_backpressure_never_deadlock() {
         up_out_w.flush().unwrap();
     });
 
-    let mut client_out = Vec::new();
-    let res = bp_proxy.run(
-        BufReader::new(Cursor::new(big_req.into_bytes())),
-        &mut client_out,
-        up_in_w,
-        up_out_r,
-    );
+    let (client_in, mut client_out) = held_client::held(big_req, 33);
+    let res = bp_proxy.run(client_in, &mut client_out, up_in_w, up_out_r);
     upstream_bg.join().unwrap();
     res.expect("simultaneous bidirectional writes must complete without pipe deadlock");
 
-    let out_lines: Vec<Value> = String::from_utf8(client_out)
+    let out_lines: Vec<Value> = String::from_utf8(client_out.into_bytes())
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -1201,8 +1209,8 @@ fn pending_request_observes_cancellation_and_client_eof_on_silent_upstream() {
         let dir = tempdir().unwrap();
         let (root_path, child_path, policy_path, ledger_path, _mid_kp, agent_kp, _chain) =
             write_pr_chain_fixtures(dir.path());
-        let started = Instant::now();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
+        let marker = dir.path().join("asked");
+        let child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
             .args([
                 "--chain",
                 root_path.to_str().unwrap(),
@@ -1219,28 +1227,25 @@ fn pending_request_observes_cancellation_and_client_eof_on_silent_upstream() {
                 "--",
                 "sh",
                 "-c",
-                "IFS= read -r _; exec sleep 30",
+                "IFS= read -r _; : > \"$0\"; exec sleep 30",
             ])
+            .arg(&marker)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn handfest-mcp with silent pending child");
 
-        {
-            let mut stdin = child.stdin.take().unwrap();
-            writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"ping"}}"#).unwrap();
-        }
-        let output = child.wait_with_output().expect("wait handfest-mcp");
-        let elapsed = started.elapsed();
+        // The request is pending at the upstream before the shutdown starts and is timed.
+        let mut client = held_client::HeldChild::new(child);
+        client.send(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+        held_client::wait_for_file(&marker);
+        client.finish_input(Vec::new());
+        let output = client.ended_within(Duration::from_secs(5));
         assert!(
             output.status.success(),
             "expected clean EOF shutdown during silent pending request: stderr={}",
             String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            elapsed < Duration::from_secs(5),
-            "pending request hung shutdown on silent child: {elapsed:?}"
         );
     }
 }
@@ -1442,16 +1447,13 @@ fn custom_receipt_ledger_and_anchor_verifier_work_without_sqlite_or_ed25519() {
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_repo\",\"arguments\":{\"repo\":\"org/app\"}}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"merge_pr\",\"arguments\":{}}}\n"
     );
-    let mut client_out = Vec::new();
+    let (client_in, mut client_out) = held_client::held(client_frames, 4);
     proxy
-        .run(
-            BufReader::new(Cursor::new(client_frames.as_bytes().to_vec())),
-            &mut client_out,
-            up_in,
-            up_out,
-        )
+        .run(client_in, &mut client_out, up_in, up_out)
         .expect("custom ledger proxy session succeeded");
     handle.join().unwrap();
+    let answers = client_out.into_bytes();
+    assert_eq!(answers.iter().filter(|byte| **byte == b'\n').count(), 4);
 
     assert_eq!(state.calls(), 1);
     assert_eq!(proxy.ledger().verify_integrity().unwrap(), 3);

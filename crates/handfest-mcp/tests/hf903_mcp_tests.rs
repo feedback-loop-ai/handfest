@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -20,6 +19,13 @@ use handfest_core::revocation::{render_canonical_revocation, RevocationAst, Revo
 use handfest_core::ActorKind;
 use handfest_ledger::SqliteLedger;
 use serde_json::{json, Value};
+
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+#[path = "support/held_client.rs"]
+mod held_client;
 
 const NOW: i64 = 1_795_600_000;
 const BEFORE: i64 = NOW - 500;
@@ -214,8 +220,8 @@ impl Fixture {
         ]
     }
 
-    /// Runs one process over `db`, sends it one request and closes its input. `received` collects
-    /// the lines that reached the upstream.
+    /// Runs one process over `db`, sends it one request and closes its input after the answer.
+    /// `received` collects the lines that reached the upstream.
     fn run(
         &self,
         db: &Path,
@@ -224,7 +230,7 @@ impl Fixture {
         extra: &[&str],
         request: Surface,
     ) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
+        let child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
             .arg("--ledger")
             .arg(db)
             .arg("--chain")
@@ -242,11 +248,7 @@ impl Fixture {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut input = child.stdin.take().unwrap();
-        // A program that refused to start has closed the pipe; the caller asserts why.
-        let _ = writeln!(input, "{}", request.request());
-        drop(input);
-        child.wait_with_output().unwrap()
+        held_client::converse(child, format!("{}\n", request.request()).as_bytes(), 1)
     }
 }
 

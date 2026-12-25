@@ -6,70 +6,27 @@ mod lock_probe_test_util;
     dead_code,
     reason = "every suite uses its own part of the shared module"
 )]
+#[path = "support/contention.rs"]
+mod contention;
+
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
 mod common;
 
 use std::fs;
 
-use handfest_core::ast::{
-    parse_rfc3339_utc, Decimal, HandfestAst, KeyId, Scalar, MAX_RFC3339_TIMESTAMP,
-    MIN_RFC3339_TIMESTAMP,
-};
-use handfest_core::cnl::parse_mandate;
-use handfest_core::gate::{ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate};
+use handfest_core::ast::{Scalar, MAX_RFC3339_TIMESTAMP, MIN_RFC3339_TIMESTAMP};
+use handfest_core::gate::{ActionRequest, VerifiedFacts};
 use handfest_core::receipt::{RefusalCode, VerdictV2};
-use handfest_core::{AssuranceLevel, Verdict};
+use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
 use common::{assert_intact, edit_frame, forge_record, frame};
-
-fn ts(s: &str) -> i64 {
-    parse_rfc3339_utc(s).expect("valid RFC 3339 UTC timestamp")
-}
-
-fn key(s: &str) -> KeyId {
-    KeyId::parse(s).expect("valid key id")
-}
-
-fn dec(s: &str) -> Decimal {
-    Decimal::parse(s).expect("valid decimal")
-}
-
-fn verified(ast: HandfestAst) -> VerifiedMandate {
-    let proof = VerifiedAnchorProof {
-        anchor_id: "test-anchor".to_string(),
-        assurance: AssuranceLevel::LocalKey,
-        signer_key: ast.from().key().clone(),
-        actor_kind: ast.from().kind(),
-        valid_from: ts("2026-11-24T00:00:00Z"),
-        valid_until: ts("2026-11-26T00:00:00Z"),
-    };
-    VerifiedMandate::legacy(ast, proof)
-}
-
-fn sum_and_calls_mandate() -> (VerifiedMandate, ActionRequest, VerifiedFacts) {
-    let vm = verified(
-        parse_mandate(concat!(
-            "HANDFEST v1\n",
-            "FROM org \"acme\" (key: ed25519:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)\n",
-            "TO agent \"bot\" (key: ed25519:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)\n",
-            "DELEGATION max 0 hops\n",
-            "ALLOW pay.transfer\n",
-            "ON account \"ops-*\"\n",
-            "LIMIT 100.0 USD sum(resource.amount)\n",
-        ))
-        .unwrap(),
-    );
-    let req = ActionRequest {
-        actor_key: key("ed25519:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
-        action: "pay.transfer".to_string(),
-        resource_kind: "account".to_string(),
-        resource_id: "ops-main".to_string(),
-    };
-    let facts = VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec("25.0")));
-    (vm, req, facts)
-}
+use contention::{dec, off_the_disk, sum_and_calls_mandate, ts};
 
 #[cfg(unix)]
 #[test]
@@ -780,134 +737,11 @@ fn verify_integrity_rejects_malformed_stored_actor_key() {
     );
 }
 
-fn assert_open_read_only_retries_transient_journal(
-    db_path: &std::path::Path,
-    expected_receipts: usize,
-) {
-    use std::sync::{Arc, Barrier};
-    use std::time::{Duration, Instant};
-
-    let mut journal_os = db_path.as_os_str().to_os_string();
-    journal_os.push("-journal");
-    let journal_path = std::path::PathBuf::from(journal_os);
-    // Genuine SQLite rollback-journal magic + non-zero 28-byte header simulates a hot commit.
-    fs::write(
-        &journal_path,
-        b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7transient-in-flight-commit-hdr",
-    )
-    .unwrap();
-
-    let barrier = Arc::new(Barrier::new(2));
-    let bg_barrier = Arc::clone(&barrier);
-    let bg_journal = journal_path.clone();
-    let clearer = std::thread::spawn(move || {
-        bg_barrier.wait();
-        std::thread::sleep(Duration::from_millis(30));
-        fs::remove_file(&bg_journal).unwrap();
-    });
-
-    barrier.wait();
-    let started = Instant::now();
-    let ro = SqliteLedger::open_read_only(db_path)
-        .expect("open_read_only must observe and retry a transient -journal until it clears");
-    let elapsed = started.elapsed();
-    clearer.join().unwrap();
-
-    assert!(
-        elapsed >= Duration::from_millis(20),
-        "expected open_read_only to actually observe and retry transient -journal (elapsed: {elapsed:?})"
-    );
-    assert_eq!(ro.verify_integrity().unwrap(), expected_receipts);
-}
-
-#[test]
-fn concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors(
-) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
-
-    let dir = TempDir::new().unwrap();
-    let db_path = dir.path().join("concurrent_journal.sqlite");
-    let (vm, req, facts) = sum_and_calls_mandate();
-    let mid = vm.ast.mandate_id();
-
-    let mut writer = SqliteLedger::open(&db_path).unwrap();
-    writer
-        .evaluate_and_record(
-            std::slice::from_ref(&vm),
-            &req,
-            &facts,
-            ts("2026-11-24T18:00:00Z"),
-        )
-        .unwrap();
-
-    // Deterministically prove the retry loop actually observes and retries a transient -journal.
-    assert_open_read_only_retries_transient_journal(&db_path, 1);
-
-    let done = Arc::new(AtomicBool::new(false));
-    let done_reader = Arc::clone(&done);
-    let reader_path = db_path.clone();
-    let reader_actor = req.actor_key.clone();
-
-    let reader = std::thread::spawn(move || {
-        let mut audits = 0usize;
-        let mut last_count = 0usize;
-        while !done_reader.load(Ordering::Acquire) || audits < 25 {
-            let ro = SqliteLedger::open_read_only(&reader_path)
-                .expect("concurrent open_read_only must not return false Integrity error");
-            let (count, maybe_rec) = ro
-                .audit_snapshot(Some(&reader_actor))
-                .expect("concurrent audit_snapshot must succeed");
-            let rec = maybe_rec.expect("expected TrackRecord");
-            assert_eq!(rec.total_decisions, u64::try_from(count).unwrap());
-            assert!(
-                count >= last_count,
-                "receipt count must be monotonic across snapshots"
-            );
-            last_count = count;
-            audits += 1;
-        }
-        (audits, last_count)
-    });
-
-    let base_ts = ts("2026-11-24T18:01:00Z");
-    let zero_facts = VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec("0.0")));
-    for i in 0..40i64 {
-        if i % 2 == 0 {
-            let (v, _) = writer
-                .evaluate_and_record(std::slice::from_ref(&vm), &req, &zero_facts, base_ts + i)
-                .unwrap();
-            assert_eq!(v, Verdict::Permit);
-        } else {
-            writer
-                .record_denial(
-                    vec![mid],
-                    &req,
-                    base_ts + i,
-                    format!("concurrent pre-gate denial {i}"),
-                )
-                .unwrap();
-        }
-    }
-    done.store(true, Ordering::Release);
-
-    let (audits, _) = reader.join().unwrap();
-    assert!(audits >= 25);
-
-    let final_ro = SqliteLedger::open_read_only(&db_path).unwrap();
-    let (final_count, final_rec) = final_ro.audit_snapshot(Some(&req.actor_key)).unwrap();
-    assert_eq!(final_count, 41);
-    let rec = final_rec.unwrap();
-    assert_eq!(rec.total_decisions, 41);
-    assert_eq!(rec.permits, 21);
-    assert_eq!(rec.denies, 20);
-}
-
 #[test]
 fn concurrent_multi_thread_open_on_fresh_database_initializes_schema_cleanly() {
     use std::sync::{Arc, Barrier};
 
-    let dir = TempDir::new().unwrap();
+    let dir = off_the_disk();
     let (vm, req, facts) = sum_and_calls_mandate();
 
     for round in 0..5 {

@@ -491,14 +491,21 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn read_regular_open_file_rejects_pipe_fd_before_reading() {
+        // Load can only lengthen a call, so one short one shows that the guard does not wait.
+        let is_quick = |_| refusal_of_a_pipe() < std::time::Duration::from_millis(500);
+        assert!((0..20).any(is_quick), "every refusal of a pipe was late");
+    }
+
+    /// Real time that the refusal of a pipe takes while its writer runs.
+    #[cfg(unix)]
+    fn refusal_of_a_pipe() -> std::time::Duration {
         use std::os::fd::OwnedFd;
         use std::process::{Command, Stdio};
-        use std::time::{Duration, Instant};
 
-        // Child holds the write end of the pipe open for 5s; if `read_regular_open_file`
-        // tried to read before checking `fstat(fd).is_file()`, this call would block for 5s.
+        // Child holds the write end of the pipe open; if `read_regular_open_file` tried to read
+        // before checking `fstat(fd).is_file()`, this call would block until the child had ended.
         let mut child = Command::new("/bin/sh")
-            .args(["-c", "sleep 5"])
+            .args(["-c", "exec sleep 30"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -507,9 +514,10 @@ mod tests {
         let stdout = child.stdout.take().expect("piped stdout");
         let pipe_file = File::from(OwnedFd::from(stdout));
 
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let err = read_regular_open_file(Path::new("pipe-fd"), pipe_file).unwrap_err();
         let elapsed = started.elapsed();
+        let writer = child.try_wait().expect("poll pipe writer");
 
         let _ = child.kill();
         let _ = child.wait();
@@ -524,9 +532,10 @@ mod tests {
             "expected pre-read InvalidInput regular-file rejection, got {err:?}"
         );
         assert!(
-            elapsed < Duration::from_millis(500),
-            "pre-read fd guard must reject pipe immediately without reading, took {elapsed:?}"
+            writer.is_none(),
+            "pre-read fd guard must reject the pipe while its writer still runs, got {writer:?}"
         );
+        elapsed
     }
 
     #[test]

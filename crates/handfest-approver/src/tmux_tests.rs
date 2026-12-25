@@ -7,7 +7,8 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use handfest_core::ast::KeyId;
@@ -20,6 +21,7 @@ use rustix::termios::{tcgetattr, tcsetattr, OptionalActions, Termios};
 #[cfg(target_os = "linux")]
 use super::attempt_tests::raced;
 use super::caller::{parse_tmux_client_list, resolve_popup_bin};
+use super::tmux_command::SINGLE_COMMANDS;
 use super::tmux_deadline::{reply_pair, Clock, Expired, PopupPaths, Role, Tick, Waited};
 use super::tmux_lifetime::{
     observe_binding, KernelBinding, ServerState, StateLock, LIFETIME_FILE, STATE_FILE,
@@ -52,7 +54,7 @@ pub(super) fn private_directory(path: &Path) {
 /// parent starts this test binary again with the exact name and requires the completion marker.
 /// `body` receives a private directory in which it can place a fake `tmux`.
 /// `test` is the full name inside the library.
-pub(super) fn isolated_in(test: &str, label: &str, body: impl FnOnce(PathBuf)) {
+pub(crate) fn isolated_in(test: &str, label: &str, body: impl FnOnce(PathBuf)) {
     let marker = format!("hf907 case complete: {test}/{label}");
     match std::env::var(CASE_VARIABLE) {
         Ok(selected) if selected == label => {
@@ -295,62 +297,232 @@ fn timeout_ms_floor_clamps_strictly_within_remaining_and_max_timeout() {
     assert_eq!(remaining_ms(&clock, Tick::from_ns(1)), None);
 }
 
+/// Directory in which a script records its process ID in `pid`, waits for `release` in short steps
+/// and writes `end` after twenty seconds without one.
+struct Waiter(tempfile::TempDir);
+
+impl Waiter {
+    const SCRIPT: &'static str = "printf '%s' \"$$\" > \"$0/pid\"; i=0; \
+        while [ ! -e \"$0/release\" ]; do \
+        [ $i -lt 400 ] || { : > \"$0/end\"; exit 0; }; i=$((i+1)); sleep 0.05; done";
+
+    fn new() -> Self {
+        Self(private_tempdir())
+    }
+
+    fn path(&self) -> &str {
+        self.0.path().to_str().unwrap()
+    }
+
+    /// Runs `args` on a clock that stands still until `is_due` holds at a sample of the caller while
+    /// the script runs, and then shows the deadline. The first argument of `is_due` tells whether
+    /// the caller has taken the child over and captures its output.
+    fn run_expired(
+        &self,
+        args: &[&str],
+        is_due: impl Fn(bool) -> bool + Send + Sync + 'static,
+    ) -> BoundedCommandOutcome {
+        let source = Clock::controlled(1_000, false);
+        let (moved, made) = (source.clone(), Instant::now());
+        let captured = Arc::new(AtomicBool::new(false));
+        let is_captured = Arc::clone(&captured);
+        let (caller, pid) = (std::thread::current().id(), self.0.path().join("pid"));
+        let clock = source.watched(move |_| {
+            if std::thread::current().id() != caller {
+                return;
+            }
+            let has_script = fs::metadata(&pid).is_ok_and(|pid| pid.len() > 0);
+            if has_script && is_due(is_captured.load(Ordering::SeqCst)) {
+                moved.advance_to(1_100_000_000);
+            } else if made.elapsed() > Duration::from_secs(10) {
+                moved.advance_to(9_000_000_000);
+            }
+        });
+        let timeout = Duration::from_millis(100);
+        let mut command = super::tmux_capture::system_command("/bin/sh", args, clock, timeout);
+        let spawn = command.spawn;
+        command.spawn = Box::new(move || {
+            let mut spawned = spawn()?;
+            spawned.pipes.1 = Box::new(FirstRead(spawned.pipes.1, captured));
+            Ok(spawned)
+        });
+        command.run()
+    }
+
+    /// Whether the script waited to its own end.
+    fn has_ended(&self) -> bool {
+        self.0.path().join("end").exists()
+    }
+
+    fn is_running(&self) -> bool {
+        let pid = fs::read_to_string(self.0.path().join("pid")).expect("recorded process ID");
+        let mut query = Command::new("kill");
+        query.args(["-0", &pid]).stderr(Stdio::null());
+        query.status().expect("run kill -0").success()
+    }
+}
+
+/// Error output of a command that notes its first read. Only the capture of a child that the caller
+/// has taken over reads it.
+struct FirstRead(Box<dyn io::Read + Send>, Arc<AtomicBool>);
+
+impl io::Read for FirstRead {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.1.store(true, Ordering::SeqCst);
+        self.0.read(buf)
+    }
+}
+
 #[test]
 fn system_bounded_runner_kills_and_reaps_timed_out_subprocess() {
-    let temp = private_tempdir();
-    let pid_file = temp.path().join("child.pid");
-    let script = format!(
-        "printf '%s' \"$$\" > '{}'; exec sleep 30",
-        pid_file.display()
-    );
-
-    let started = Instant::now();
-    let outcome =
-        SystemCommandRunner.run_bounded("/bin/sh", &["-c", &script], Duration::from_millis(150));
-    let elapsed = started.elapsed();
-
+    let waiter = Waiter::new();
+    // A child that was never taken over is reaped later by its private owner.
+    let args = ["-c", Waiter::SCRIPT, waiter.path()];
+    let outcome = waiter.run_expired(&args, |is_captured| is_captured);
+    let (has_ended, is_running) = (waiter.has_ended(), waiter.is_running());
     assert!(
         matches!(outcome, BoundedCommandOutcome::TimedOut),
         "expected TimedOut, got {outcome:?}"
     );
-    assert!(
-        elapsed < Duration::from_millis(1000),
-        "bounded subprocess exceeded deadline: {elapsed:?}"
-    );
-
+    assert!(!has_ended, "returned only when the script ended by itself");
     // The PID must be dead and reaped (NOT running and NOT a zombie).
-    let pid = fs::read_to_string(&pid_file).expect("child recorded its process ID");
-    let alive = Command::new("kill")
-        .args(["-0", pid.trim()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .expect("run kill -0")
-        .success();
     assert!(
-        !alive,
-        "timed-out child process {pid} must be killed and reaped before returning"
+        !is_running,
+        "timed-out child process must be killed and reaped before returning"
     );
+    // The public runner measures its timeout on the real clock.
+    let (timeout, limit) = (Duration::from_millis(150), Duration::from_millis(1_000));
+    assert!((0..20).any(|_| expired_run("exec sleep 30", timeout) < limit));
+}
+
+/// Real time that the public runner takes for a script that outlives its timeout. Load can only
+/// lengthen a run, so one short one shows what the product does.
+fn expired_run(script: &str, timeout: Duration) -> Duration {
+    let started = Instant::now();
+    let outcome = SystemCommandRunner.run_bounded("/bin/sh", &["-c", script], timeout);
+    let elapsed = started.elapsed();
+    assert!(matches!(outcome, BoundedCommandOutcome::TimedOut));
+    assert!(elapsed >= timeout, "{elapsed:?}");
+    elapsed
+}
+
+#[test]
+fn system_bounded_runner_waits_exactly_its_timeout() {
+    // Every pause moves this clock, never past the limit of the wait.
+    let clock = Clock::controlled(1_000, true);
+    let (ticks, (sampled, samples)) = (clock.clone(), mpsc::channel());
+    let watched = clock.watched(move |_| {
+        let _ = sampled.send(ticks.now());
+    });
+    SINGLE_COMMANDS.set(Some(watched));
+    let args = ["-c", "exec sleep 30"];
+    let outcome = SystemCommandRunner.run_bounded("/bin/sh", &args, Duration::from_millis(52));
+    SINGLE_COMMANDS.set(None);
+    assert!(matches!(outcome, BoundedCommandOutcome::TimedOut));
+    // A whole pause takes 5 ms, so only a wait that ends there stops at 1,052 ms.
+    let limit = Tick::from_ns(1_052_000_000);
+    assert!(samples.try_iter().any(|sample| sample == limit));
 }
 
 #[test]
 fn system_bounded_runner_times_out_when_descendant_holds_pipes_open() {
-    let started = Instant::now();
-    let outcome = SystemCommandRunner.run_bounded(
-        "/bin/sh",
-        &["-c", "sleep 5 & exit 0"],
-        Duration::from_millis(100),
-    );
-    let elapsed = started.elapsed();
-
+    let waiter = Waiter::new();
+    let leave = "printf '%s' \"$$\" > \"$0/leader\"; /bin/sh -c \"$1\" \"$0\" & exit 0";
+    let args = ["-c", leave, waiter.path(), Waiter::SCRIPT];
+    // The first sample behind the reap stamps the exit in time. From the second on, only the open
+    // pipes are waited for.
+    let (leader, samples) = (waiter.0.path().join("leader"), AtomicUsize::new(0));
+    let outcome = waiter.run_expired(&args, move |_| {
+        let process = fs::read_to_string(&leader).unwrap_or_default();
+        let is_reaped = !process.is_empty() && !Path::new("/proc").join(process).exists();
+        is_reaped && samples.fetch_add(1, Ordering::SeqCst) > 0
+    });
+    let has_ended = waiter.has_ended();
+    fs::write(waiter.0.path().join("release"), "").unwrap();
     assert!(
         matches!(outcome, BoundedCommandOutcome::TimedOut),
         "expected TimedOut when background descendant holds pipes open, got {outcome:?}"
     );
     assert!(
-        elapsed < Duration::from_millis(500),
-        "pipe reader wait must be bounded by deadline instead of blocking 5s, took {elapsed:?}"
+        !has_ended,
+        "pipe reader wait must be bounded by deadline instead of the end of the descendant"
     );
+    let released = Instant::now();
+    while waiter.is_running() {
+        assert!(released.elapsed() < Duration::from_secs(10), "still runs");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // The same on the real clock.
+    let (timeout, limit) = (Duration::from_millis(100), Duration::from_millis(500));
+    assert!((0..20).any(|_| expired_run("sleep 5 & exit 0", timeout) < limit));
+}
+
+/// Clock of a case that holds one step of an owner. It stands still until the fixture has seen that
+/// step. From then on every sample of the thread that made it adds [`Paced::STEP`], so a bounded
+/// wait ends after a known number of samples, however slow the host is.
+pub(super) struct Paced {
+    pub(super) clock: Clock,
+    source: Clock,
+    /// Real time at which the step was seen.
+    starts: Arc<OnceLock<Instant>>,
+}
+
+impl Paced {
+    pub(super) const STEP: Duration = Duration::from_millis(5);
+    /// Real time after which the clock moves although the step was never seen.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// Clock at `ms`. `other` runs before each sample of every other thread.
+    pub(super) fn at(ms: u64, other: impl Fn(&Clock, &str) + Send + Sync + 'static) -> Self {
+        let (source, starts) = (
+            Clock::controlled(ms, false),
+            Arc::<OnceLock<Instant>>::default(),
+        );
+        let (moved, is_seen) = (source.clone(), Arc::clone(&starts));
+        let (caller, made) = (std::thread::current().id(), Instant::now());
+        let clock = source.watched(move |name| {
+            if std::thread::current().id() != caller {
+                other(&moved, name);
+            } else if is_seen.get().is_some() || made.elapsed() > Self::PATIENCE {
+                moved.advance_to(moved.now().plus(Self::STEP).unwrap().ns());
+            }
+        });
+        Self {
+            clock,
+            source,
+            starts,
+        }
+    }
+
+    /// Clock of a case that is not about time. It stands still, and moves only after
+    /// [`Paced::PATIENCE`], so that a case which waits for its deadline still ends.
+    pub(super) fn standing() -> Clock {
+        Self::at(1_000, |_, _| {}).clock
+    }
+
+    /// Reports the held step and starts the clock.
+    pub(super) fn starter(&self) -> impl Fn() + Send + Sync + 'static {
+        let starts = Arc::clone(&self.starts);
+        move || {
+            starts.get_or_init(Instant::now);
+        }
+    }
+
+    /// Real time since the held step was reported.
+    pub(super) fn elapsed(&self, step: &str) -> Duration {
+        let start = self.starts.get();
+        start
+            .unwrap_or_else(|| panic!("{step} was never held"))
+            .elapsed()
+    }
+
+    /// Requires that the step was held and that the clock shows at most `limit` and one step.
+    pub(super) fn require_return_by(&self, limit: Tick, step: &str) {
+        let now = self.source.now();
+        assert!(self.starts.get().is_some(), "{step} was never held");
+        let bound = limit.plus(Self::STEP).unwrap();
+        assert!(now <= bound, "{step}: returned at {now:?} after {bound:?}");
+    }
 }
 
 /// Plays the foreground of one managed attempt with the shared locks and the one transition.
@@ -499,7 +671,11 @@ pub(super) struct Terminal {
 
 impl Terminal {
     pub(super) fn open(change: impl FnOnce(&mut Termios)) -> Self {
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY;
+        // In the same call, so that no child of a neighbouring test starts in between.
+        #[cfg(target_os = "linux")]
+        let flags = flags | OpenptFlags::CLOEXEC;
+        let master = openpt(flags).unwrap();
         rustix::io::fcntl_setfd(&master, FdFlags::CLOEXEC).unwrap();
         grantpt(&master).unwrap();
         unlockpt(&master).unwrap();

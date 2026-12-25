@@ -7,6 +7,9 @@ use handfest_http::{
     CurlTlsTransport, HttpMethod, TransportError, UpstreamRequest, UpstreamTransport,
 };
 
+#[path = "support/server.rs"]
+mod server;
+
 #[derive(Debug, Clone)]
 struct RecordedCall {
     program: String,
@@ -400,10 +403,6 @@ fn both_transports_enforce_upstream_request_url_target_and_host_consistency() {
 
 #[test]
 fn round2_transports_reject_101_excessive_1xx_and_bodyless_payloads() {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::thread;
-
     use handfest_http::Http1TcpTransport;
 
     // 1. CurlTlsTransport rejects 101 Switching Protocols.
@@ -414,15 +413,10 @@ fn round2_transports_reject_101_excessive_1xx_and_bodyless_payloads() {
     assert!(matches!(err_101, TransportError::InvalidResponse(ref msg) if msg.contains("101")));
 
     // 2. Http1TcpTransport rejects 101 Switching Protocols over TCP.
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock 101 server");
-    let addr = listener.local_addr().unwrap();
-    let handle = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut buf = [0u8; 1024];
-        let _ = stream.read(&mut buf);
-        let _ = stream.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\n\r\n");
-        let _ = stream.flush();
+    let upstream = server::Upstream::start(|_| {
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\n\r\n".to_vec()
     });
+    let addr = upstream.address();
     let http1 = Http1TcpTransport::new();
     let http1_101 = http1
         .send(&UpstreamRequest {
@@ -434,7 +428,7 @@ fn round2_transports_reject_101_excessive_1xx_and_bodyless_payloads() {
             body: Vec::new(),
         })
         .expect_err("101 must fail in http1 transport");
-    handle.join().unwrap();
+    assert_eq!(upstream.finish().len(), 1);
     assert!(matches!(http1_101, TransportError::InvalidResponse(ref msg) if msg.contains("101")));
 
     // 3. CurlTlsTransport caps interim 1xx responses at 4 (5 interim 100s rejected).

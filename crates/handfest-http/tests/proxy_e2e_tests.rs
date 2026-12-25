@@ -4,9 +4,8 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
 use handfest_anchors::{AnchorRegistry, Ed25519Keypair};
 use handfest_core::ast::ActorDecl;
@@ -17,7 +16,7 @@ use handfest_core::receipt::{ReceiptResource, ReceiptV2, VerdictV2};
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::ActorKind;
 use handfest_http::{
-    read_http_request, read_http_response, verify_mandate_chain_with, verify_revocations_with,
+    read_http_response, verify_mandate_chain_with, verify_revocations_with,
     write_http_response_wire, FixedClock, Http1TcpTransport, HttpMethod, HttpPolicyMap, HttpProxy,
     HttpRequest, HttpResponse, DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_HEADER_BYTES,
 };
@@ -26,82 +25,31 @@ use handfest_ledger::SqliteLedger;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
 
+#[path = "support/server.rs"]
+mod server;
+
+use server::{accept_within, launch, Launch, Upstream, HANG};
+
 const NOW_UNIX: i64 = 1_760_000_000;
 const VALID_FROM: i64 = 1_759_900_000;
 const VALID_UNTIL: i64 = 1_760_100_000;
 
-#[derive(Debug, Clone)]
-struct CapturedUpstreamReq {
-    method: HttpMethod,
-    target: String,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
-}
-
-struct MockUpstreamServer {
-    addr: SocketAddr,
-    hits: Arc<AtomicUsize>,
-    captured: Arc<Mutex<Vec<CapturedUpstreamReq>>>,
-    _handle: thread::JoinHandle<()>,
-}
-
-impl MockUpstreamServer {
-    fn start(max_requests: usize, response_body: &'static [u8]) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock upstream");
-        let addr = listener.local_addr().unwrap();
-        let hits = Arc::new(AtomicUsize::new(0));
-        let captured = Arc::new(Mutex::new(Vec::new()));
-        let hits_bg = Arc::clone(&hits);
-        let captured_bg = Arc::clone(&captured);
-
-        let handle = thread::spawn(move || {
-            for _ in 0..max_requests {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    break;
-                };
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let req = {
-                    let mut reader = BufReader::new(&stream);
-                    read_http_request(
-                        &mut reader,
-                        DEFAULT_MAX_HEADER_BYTES,
-                        DEFAULT_MAX_BODY_BYTES,
-                    )
-                    .expect("mock upstream parses forwarded HTTP/1.1 request")
-                };
-                hits_bg.fetch_add(1, Ordering::SeqCst);
-                captured_bg.lock().unwrap().push(CapturedUpstreamReq {
-                    method: req.method,
-                    target: req.target,
-                    headers: req.headers,
-                    body: req.body,
-                });
-                let mut resp = HttpResponse::json(200, response_body);
-                resp.headers
-                    .push(("X-Upstream-Reply".to_string(), "confirmed".to_string()));
-                resp.headers
-                    .push(("Keep-Alive".to_string(), "timeout=99".to_string()));
-                let wire = write_http_response_wire(&resp);
-                let _ = stream.write_all(&wire);
-                let _ = stream.flush();
-            }
-        });
-
-        Self {
-            addr,
-            hits,
-            captured,
-            _handle: handle,
+/// Answers every request with `body`, and keeps the requests.
+fn start_upstream(body: &'static [u8]) -> Upstream {
+    Upstream::start(move |_| {
+        let mut resp = HttpResponse::json(200, body);
+        for (name, value) in [
+            ("X-Upstream-Reply", "confirmed"),
+            ("Keep-Alive", "timeout=99"),
+        ] {
+            resp.headers.push((name.to_string(), value.to_string()));
         }
-    }
+        write_http_response_wire(&resp)
+    })
+}
 
-    fn base_url(&self) -> String {
-        format!("http://{}", self.addr)
-    }
-
-    fn hit_count(&self) -> usize {
-        self.hits.load(Ordering::SeqCst)
-    }
+fn base_url(upstream: &Upstream) -> String {
+    format!("http://{}", upstream.address())
 }
 
 fn write_secret_file(dir: &Path, name: &str, contents: &str) -> std::path::PathBuf {
@@ -201,7 +149,7 @@ fn parse_denial_json(resp: &HttpResponse) -> (String, String) {
 fn permit_injects_bearer_header_strips_client_auth_and_hop_headers_and_records_receipt() {
     let dir = TempDir::new().unwrap();
     let secret_path = write_secret_file(dir.path(), "token.txt", "operator-secret-999\n");
-    let upstream = MockUpstreamServer::start(1, br#"{"status":"paid"}"#);
+    let upstream = start_upstream(br#"{"status":"paid"}"#);
 
     let root_kp = Ed25519Keypair::generate();
     let agent_kp = Ed25519Keypair::generate();
@@ -212,7 +160,7 @@ fn permit_injects_bearer_header_strips_client_auth_and_hop_headers_and_records_r
         secret_path.display()
     );
     let policy =
-        HttpPolicyMap::from_json_str(&payment_policy_json(&upstream.base_url(), &auth_json))
+        HttpPolicyMap::from_json_str(&payment_policy_json(&base_url(&upstream), &auth_json))
             .unwrap();
     let ledger = SqliteLedger::open(dir.path().join("ledger.sqlite")).unwrap();
 
@@ -255,8 +203,8 @@ fn permit_injects_bearer_header_strips_client_auth_and_hop_headers_and_records_r
         .iter()
         .all(|(k, _)| !k.eq_ignore_ascii_case("keep-alive")));
 
-    assert_eq!(upstream.hit_count(), 1);
-    let captured = upstream.captured.lock().unwrap();
+    assert_eq!(upstream.count(), 1);
+    let captured = upstream.finish();
     let fwd = &captured[0];
     assert_eq!(fwd.method, HttpMethod::Post);
     assert_eq!(fwd.target, "/v1/accounts/acct-1/payments?currency=USD");
@@ -291,7 +239,7 @@ fn deny_returns_403_with_receipt_hash_never_hits_upstream_and_never_loads_secret
     let dir = TempDir::new().unwrap();
     // Point auth at a NONEXISTENT secret file to prove secrets are NEVER touched on Deny.
     let missing_secret = dir.path().join("must-not-be-read.txt");
-    let upstream = MockUpstreamServer::start(1, br#"{"should":"never_run"}"#);
+    let upstream = start_upstream(br#"{"should":"never_run"}"#);
 
     let root_kp = Ed25519Keypair::generate();
     let agent_kp = Ed25519Keypair::generate();
@@ -302,7 +250,7 @@ fn deny_returns_403_with_receipt_hash_never_hits_upstream_and_never_loads_secret
         missing_secret.display()
     );
     let policy =
-        HttpPolicyMap::from_json_str(&payment_policy_json(&upstream.base_url(), &auth_json))
+        HttpPolicyMap::from_json_str(&payment_policy_json(&base_url(&upstream), &auth_json))
             .unwrap();
     let ledger = SqliteLedger::open(dir.path().join("ledger.sqlite")).unwrap();
 
@@ -368,7 +316,7 @@ fn deny_returns_403_with_receipt_hash_never_hits_upstream_and_never_loads_secret
     assert!(reason4.contains("missing required fact"));
 
     // Upstream was NEVER hit across all 4 denials; all 4 receipts chained and persisted in SQLite.
-    assert_eq!(upstream.hit_count(), 0);
+    assert_eq!(upstream.count(), 0);
     assert_eq!(proxy.ledger().verify_integrity().unwrap(), 4);
     let receipts = proxy.ledger().list_receipts().unwrap();
     assert_eq!(receipts.len(), 4);
@@ -392,7 +340,7 @@ fn deny_returns_403_with_receipt_hash_never_hits_upstream_and_never_loads_secret
 #[test]
 fn quota_exhaustion_and_revocation_block_upstream_calls() {
     let dir = TempDir::new().unwrap();
-    let upstream = MockUpstreamServer::start(3, br#"{"ok":true}"#);
+    let upstream = start_upstream(br#"{"ok":true}"#);
 
     let root_kp = Ed25519Keypair::generate();
     let agent_kp = Ed25519Keypair::generate();
@@ -404,7 +352,7 @@ fn quota_exhaustion_and_revocation_block_upstream_calls() {
     let mandate_id = chain[0].ast.mandate_id();
 
     let policy =
-        HttpPolicyMap::from_json_str(&payment_policy_json(&upstream.base_url(), "")).unwrap();
+        HttpPolicyMap::from_json_str(&payment_policy_json(&base_url(&upstream), "")).unwrap();
     let ledger = SqliteLedger::open(dir.path().join("ledger.sqlite")).unwrap();
 
     let mut proxy = HttpProxy::new(
@@ -440,7 +388,7 @@ fn quota_exhaustion_and_revocation_block_upstream_calls() {
     let denied = proxy.handle_request(&make_req("0.01")).unwrap();
     let (quota_reason, quota_hash) = parse_denial_json(&denied);
     assert!(quota_reason.contains("quota") || quota_reason.contains("exceeded"));
-    assert_eq!(upstream.hit_count(), 2);
+    assert_eq!(upstream.count(), 2);
     let q_receipts = proxy.ledger().list_receipts().unwrap();
     assert_eq!(q_receipts.len(), 3);
     assert_eq!(
@@ -481,7 +429,7 @@ fn quota_exhaustion_and_revocation_block_upstream_calls() {
     let rev_resp = revoked_proxy.handle_request(&make_req("1.00")).unwrap();
     let (rev_reason, rev_hash) = parse_denial_json(&rev_resp);
     assert!(rev_reason.contains("revoked"));
-    assert_eq!(upstream.hit_count(), 2);
+    assert_eq!(upstream.count(), 2);
     let rev_receipts = revoked_proxy.ledger().list_receipts().unwrap();
     assert_eq!(rev_receipts.len(), 1);
     assert_eq!(
@@ -495,7 +443,7 @@ fn quota_exhaustion_and_revocation_block_upstream_calls() {
 fn serve_connection_enforces_wire_smuggling_and_relays_loopback_http() {
     let dir = TempDir::new().unwrap();
     let secret_path = write_secret_file(dir.path(), "key.txt", "live-bearer-secret");
-    let upstream = MockUpstreamServer::start(2, br#"{"relayed":true}"#);
+    let upstream = start_upstream(br#"{"relayed":true}"#);
 
     let root_kp = Ed25519Keypair::generate();
     let agent_kp = Ed25519Keypair::generate();
@@ -505,7 +453,7 @@ fn serve_connection_enforces_wire_smuggling_and_relays_loopback_http() {
         r#""upstream_auth": {{ "bearer": {{ "source": {{ "file": {{ "path": "{}" }} }} }} }},"#,
         secret_path.display()
     );
-    let policy_str = payment_policy_json(&upstream.base_url(), &auth_json);
+    let policy_str = payment_policy_json(&base_url(&upstream), &auth_json);
     let policy = HttpPolicyMap::from_json_str(&policy_str).unwrap();
     let ledger = SqliteLedger::open(dir.path().join("tcp.sqlite")).unwrap();
 
@@ -525,7 +473,7 @@ fn serve_connection_enforces_wire_smuggling_and_relays_loopback_http() {
 
     let srv_thread = thread::spawn(move || {
         for _ in 0..2 {
-            let (stream, _) = proxy_listener.accept().unwrap();
+            let stream = accept_within(&proxy_listener, HANG).unwrap();
             proxy.serve_connection(stream).unwrap();
         }
         proxy
@@ -570,14 +518,14 @@ fn serve_connection_enforces_wire_smuggling_and_relays_loopback_http() {
     }
 
     let _proxy = srv_thread.join().unwrap();
-    assert_eq!(upstream.hit_count(), 1);
+    assert_eq!(upstream.count(), 1);
 }
 
 #[test]
 fn cli_binary_rejects_non_loopback_and_serves_loopback_requests() {
     let dir = TempDir::new().unwrap();
     let secret_path = write_secret_file(dir.path(), "key.txt", "live-bearer-secret");
-    let upstream = MockUpstreamServer::start(1, br#"{"relayed":true}"#);
+    let upstream = start_upstream(br#"{"relayed":true}"#);
 
     let root_kp = Ed25519Keypair::generate();
     let agent_kp = Ed25519Keypair::generate();
@@ -587,7 +535,7 @@ fn cli_binary_rejects_non_loopback_and_serves_loopback_requests() {
         r#""upstream_auth": {{ "bearer": {{ "source": {{ "file": {{ "path": "{}" }} }} }} }},"#,
         secret_path.display()
     );
-    let policy_str = payment_policy_json(&upstream.base_url(), &auth_json);
+    let policy_str = payment_policy_json(&base_url(&upstream), &auth_json);
 
     // Test the `handfest-http` CLI binary: reject non-loopback --bind cleanly with structured JSON.
     let bin = env!("CARGO_BIN_EXE_handfest-http");
@@ -627,16 +575,10 @@ fn cli_binary_rejects_non_loopback_and_serves_loopback_requests() {
         Some(&ExactJson::Str("cli_args".into()))
     );
 
-    // Spawn live `handfest-http` binary on a free loopback port and verify 200 Permit + 403 Deny.
-    let free_port = {
-        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
-        probe.local_addr().unwrap().port()
-    };
-    let bind_arg = format!("127.0.0.1:{free_port}");
-    let mut child = Command::new(bin)
+    // Run the live `handfest-http` binary on a port of its own, and pay once it listens.
+    let mut command = Command::new(bin);
+    command
         .args([
-            "--bind",
-            &bind_arg,
             "--ledger",
             cli_ledger.to_str().unwrap(),
             "--chain",
@@ -652,39 +594,41 @@ fn cli_binary_rejects_non_loopback_and_serves_loopback_requests() {
             "5",
         ])
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-
-    // Wait briefly until the listener accepts connections.
-    let mut connected = None;
-    for _ in 0..50 {
-        if let Ok(stream) = TcpStream::connect(&bind_arg) {
-            connected = Some(stream);
-            break;
+        .stderr(Stdio::piped());
+    let mut paid = None;
+    let launched = launch(&mut command, HANG, |address| {
+        paid = Some(pay_acct_2(address));
+    });
+    match launched {
+        Launch::Listening { server, .. } => drop(server.stopped()),
+        Launch::Exited(output) => panic!("handfest-http ended: {output:?}"),
+        Launch::Expired { stderr } => {
+            panic!("no listener: {}", String::from_utf8_lossy(&stderr))
         }
-        thread::sleep(Duration::from_millis(20));
     }
-    let mut stream = connected.expect("handfest-http binary should listen on loopback");
+    let resp = paid.expect("one payment");
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.body, br#"{"relayed":true}"#);
+    assert_eq!(upstream.finish().len(), 1);
+}
+
+/// One valid payment over the wire.
+fn pay_acct_2(address: SocketAddr) -> HttpResponse {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(HANG)).unwrap();
     let body = br#"{"amount":25.00}"#;
     let req_wire = format!(
-        "POST /v1/accounts/acct-2/payments?currency=USD HTTP/1.1\r\nHost: {bind_arg}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        "POST /v1/accounts/acct-2/payments?currency=USD HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
     stream.write_all(req_wire.as_bytes()).unwrap();
     stream.write_all(body).unwrap();
-    let resp = read_http_response(
+    read_http_response(
         &mut BufReader::new(&stream),
         DEFAULT_MAX_HEADER_BYTES,
         DEFAULT_MAX_BODY_BYTES,
     )
-    .unwrap();
-    assert_eq!(resp.status, 200);
-    assert_eq!(resp.body, br#"{"relayed":true}"#);
-
-    let _ = child.kill();
-    let _ = child.wait();
-    assert_eq!(upstream.hit_count(), 1);
+    .unwrap()
 }
 
 #[test]
@@ -696,7 +640,7 @@ fn custom_header_auth_expired_chain_precedence_and_transport_scheme_guards() {
 
     let dir = TempDir::new().unwrap();
     let secret_path = write_secret_file(dir.path(), "api.key", "custom-api-key-777");
-    let upstream = MockUpstreamServer::start(1, br#"{"custom":true}"#);
+    let upstream = start_upstream(br#"{"custom":true}"#);
 
     let root_kp = Ed25519Keypair::generate();
     let agent_kp = Ed25519Keypair::generate();
@@ -707,7 +651,7 @@ fn custom_header_auth_expired_chain_precedence_and_transport_scheme_guards() {
         secret_path.display()
     );
     let policy =
-        HttpPolicyMap::from_json_str(&payment_policy_json(&upstream.base_url(), &auth_json))
+        HttpPolicyMap::from_json_str(&payment_policy_json(&base_url(&upstream), &auth_json))
             .unwrap();
     let ledger = SqliteLedger::open(dir.path().join("custom.sqlite")).unwrap();
 
@@ -734,7 +678,7 @@ fn custom_header_auth_expired_chain_precedence_and_transport_scheme_guards() {
     };
     let resp = proxy.handle_request(&req).unwrap();
     assert_eq!(resp.status, 200);
-    let captured = upstream.captured.lock().unwrap();
+    let captured = upstream.finish();
     let fwd = &captured[0];
     assert!(fwd
         .headers
@@ -802,12 +746,12 @@ fn security_remediations_polyglot_query_interim_and_dup_serde() {
 
     // 1. Polyglot form-urlencoded & Content-Encoding on JSON body route are rejected.
     let dir = TempDir::new().unwrap();
-    let upstream = MockUpstreamServer::start(0, br#"{}"#);
+    let upstream = start_upstream(br#"{}"#);
     let root_kp = Ed25519Keypair::generate();
     let agent_kp = Ed25519Keypair::generate();
     let (chain, _) = build_signed_chain(&root_kp, &agent_kp, "");
     let policy =
-        HttpPolicyMap::from_json_str(&payment_policy_json(&upstream.base_url(), "")).unwrap();
+        HttpPolicyMap::from_json_str(&payment_policy_json(&base_url(&upstream), "")).unwrap();
     let ledger = SqliteLedger::open(dir.path().join("sec.sqlite")).unwrap();
     let mut proxy = HttpProxy::new(
         chain,
@@ -859,7 +803,7 @@ fn security_remediations_polyglot_query_interim_and_dup_serde() {
     };
     let (plus_reason, _) = parse_denial_json(&proxy.handle_request(&plus_query).unwrap());
     assert!(plus_reason.contains("ambiguous character '+'"));
-    assert_eq!(upstream.hit_count(), 0);
+    assert_eq!(upstream.count(), 0);
 
     // 3. Interim 1xx responses are skipped before returning final 200 OK.
     let wire = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
@@ -1098,7 +1042,7 @@ fn serve_connection_handles_empty_stream_and_transport_error() {
     let addr = listener.local_addr().unwrap();
     let srv = thread::spawn(move || {
         for _ in 0..2 {
-            let (s, _) = listener.accept().unwrap();
+            let s = accept_within(&listener, HANG).unwrap();
             proxy.serve_connection(s).unwrap();
         }
     });
@@ -1154,7 +1098,7 @@ fn serve_connection_handles_credential_and_fatal_ledger_errors() {
     let l1 = TcpListener::bind("127.0.0.1:0").unwrap();
     let a1 = l1.local_addr().unwrap();
     let s1 = thread::spawn(move || {
-        let (s, _) = l1.accept().unwrap();
+        let s = accept_within(&l1, HANG).unwrap();
         cred_proxy.serve_connection(s)
     });
     let mut c1 = TcpStream::connect(a1).unwrap();
@@ -1186,7 +1130,7 @@ fn serve_connection_handles_credential_and_fatal_ledger_errors() {
     let l2 = TcpListener::bind("127.0.0.1:0").unwrap();
     let a2 = l2.local_addr().unwrap();
     let s2 = thread::spawn(move || {
-        let (s, _) = l2.accept().unwrap();
+        let s = accept_within(&l2, HANG).unwrap();
         led_proxy.serve_connection(s)
     });
     let mut c2 = TcpStream::connect(a2).unwrap();
@@ -1250,7 +1194,7 @@ fn cli_binary_reports_structured_startup_errors_and_help() {
 fn content_type_charset_enforces_strict_utf8_only_and_rejects_utf7_and_malformed_params() {
     let dir = TempDir::new().unwrap();
     let secret = write_secret_file(dir.path(), "ct-secret.txt", "ct-token\n");
-    let upstream = MockUpstreamServer::start(3, br#"{"ok":true}"#);
+    let upstream = start_upstream(br#"{"ok":true}"#);
     let root_kp = Ed25519Keypair::generate();
     let agent_kp = Ed25519Keypair::generate();
     let (chain, _) = build_signed_chain(&root_kp, &agent_kp, "");
@@ -1259,7 +1203,7 @@ fn content_type_charset_enforces_strict_utf8_only_and_rejects_utf7_and_malformed
         secret.display()
     );
     let policy =
-        HttpPolicyMap::from_json_str(&payment_policy_json(&upstream.base_url(), &auth_json))
+        HttpPolicyMap::from_json_str(&payment_policy_json(&base_url(&upstream), &auth_json))
             .unwrap();
     let ledger = SqliteLedger::open(dir.path().join("ct.sqlite")).unwrap();
     let mut proxy = HttpProxy::new(
@@ -1288,7 +1232,7 @@ fn content_type_charset_enforces_strict_utf8_only_and_rejects_utf7_and_malformed
         let resp = proxy.handle_request(&make_req(ok_ct)).unwrap();
         assert_eq!(resp.status, 200, "expected 200 for Content-Type '{ok_ct}'");
     }
-    assert_eq!(upstream.hit_count(), 3);
+    assert_eq!(upstream.count(), 3);
 
     // Denied with 403 handfest_denied: charset=utf-7, duplicate charset, unknown param, malformed param.
     for bad_ct in [
@@ -1308,7 +1252,7 @@ fn content_type_charset_enforces_strict_utf8_only_and_rejects_utf7_and_malformed
         );
         assert!(hash.starts_with("sha256:"));
     }
-    assert_eq!(upstream.hit_count(), 3);
+    assert_eq!(upstream.count(), 3);
     assert_eq!(proxy.ledger().verify_integrity().unwrap(), 9);
 }
 
@@ -1316,7 +1260,7 @@ fn content_type_charset_enforces_strict_utf8_only_and_rejects_utf7_and_malformed
 fn round3_proxy_blocks_connection_content_type_and_encoding_stripping() {
     let dir = TempDir::new().unwrap();
     let secret = write_secret_file(dir.path(), "r3-secret.txt", "r3-token\n");
-    let upstream = MockUpstreamServer::start(0, br#"{"ok":true}"#);
+    let upstream = start_upstream(br#"{"ok":true}"#);
     let root_kp = Ed25519Keypair::generate();
     let agent_kp = Ed25519Keypair::generate();
     let (chain, _) = build_signed_chain(&root_kp, &agent_kp, "");
@@ -1325,7 +1269,7 @@ fn round3_proxy_blocks_connection_content_type_and_encoding_stripping() {
         secret.display()
     );
     let policy =
-        HttpPolicyMap::from_json_str(&payment_policy_json(&upstream.base_url(), &auth_json))
+        HttpPolicyMap::from_json_str(&payment_policy_json(&base_url(&upstream), &auth_json))
             .unwrap();
     let ledger = SqliteLedger::open(dir.path().join("r3-ct.sqlite")).unwrap();
     let mut proxy = HttpProxy::new(
@@ -1355,7 +1299,7 @@ fn round3_proxy_blocks_connection_content_type_and_encoding_stripping() {
         "expected Content-Type denial reason, got '{reason}'"
     );
     assert!(hash.starts_with("sha256:"));
-    assert_eq!(upstream.hit_count(), 0);
+    assert_eq!(upstream.count(), 0);
 
     let req_strip_ce = HttpRequest {
         method: HttpMethod::Post,
@@ -1371,7 +1315,7 @@ fn round3_proxy_blocks_connection_content_type_and_encoding_stripping() {
     assert_eq!(resp_ce.status, 403);
     let (reason_ce, _) = parse_denial_json(&resp_ce);
     assert!(reason_ce.contains("Content-Encoding"));
-    assert_eq!(upstream.hit_count(), 0);
+    assert_eq!(upstream.count(), 0);
     assert_eq!(proxy.ledger().verify_integrity().unwrap(), 2);
 }
 
@@ -1555,7 +1499,7 @@ fn round4_proxy_maps_upstream_response_postcondition_failure_to_502() {
     )
     .unwrap();
     let server = thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
+        let stream = accept_within(&listener, HANG).unwrap();
         p502.serve_connection(stream).unwrap();
     });
     let raw_wire = concat!(
@@ -1625,7 +1569,7 @@ fn assert_upstream_response_rejected_and_502(
     )
     .unwrap();
     let server = thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
+        let stream = accept_within(&listener, HANG).unwrap();
         p502.serve_connection(stream).unwrap();
     });
     let raw_wire = concat!(

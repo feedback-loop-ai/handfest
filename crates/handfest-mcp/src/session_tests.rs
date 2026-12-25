@@ -295,6 +295,71 @@ fn post_eof_armed_deadline_timeout_surfaces_broken_pipe() {
     );
 }
 
+/// The writer fails after the client's end of input has armed the drain deadline. The deadline
+/// itself is not waited for, so no schedule decides which of the two is seen.
+#[test]
+fn round10_post_eof_drain_surfaces_broken_pipe_from_upstream_writer() {
+    let (_client_hold_tx, client_hold_rx) = mpsc::sync_channel(1);
+    let (_up_hold_tx, up_hold_rx) = mpsc::sync_channel(1);
+    let (seen_tx, seen_rx) = mpsc::sync_channel(1);
+    let (fail_tx, fail_rx) = mpsc::sync_channel(1);
+    let (dropped_tx, dropped_rx) = mpsc::sync_channel(1);
+
+    let mut proxy = build_test_proxy();
+    let mut state = SessionState::default();
+    let mut client_out = Vec::new();
+    let mut transport = DuplexTransport::start(
+        BufReader::new(BlockingReader(client_hold_rx)),
+        GatedBrokenPipeWriter {
+            seen_tx: Some(seen_tx),
+            fail_rx: Some(fail_rx),
+            dropped_tx: Some(dropped_tx),
+        },
+        BufReader::new(BlockingReader(up_hold_rx)),
+        1024,
+    );
+
+    let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_string();
+    proxy
+        .on_client_read(Ok(Some(ping)), &mut state, &mut transport, &mut client_out)
+        .expect("active request dispatched");
+    seen_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("writer thread entered write");
+    proxy
+        .on_client_read(Ok(None), &mut state, &mut transport, &mut client_out)
+        .expect("client EOF recorded");
+    assert!(!proxy.check_client_eof(&mut state, &transport));
+    assert!(state.shutdown_deadline.is_some(), "the drain is armed");
+
+    fail_tx.send(()).unwrap();
+    dropped_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the writer published its failure");
+    let outcome = transport.recv_event(None);
+    assert!(
+        matches!(outcome, RecvOutcome::Event(IoEvent::UpstreamWriteFailed)),
+        "expected the writer's failure, got {outcome:?}"
+    );
+    let step = proxy.handle_recv_outcome(outcome, &mut state, &mut transport, &mut client_out);
+    assert!(
+        matches!(
+            step,
+            LoopStep::Finish(Err(ProxyError::Io(ref io_err)))
+                if io_err.kind() == io::ErrorKind::BrokenPipe
+        ),
+        "expected ProxyError::Io(BrokenPipe) during the drain"
+    );
+}
+
+#[test]
+fn a_new_proxy_waits_500_ms_for_owed_replies() {
+    assert_eq!(
+        build_test_proxy().shutdown_timeout,
+        Duration::from_millis(500)
+    );
+}
+
 #[test]
 fn post_eof_armed_deadline_timeout_returns_ok_when_writer_has_no_error() {
     let (_client_hold_tx, client_hold_rx) = mpsc::sync_channel(1);
@@ -323,8 +388,15 @@ fn post_eof_armed_deadline_timeout_returns_ok_when_writer_has_no_error() {
     proxy
         .on_client_read(Ok(None), &mut state, &mut transport, &mut client_out)
         .expect("client EOF recorded");
+    let before = Instant::now();
     assert!(!proxy.check_client_eof(&mut state, &transport));
-    assert!(state.shutdown_deadline.is_some());
+    let after = Instant::now();
+    // Exactly the timeout from the end of the input, and a later check does not move it.
+    let limit = Duration::from_millis(20);
+    let deadline = state.shutdown_deadline.expect("an armed deadline");
+    assert!((before + limit..=after + limit).contains(&deadline));
+    assert!(!proxy.check_client_eof(&mut state, &transport));
+    assert_eq!(state.shutdown_deadline, Some(deadline));
 
     let outcome = transport.recv_event(state.shutdown_deadline);
     assert!(matches!(outcome, RecvOutcome::Timeout));

@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use handfest_anchors::{
     AnchorError, AnchorVerifier, AssuranceLevel, Ed25519Keypair, SignedMandate,
@@ -16,6 +17,13 @@ use handfest_mcp::{
     ToolPolicyMap,
 };
 use serde_json::{json, Value};
+
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+#[path = "support/held_client.rs"]
+mod held_client;
 
 #[derive(Default)]
 struct PipeBuf {
@@ -139,6 +147,8 @@ impl Write for LineCountingWriter {
     }
 }
 
+/// Bounds a wait, so that a fault fails instead of hanging.
+const HANG: Duration = Duration::from_secs(20);
 const FENCE_NOTIF: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
 
 #[test]
@@ -158,6 +168,7 @@ fn round11_malformed_cancel_reason_and_meta_preserve_active_request_and_do_not_f
         let (up_in_w, mut up_in_r) = mem_pipe();
         let (mut up_out_w, up_out_r) = mem_pipe();
         let (ping_seen_tx, ping_seen_rx) = mpsc::sync_channel(1);
+        let (answered_tx, answered_rx) = mpsc::sync_channel(1);
         let (fence_seen_tx, fence_seen_rx) = mpsc::sync_channel(1);
 
         let upstream = thread::spawn(move || {
@@ -202,9 +213,16 @@ fn round11_malformed_cancel_reason_and_meta_preserve_active_request_and_do_not_f
             writeln!(client_w, "{bad_cancel_owned}").unwrap();
             writeln!(client_w, "{FENCE_NOTIF}").unwrap();
             fence_seen_rx.recv().unwrap();
+            // The input ends only after the client has its answer.
+            answered_rx.recv_timeout(HANG).unwrap();
         });
 
-        let mut client_out = Vec::new();
+        let mut client_out = LineCountingWriter {
+            buf: Vec::new(),
+            lines: 0,
+            threshold: 1,
+            reached_tx: Some(answered_tx),
+        };
         proxy
             .run(client_r, &mut client_out, up_in_w, up_out_r)
             .expect("session with malformed cancel must stay healthy");
@@ -217,7 +235,7 @@ fn round11_malformed_cancel_reason_and_meta_preserve_active_request_and_do_not_f
             "malformed cancel {bad_cancel} must NOT be forwarded upstream"
         );
         let resp: Value =
-            serde_json::from_str(String::from_utf8(client_out).unwrap().trim()).unwrap();
+            serde_json::from_str(String::from_utf8(client_out.buf).unwrap().trim()).unwrap();
         assert_eq!(resp, json!({"jsonrpc":"2.0","id":1,"result":{"ok":true}}));
     }
 }
@@ -239,7 +257,7 @@ fn round11_malformed_cancel_preserves_interleaved_budget() {
         let (up_in_w, mut up_in_r) = mem_pipe();
         let (mut up_out_w, up_out_r) = mem_pipe();
         let (six_hundred_tx, six_hundred_rx) = mpsc::sync_channel(1);
-        let (done_tx, done_rx) = mpsc::sync_channel(1);
+        let (ended_tx, ended_rx) = mpsc::sync_channel(1);
 
         let upstream = thread::spawn(move || {
             let mut line = String::new();
@@ -277,7 +295,6 @@ fn round11_malformed_cancel_preserves_interleaved_budget() {
                 up_out_w,
                 r#"{{"jsonrpc":"2.0","id":1,"result":{{"ok":true}}}}"#
             );
-            let _ = done_tx.send(());
         });
 
         let bad_cancel_owned = bad_cancel.to_string();
@@ -286,7 +303,8 @@ fn round11_malformed_cancel_preserves_interleaved_budget() {
             six_hundred_rx.recv().unwrap();
             writeln!(client_w, "{bad_cancel_owned}").unwrap();
             writeln!(client_w, "{FENCE_NOTIF}").unwrap();
-            let _ = done_rx.recv();
+            // The session has to end at its limit, not at the end of this input.
+            ended_rx.recv_timeout(HANG).unwrap();
         });
 
         let mut client_out = LineCountingWriter {
@@ -296,6 +314,7 @@ fn round11_malformed_cancel_preserves_interleaved_budget() {
             reached_tx: Some(six_hundred_tx),
         };
         let res = proxy.run(client_r, &mut client_out, up_in_w, up_out_r);
+        ended_tx.send(()).unwrap();
         client.join().unwrap();
         upstream.join().unwrap();
         assert!(
@@ -324,6 +343,7 @@ fn round11_valid_cancel_reason_and_meta_cancels_and_forwards() {
     let (mut client_w, client_r) = mem_pipe();
     let (up_in_w, mut up_in_r) = mem_pipe();
     let (mut up_out_w, up_out_r) = mem_pipe();
+    let (answered_tx, answered_rx) = mpsc::sync_channel(1);
     let (ping_tx, ping_rx) = mpsc::sync_channel(1);
     let valid_cancel = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":"user abort","_meta":{"traceId":"abc"}}}"#;
     let upstream = thread::spawn(move || {
@@ -348,15 +368,23 @@ fn round11_valid_cancel_reason_and_meta_cancels_and_forwards() {
         ping_rx.recv().unwrap();
         writeln!(client_w, "{valid_cancel}").unwrap();
         writeln!(client_w, r#"{{"jsonrpc":"2.0","id":2,"method":"ping"}}"#).unwrap();
+        // The input ends only after the client has its answer.
+        answered_rx.recv_timeout(HANG).unwrap();
     });
-    let mut client_out = Vec::new();
+    let mut client_out = LineCountingWriter {
+        buf: Vec::new(),
+        lines: 0,
+        threshold: 1,
+        reached_tx: Some(answered_tx),
+    };
     proxy
         .run(client_r, &mut client_out, up_in_w, up_out_r)
         .expect("valid cancel must succeed");
     client.join().unwrap();
     let lines = upstream.join().unwrap();
     assert_eq!(lines[1], valid_cancel);
-    let resp: Value = serde_json::from_str(String::from_utf8(client_out).unwrap().trim()).unwrap();
+    let resp: Value =
+        serde_json::from_str(String::from_utf8(client_out.buf).unwrap().trim()).unwrap();
     assert_eq!(resp["id"], json!(2));
 }
 
@@ -511,15 +539,10 @@ fn run_tools_list_once(
         up_in_r.read_line(&mut req).unwrap();
         writeln!(up_out_w, "{resp_owned}").unwrap();
     });
-    let mut client_out = Vec::new();
-    let res = proxy.run(
-        BufReader::new(Cursor::new(client_in.as_bytes().to_vec())),
-        &mut client_out,
-        up_in_w,
-        up_out_r,
-    );
+    let (client_held, mut client_out) = held_client::held(client_in, 1);
+    let res = proxy.run(client_held, &mut client_out, up_in_w, up_out_r);
     upstream.join().unwrap();
-    (res, String::from_utf8(client_out).unwrap())
+    (res, String::from_utf8(client_out.into_bytes()).unwrap())
 }
 
 #[test]
@@ -725,22 +748,16 @@ fn round11_wire_refusal_oversized_upstream_and_invalid_utf8_frames() {
         );
         writeln!(up_out_w, "{big}").unwrap();
     });
-    let mut client_out = Vec::new();
-    let res = proxy.run(
-        BufReader::new(Cursor::new(
-            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n".to_vec(),
-        )),
-        &mut client_out,
-        up_in_w,
-        up_out_r,
-    );
+    let ping = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
+    let (client_held, mut client_out) = held_client::held(ping, 1);
+    let res = proxy.run(client_held, &mut client_out, up_in_w, up_out_r);
     upstream.join().unwrap();
     assert!(matches!(
         res,
         Err(ProxyError::UpstreamFrameTooLarge { max_bytes: 64 })
     ));
     let err_resp: Value =
-        serde_json::from_str(String::from_utf8(client_out).unwrap().trim()).unwrap();
+        serde_json::from_str(String::from_utf8(client_out.into_bytes()).unwrap().trim()).unwrap();
     assert_eq!(err_resp["id"], json!(1));
     assert_eq!(err_resp["error"]["code"], json!(-32603));
 
@@ -762,19 +779,14 @@ fn round11_wire_refusal_oversized_upstream_and_invalid_utf8_frames() {
     });
     let mut client_bytes = b"\xff\xfe\n".to_vec();
     client_bytes.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
-    let mut client_out2 = Vec::new();
-    let res2 = proxy2.run(
-        BufReader::new(Cursor::new(client_bytes)),
-        &mut client_out2,
-        up_in_w2,
-        up_out_r2,
-    );
+    let (client_held2, mut client_out2) = held_client::held(client_bytes, 2);
+    let res2 = proxy2.run(client_held2, &mut client_out2, up_in_w2, up_out_r2);
     upstream2.join().unwrap();
     assert!(matches!(
         res2,
         Err(ProxyError::UpstreamProtocol(ref msg)) if msg.contains("non-UTF-8")
     ));
-    let lines: Vec<Value> = String::from_utf8(client_out2)
+    let lines: Vec<Value> = String::from_utf8(client_out2.into_bytes())
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -983,17 +995,13 @@ fn round11_tools_list_and_call_use_precompiled_static_decimal_and_timestamp_fact
         )
         .unwrap();
     });
-    let mut client_out = Vec::new();
+    let (client_held, mut client_out) = held_client::held(call, 1);
     proxy
-        .run(
-            BufReader::new(Cursor::new(call.as_bytes().to_vec())),
-            &mut client_out,
-            up_in_w,
-            up_out_r,
-        )
+        .run(client_held, &mut client_out, up_in_w, up_out_r)
         .expect("cheap_quote call must succeed");
     upstream.join().unwrap();
-    let resp: Value = serde_json::from_str(String::from_utf8(client_out).unwrap().trim()).unwrap();
+    let resp: Value =
+        serde_json::from_str(String::from_utf8(client_out.into_bytes()).unwrap().trim()).unwrap();
     assert_eq!(
         resp,
         json!({"jsonrpc":"2.0","id":2,"result":{"quoted":true}})
@@ -1021,16 +1029,12 @@ fn run_echo_ok_upstream(
         }
         forwarded
     });
-    let mut client_out = Vec::new();
+    let expected = client_script.lines().count();
+    let (client_held, mut client_out) = held_client::held(client_script, expected);
     proxy
-        .run(
-            BufReader::new(Cursor::new(client_script.into_bytes())),
-            &mut client_out,
-            up_in_w,
-            up_out_r,
-        )
+        .run(client_held, &mut client_out, up_in_w, up_out_r)
         .expect("session must stay healthy across malformed _meta denials");
-    (client_out, upstream.join().unwrap())
+    (client_out.into_bytes(), upstream.join().unwrap())
 }
 
 #[expect(

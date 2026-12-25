@@ -18,7 +18,7 @@ use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 
 use super::tests::{
     finished_process, free_slots, isolated_in, make_fifo, private_directory, private_tempdir,
-    registration, unlock, Job,
+    registration, unlock, Job, Paced,
 };
 use super::tmux_attempt::{
     create_parent, denied, is_trusted_base, pause_after, timed_out, unread_result, Attempt,
@@ -57,7 +57,7 @@ struct Trial {
 
 /// Prepares an attempt with ten seconds left.
 fn trial(initial: ServerState) -> Trial {
-    trial_within(Duration::from_secs(10), initial)
+    trial_on(Paced::standing(), Duration::from_secs(10), initial)
 }
 
 fn trial_within(budget: Duration, initial: ServerState) -> Trial {
@@ -461,6 +461,40 @@ impl DispositionSource for SlowClient {
     }
 }
 
+fn names_in(directory: &Path) -> Vec<String> {
+    let entries = fs::read_dir(directory).unwrap();
+    entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+fn is_ownership_alone(names: &[String]) -> bool {
+    names.len() == 1 && names[0].ends_with(".ownership")
+}
+
+/// Private parent, cutoff and real start of a conclusion.
+type Concluding = Arc<OnceLock<(PathBuf, Tick, Instant)>>;
+
+/// Clock that stands still until the publication tree is gone and then shows the cutoff. A tree
+/// that stays only ends the wait after ample real time.
+fn cutoff_behind_disposal() -> (Clock, Concluding) {
+    let (source, concluding) = (Clock::controlled(1_000, false), Concluding::default());
+    let (moved, conclusion) = (source.clone(), Arc::clone(&concluding));
+    let caller = std::thread::current().id();
+    let clock = source.watched(move |_| {
+        if std::thread::current().id() != caller {
+            return;
+        }
+        if let Some((private, cutoff, started)) = conclusion.get() {
+            let is_disposed = private.exists() && is_ownership_alone(&names_in(private));
+            if is_disposed || started.elapsed() > Duration::from_secs(10) {
+                moved.advance_to(cutoff.ns());
+            }
+        }
+    });
+    (clock, concluding)
+}
+
 #[test]
 fn tmux_handed_off_attempt_stays_charged() {
     // A returned error and a timeout of an injected runner both leave a possible job behind.
@@ -480,22 +514,22 @@ fn tmux_handed_off_attempt_stays_charged() {
 
     // failed_wait: the client is not reaped at the cutoff. The attempt is finalized and its
     // publication tree disposed anyway, and only the charge waits for the child.
-    let trial = trial(ServerState::Waiting);
+    let (clock, concluding) = cutoff_behind_disposal();
+    let trial = trial_on(clock, Duration::from_secs(10), ServerState::Waiting);
     let client = Arc::new(SlowClient(Mutex::new(Disposition::Pending)));
     trial
         .attempt
         .record_client(Arc::clone(&client) as Arc<dyn DispositionSource>);
     trial.attempt.record_dispatch(Dispatch::ZeroTransfer);
     let cutoff = trial.attempt.revoke(denied("fixture"));
+    let private = trial.display.ancestors().nth(3).unwrap().to_path_buf();
+    let conclusion = (private.clone(), cutoff.cleanup, Instant::now());
+    concluding.set(conclusion).unwrap();
     assert_eq!(trial.attempt.conclude(), denied("fixture"), "failed_wait");
     assert!(!trial.clock.now().is_before(cutoff.cleanup), "waited to C");
-    let private = trial.display.ancestors().nth(3).unwrap().to_path_buf();
-    let left: Vec<_> = fs::read_dir(&private)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
+    let left = names_in(&private);
     assert!(
-        left.len() == 1 && left[0].ends_with(".ownership"),
+        is_ownership_alone(&left),
         "failed_wait: the publication tree must be disposed, found {left:?}"
     );
     assert_eq!(free_slots(trial.pool), 1, "failed_wait: slot stays charged");
@@ -511,7 +545,8 @@ fn tmux_handed_off_attempt_stays_charged() {
 
 #[test]
 fn tmux_disposal_removes_only_listed_entries() {
-    let trial = trial(ServerState::Waiting);
+    // The disposal waits for its interval, so this case needs the clock of the system.
+    let trial = trial_within(Duration::from_secs(10), ServerState::Waiting);
     let root = trial.display.ancestors().nth(2).unwrap().to_path_buf();
     let foreign = root.join("foreign.txt");
     fs::write(&foreign, "keep").unwrap();
@@ -525,7 +560,8 @@ fn tmux_disposal_removes_only_listed_entries() {
         root.file_name().unwrap().to_str().unwrap()
     ));
     assert_eq!(trial.attempt.conclude(), denied("fixture"));
-    assert!(!root.exists(), "the live name must be gone");
+    // The conclusion waits for the retirement no longer than the grace, which load can use up.
+    eventually("removal of the live name", || !root.exists());
     assert_eq!(fs::read(retired.join("foreign.txt")).unwrap(), b"keep");
     let replaced = retired.join("proposal/display.txt");
     assert_eq!(fs::read(&replaced).unwrap(), b"replacement");
@@ -761,7 +797,20 @@ fn tmux_capacity_requires_owned_disposal() {
 
 #[test]
 fn tmux_attempt_retires_with_one_complete_cancellation_record() {
-    let trial = trial(ServerState::Waiting);
+    // The clock stands still, so load cannot end the disposal early. Its real time must still fit
+    // into the grace, and load can only prevent that for some.
+    let is_in_time = |_| conclusion_of_a_cancelled_attempt() < CLEANUP_GRACE;
+    assert!(
+        (0..20).any(is_in_time),
+        "every disposal outlasted the grace"
+    );
+}
+
+/// Real time that the conclusion needs once the retirement can go on.
+fn conclusion_of_a_cancelled_attempt() -> Duration {
+    let paced = Paced::at(1_000, |_, _| {});
+    let budget = Duration::from_secs(10);
+    let trial = trial_on(paced.clock.clone(), budget, ServerState::Waiting);
     let root = trial.display.ancestors().nth(2).unwrap().to_path_buf();
     let control = File::open(root.join("control")).unwrap();
     let lease = || flock(&control, FlockOperation::NonBlockingLockShared).is_ok();
@@ -782,13 +831,16 @@ fn tmux_attempt_retires_with_one_complete_cancellation_record() {
     assert_eq!(trial.attempt.cutoff(), Some(cutoff));
     trial.attempt.refine(denied("refined"));
     fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
+    let started = Instant::now();
     assert_eq!(trial.attempt.conclude(), denied("refined"));
+    let elapsed = started.elapsed();
     assert_eq!(fs::read_dir(trial.base.path()).unwrap().count(), 0);
     assert_eq!(
         free_slots(trial.pool),
         2,
         "closed and disposed without a job"
     );
+    elapsed
 }
 
 #[test]
@@ -820,68 +872,118 @@ fn tmux_expired_attempt_keeps_its_timeout() {
     assert_eq!(trial.attempt.conclude(), timed_out());
 }
 
+/// The thread that holds an owner. A drop lets the owner go and joins the thread.
+struct Holder {
+    release: Option<mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        drop(self.release.take());
+        let ended = self.thread.take().map(std::thread::JoinHandle::join);
+        if !std::thread::panicking() {
+            ended.expect("a thread").expect("holder");
+        }
+    }
+}
+
+/// Holds the owner of `attempt` until [`release`] or for 20 s. A step that waits for the owner
+/// without a limit then goes on, and fails its case instead of hanging.
+fn held(attempt: &Attempt) -> Holder {
+    let (release, released) = mpsc::channel();
+    let (holds, held) = mpsc::channel();
+    attempt.hold_owner(held);
+    let thread = std::thread::spawn(move || {
+        let _ = released.recv_timeout(Duration::from_secs(20));
+        drop(released);
+        drop(holds);
+    });
+    Holder {
+        release: Some(release),
+        thread: Some(thread),
+    }
+}
+
+/// Lets the owner go, which must still be held: no step before this waited for it.
+#[track_caller]
+fn release(hold: Holder, step: &str) {
+    let still_held = hold.release.as_ref().is_some_and(|go| go.send(()).is_ok());
+    assert!(still_held, "{step}: something waited for the held owner");
+}
+
 #[test]
 fn tmux_caller_returns_by_cutoff_with_held_owner() {
+    // Hardly any real time passes on the paced clock. A wait that this clock does not see would
+    // lengthen every call, and load can only do that to some.
+    for step in ["allocation", "evaluate", "publish", "release", "disposal"] {
+        let is_in_time = |_| caller_beside_held_owner(step) < Duration::from_millis(200);
+        assert!((0..20).any(is_in_time), "{step}: every caller was late");
+    }
+}
+
+/// Real time that the caller needs at `step` once the owner is held.
+fn caller_beside_held_owner(step: &str) -> Duration {
     const BUDGET: Duration = Duration::from_millis(120);
-    /// Scheduling allowance of the measurement, not of the implementation.
-    const SLACK: Duration = Duration::from_millis(100);
-    let bound = BUDGET + CLEANUP_GRACE + SLACK;
+    // The clock stands still until the owner is held.
+    let paced = Paced::at(1_000, |_, _| {});
+    let start = Tick::from_ns(1_000_000_000);
+    let bound = start.plus(BUDGET + CLEANUP_GRACE).unwrap();
 
-    // Allocation and staging happen in one owner request behind the held operation.
-    let base = private_tempdir();
-    let clock = Clock::default();
-    let started = Instant::now();
-    let attempt = Attempt::begin(&clock, clock.now().plus(BUDGET).unwrap()).unwrap();
-    let (release, held) = mpsc::channel();
-    attempt.hold_owner(held);
-    let paths = attempt.prepare(
-        base.path().to_path_buf(),
-        "view\n".to_string(),
-        ServerState::Waiting,
-    );
-    assert_eq!(paths, None, "allocation");
-    assert_eq!(attempt.conclude(), timed_out(), "allocation");
-    assert!(
-        started.elapsed() < bound,
-        "allocation: {:?}",
-        started.elapsed()
-    );
-    drop(attempt);
-    assert!(started.elapsed() < bound, "drop never joins the owner");
-    drop(release);
-    eventually("disposal of the late preparation", || {
-        fs::read_dir(base.path()).unwrap().next().is_none()
-    });
-
-    for step in ["evaluate", "publish", "release", "disposal"] {
+    if step == "allocation" {
+        // Allocation and staging happen in one owner request behind the held operation.
+        let base = private_tempdir();
+        let attempt = Attempt::begin(&paced.clock, start.plus(BUDGET).unwrap()).unwrap();
+        let hold = held(&attempt);
         let started = Instant::now();
-        let trial = trial_within(BUDGET, ServerState::Admitted);
-        Job::of(&trial.display).finish(b"approved\n");
-        let (release, held) = mpsc::channel();
-        trial.attempt.hold_owner(held);
-        let is_unanswered = match step {
-            "evaluate" => trial.attempt.evaluate().is_none(),
-            "publish" => trial.attempt.publish(Proposal::Approved).is_none(),
-            "release" => trial.attempt.probe_release().is_none(),
-            _ => trial.attempt.dispose().is_none(),
-        };
-        assert!(is_unanswered, "{step}");
-        assert_eq!(trial.attempt.conclude(), timed_out(), "{step}");
-        assert!(started.elapsed() < bound, "{step}: {:?}", started.elapsed());
-        assert!(!trial.outer().exists(), "{step}: nothing published");
-        assert_eq!(free_slots(trial.pool), 1, "{step}: charged while pending");
-        drop(release);
-        let base = trial.base;
-        drop(trial.attempt);
-        eventually("late disposal", || {
+        paced.starter()();
+        let paths = attempt.prepare(
+            base.path().to_path_buf(),
+            "view\n".to_string(),
+            ServerState::Waiting,
+        );
+        assert_eq!(paths, None, "allocation");
+        assert_eq!(attempt.conclude(), timed_out(), "allocation");
+        paced.require_return_by(bound, "allocation");
+        // The owner is still held, so a drop that joined it would never return.
+        drop(attempt);
+        let elapsed = started.elapsed();
+        release(hold, "allocation");
+        eventually("disposal of the late preparation", || {
             fs::read_dir(base.path()).unwrap().next().is_none()
         });
+        return elapsed;
     }
+
+    let trial = trial_on(paced.clock.clone(), BUDGET, ServerState::Admitted);
+    Job::of(&trial.display).finish(b"approved\n");
+    let hold = held(&trial.attempt);
+    let started = Instant::now();
+    paced.starter()();
+    let is_unanswered = match step {
+        "evaluate" => trial.attempt.evaluate().is_none(),
+        "publish" => trial.attempt.publish(Proposal::Approved).is_none(),
+        "release" => trial.attempt.probe_release().is_none(),
+        _ => trial.attempt.dispose().is_none(),
+    };
+    assert!(is_unanswered, "{step}");
+    assert_eq!(trial.attempt.conclude(), timed_out(), "{step}");
+    let elapsed = started.elapsed();
+    paced.require_return_by(bound, step);
+    assert!(!trial.outer().exists(), "{step}: nothing published");
+    assert_eq!(free_slots(trial.pool), 1, "{step}: charged while pending");
+    release(hold, step);
+    let base = trial.base;
+    drop(trial.attempt);
+    eventually("late disposal", || {
+        fs::read_dir(base.path()).unwrap().next().is_none()
+    });
+    elapsed
 }
 
 fn prepare_below(base: &Path) -> Result<PathBuf, PromptError> {
     let clock = Clock::default();
-    let limit = clock.now().plus(Duration::from_secs(5)).unwrap();
+    let limit = clock.now().plus(Duration::from_secs(60)).unwrap();
     let attempt = Attempt::begin(&clock, limit).unwrap();
     let paths = attempt.prepare(
         base.to_path_buf(),

@@ -641,7 +641,17 @@ impl<R: BoundedCommandRunner, D: DisplayDetector> AutoPrompt<R, D> {
         view: &WysiwysPromptView,
         timeout: Duration,
     ) -> Result<ApprovalOutcome, PromptError> {
-        let clock = Clock::default();
+        self.run_on(Clock::default(), view, timeout)
+    }
+
+    /// One prompt whose detection, discovery and popup share a single deadline on `clock`.
+    #[cfg(unix)]
+    fn run_on(
+        &self,
+        clock: Clock,
+        view: &WysiwysPromptView,
+        timeout: Duration,
+    ) -> Result<ApprovalOutcome, PromptError> {
         let limit = deadline_after(&clock, timeout)?;
         if self.detector.has_desktop_display() {
             return run_desktop_prompt(&self.runner, self.desktop_backend, view, timeout);
@@ -701,7 +711,7 @@ mod ownership_tests;
 mod terminal_tests;
 #[cfg(all(test, unix))]
 #[path = "tmux_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 #[cfg(all(test, unix))]
 #[path = "tty_exchange_ending_tests.rs"]
 mod tty_exchange_ending_tests;

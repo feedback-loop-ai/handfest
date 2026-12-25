@@ -119,6 +119,10 @@ pub(crate) fn reconcile<F: FnOnce()>(
     visit: &mut dyn FnMut(RecordedDecision),
     after_receipts: F,
 ) -> Result<Reconciled, LedgerError> {
+    #[cfg(test)]
+    if let Some(watch) = crate::read_gate::watched::current() {
+        watch.reading();
+    }
     let layout = verify_schema_integrity(conn)?;
     layout.require_readable(path)?;
     let stated = load_stated_boundary(conn, layout)?;

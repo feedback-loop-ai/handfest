@@ -1,6 +1,8 @@
 //! Capture by `handfest-http` (HF-212), over the HF-108 case table. All keys are synthetic.
 #![cfg(unix)]
 
+#[path = "support/server.rs"]
+mod server;
 #[expect(
     dead_code,
     reason = "the table also serves surfaces that take a verified chain"
@@ -11,23 +13,21 @@ mod trust_cases;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
-use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
-use std::sync::Arc;
-use std::thread;
+use std::process::{Command, Output, Stdio};
 
 use handfest_http::{
-    read_http_request, read_http_response, write_http_response_wire, HttpResponse,
-    DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_HEADER_BYTES,
+    read_http_response, write_http_response_wire, HttpResponse, DEFAULT_MAX_BODY_BYTES,
+    DEFAULT_MAX_HEADER_BYTES,
 };
 use handfest_ledger::{AuditSnapshot, SqliteLedger};
 use handfest_pep::{
     replay_ledger, AcceptedTrust, DirectoryRecords, EntryCause, ReplayResult, MAX_RECORD_FACTS,
 };
 use serde_json::{json, Map, Value};
+use server::{launch, Launch, Server, Upstream, HANG};
 use trust_cases::{case, run, Case, Files, ALTERED, TOOLS};
 
 const CREDENTIAL: &str = "CANARY-credential";
@@ -55,34 +55,9 @@ fn content(ledger: &Path) -> (Vec<String>, AuditSnapshot) {
     )
 }
 
-/// Upstream server that answers 200 to everything until the test process ends.
-struct Upstream {
-    address: SocketAddr,
-    requests: Arc<AtomicUsize>,
-}
-
-impl Upstream {
-    fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let requests = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&requests);
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let (headers, body) = (DEFAULT_MAX_HEADER_BYTES, DEFAULT_MAX_BODY_BYTES);
-                read_http_request(&mut BufReader::new(&stream), headers, body).unwrap();
-                counted.fetch_add(1, Ordering::SeqCst);
-                let answer = write_http_response_wire(&HttpResponse::json(200, "{}"));
-                stream.write_all(&answer).unwrap();
-            }
-        });
-        Self { address, requests }
-    }
-
-    fn requests(&self) -> usize {
-        self.requests.load(Ordering::SeqCst)
-    }
+/// Upstream server that answers 200 to everything.
+fn start_upstream() -> Upstream {
+    Upstream::start(|_| write_http_response_wire(&HttpResponse::json(200, "{}")))
 }
 
 /// Policy map with a read route for each name of the table, and one whose body holds the `labels`.
@@ -116,7 +91,7 @@ fn policy_map(files: &Files, upstream: &Upstream, labels: usize) -> PathBuf {
         routes.push(posted);
     }
     let map = json!({
-        "upstream_base_url": format!("http://{}", upstream.address),
+        "upstream_base_url": format!("http://{}", upstream.address()),
         "upstream_auth": { "bearer": { "source": { "file": { "path": secret } } } },
         "routes": routes,
     });
@@ -126,29 +101,9 @@ fn policy_map(files: &Files, upstream: &Upstream, labels: usize) -> PathBuf {
 }
 
 /// A running proxy, stopped when dropped.
-struct Server {
-    child: Child,
+struct Proxy {
+    server: Server,
     address: SocketAddr,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// A free address that no other call here returns. Its port lies below those that systems give
-/// to outgoing connections, so that no attempt to connect can meet itself.
-fn free_address() -> SocketAddr {
-    static NEXT: AtomicU16 = AtomicU16::new(0);
-    let first = 10_000 + u16::try_from(std::process::id() % 10_000).unwrap();
-    loop {
-        let port = first + NEXT.fetch_add(1, Ordering::SeqCst);
-        if let Ok(probe) = TcpListener::bind(("127.0.0.1", port)) {
-            return probe.local_addr().unwrap();
-        }
-    }
 }
 
 fn command(case: &Case, files: &Files, map: &Path, capture: Option<&Path>) -> Command {
@@ -162,22 +117,22 @@ fn command(case: &Case, files: &Files, map: &Path, capture: Option<&Path>) -> Co
     command
 }
 
-impl Server {
+impl Proxy {
     /// Starts the binary and returns once it listens. If it ends instead, that is a failure.
     fn start(case: &Case, files: &Files, map: &Path, capture: Option<&Path>) -> Self {
-        let address = free_address();
         let mut command = command(case, files, map, capture);
-        let child = command.arg(format!("--bind={address}")).spawn().unwrap();
-        let mut server = Self { child, address };
-        while TcpStream::connect(address).is_err() {
-            assert_eq!(server.child.try_wait().unwrap(), None, "{}", case.name);
-            thread::yield_now();
+        match launch(&mut command, HANG, |_| ()) {
+            Launch::Listening { server, address } => Self { server, address },
+            Launch::Exited(output) => panic!("{}: {output:?}", case.name),
+            Launch::Expired { stderr } => {
+                panic!("{}: {}", case.name, String::from_utf8_lossy(&stderr))
+            }
         }
-        server
     }
 
     fn request(&self, method: &str, case: &Case, body: &str) -> HttpResponse {
         let mut stream = TcpStream::connect(self.address).unwrap();
+        stream.set_read_timeout(Some(HANG)).unwrap();
         let (tool, id) = (case.tool, &case.request.resource_id);
         let length = body.len();
         let typed = if body.is_empty() {
@@ -197,36 +152,20 @@ impl Server {
     }
 
     /// Waits until the program ends by itself, which one that still answers would not do.
-    fn ended(mut self) -> Output {
+    fn ended(self) -> Output {
         let answer = TcpStream::connect(self.address).and_then(|mut stream| {
+            stream.set_read_timeout(Some(HANG))?;
             stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
             let mut answer = Vec::new();
             stream.read_to_end(&mut answer)?;
             Ok(answer)
         });
         assert!(answer.is_err() || answer.is_ok_and(|bytes| bytes.is_empty()));
-        let status = self.child.wait().unwrap();
-        self.output(status)
+        self.server.ended()
     }
 
-    fn stopped(mut self) -> Output {
-        assert_eq!(self.child.try_wait().unwrap(), None, "it still serves");
-        self.child.kill().unwrap();
-        let status = self.child.wait().unwrap();
-        self.output(status)
-    }
-
-    fn output(&mut self, status: std::process::ExitStatus) -> Output {
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let mut out = self.child.stdout.take().unwrap();
-        out.read_to_end(&mut stdout).unwrap();
-        let mut err = self.child.stderr.take().unwrap();
-        err.read_to_end(&mut stderr).unwrap();
-        Output {
-            status,
-            stdout,
-            stderr,
-        }
+    fn stopped(self) -> Output {
+        self.server.stopped()
     }
 }
 
@@ -268,22 +207,22 @@ fn receipt_hashes(files: &Files) -> Vec<String> {
 
 #[test]
 fn hf212_http_decides_alike_with_capture_and_each_record_replays() {
-    let upstream = Upstream::start();
+    let upstream = start_upstream();
     let mut plain: BTreeMap<&str, Files> = BTreeMap::new();
     run(&ALTERED, |case, files| {
         let off = plain.entry(case.name).or_insert_with(|| case.files());
         let records = records_dir(files);
-        let before = upstream.requests();
+        let before = upstream.count();
         let mut answers = Vec::new();
         for (files, capture) in [(&*off, None), (files, Some(&*records))] {
             let map = policy_map(files, &upstream, 0);
-            let server = Server::start(case, files, &map, capture);
+            let server = Proxy::start(case, files, &map, capture);
             answers.push(server.get(case));
             assert_eq!(server.stopped().stderr, b"", "{}", case.name);
         }
         assert_eq!(answers[0], answers[1], "{}", case.name);
         let reason = reason(&answers[0]);
-        let sent = upstream.requests() - before;
+        let sent = upstream.count() - before;
         assert_eq!(sent, 2 * usize::from(reason.is_none()), "{}", case.name);
         assert_eq!(content(&files.ledger), content(&off.ledger));
         assert!(!off.dir.path().join("records").exists());
@@ -305,12 +244,12 @@ fn hf212_http_decides_alike_with_capture_and_each_record_replays() {
 
 #[test]
 fn hf212_http_ends_when_the_record_of_a_permit_cannot_be_written() {
-    let upstream = Upstream::start();
+    let upstream = start_upstream();
     let case = case("permit_one");
     let files = case.files();
     let records = records_dir(&files);
     let map = policy_map(&files, &upstream, 0);
-    let server = Server::start(&case, &files, &map, Some(&records));
+    let server = Proxy::start(&case, &files, &map, Some(&records));
     assert_eq!(server.get(&case).status, 200);
     let moved = files.dir.path().join("moved");
     fs::rename(&records, &moved).unwrap();
@@ -327,19 +266,19 @@ fn hf212_http_ends_when_the_record_of_a_permit_cannot_be_written() {
     assert_eq!(output.status.code(), Some(1));
     let line: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(line["error"], "startup_failed");
-    assert_eq!(upstream.requests(), 1, "the permit was not forwarded");
+    assert_eq!(upstream.count(), 1, "the permit was not forwarded");
     let replayed = causes(&case, &files, &moved);
     assert_eq!(replayed, [EntryCause::Reproduced, EntryCause::NoRecord]);
 }
 
 #[test]
 fn hf212_http_serves_on_after_a_denial_without_a_record() {
-    let upstream = Upstream::start();
+    let upstream = start_upstream();
     let case = case("other_owner");
     let files = case.files();
     let records = records_dir(&files);
     let map = policy_map(&files, &upstream, 0);
-    let server = Server::start(&case, &files, &map, Some(&records));
+    let server = Proxy::start(&case, &files, &map, Some(&records));
     fs::remove_dir(&records).unwrap();
     for _ in 0..2 {
         assert_eq!(reason(&server.get(&case)), case.reason());
@@ -359,18 +298,18 @@ fn hf212_http_serves_on_after_a_denial_without_a_record() {
     });
     assert_eq!(lines.len(), 2);
     assert_eq!(lines, expected.collect::<Vec<_>>());
-    assert_eq!(upstream.requests(), 0);
+    assert_eq!(upstream.count(), 0);
 }
 
 #[test]
 fn hf212_http_serves_on_after_a_permit_that_is_too_large_to_record() {
-    let upstream = Upstream::start();
+    let upstream = start_upstream();
     let case = case("permit_one");
     let files = case.files();
     let records = records_dir(&files);
     let labels = MAX_RECORD_FACTS + 1;
     let map = policy_map(&files, &upstream, labels);
-    let server = Server::start(&case, &files, &map, Some(&records));
+    let server = Proxy::start(&case, &files, &map, Some(&records));
     let posted: Map<String, Value> = (0..labels)
         .map(|at| (format!("label{at}"), json!("CANARY-fact")))
         .collect();
@@ -385,19 +324,19 @@ fn hf212_http_serves_on_after_a_permit_that_is_too_large_to_record() {
         )
     );
     assert!(!answer.to_string().contains("CANARY"));
-    assert_eq!(upstream.requests(), 0);
+    assert_eq!(upstream.count(), 0);
 
     assert_eq!(server.get(&case).status, 200, "the proxy still serves");
     let stderr = server.stopped().stderr;
     assert!(!String::from_utf8_lossy(&stderr).contains("CANARY"));
-    assert_eq!(upstream.requests(), 1);
+    assert_eq!(upstream.count(), 1);
     let expected = [EntryCause::NoRecord, EntryCause::Reproduced];
     assert_eq!(causes(&case, &files, &records), expected);
 }
 
 #[test]
 fn hf212_http_refuses_a_directory_before_the_ledger_exists() {
-    let upstream = Upstream::start();
+    let upstream = start_upstream();
     let case = case("permit_one");
     let files = case.files();
     let map = policy_map(&files, &upstream, 0);

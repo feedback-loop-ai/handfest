@@ -5,6 +5,13 @@ use std::process::{Command, Output};
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use program::write_program;
+
+#[cfg(unix)]
+#[path = "../../handfest-approver/tests/support/program.rs"]
+mod program;
+
 fn handfest_bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_handfest"))
 }
@@ -1467,7 +1474,6 @@ fn install_fake_ssh_keygen(
     pem: &str,
 ) -> String {
     use handfest_anchors::SSHSIG_NAMESPACE;
-    use std::os::unix::fs::PermissionsExt;
 
     let payload_path = dir.join("expected.payload");
     let pem_path = dir.join("expected.sig");
@@ -1495,8 +1501,7 @@ fn install_fake_ssh_keygen(
         payload = sh_quote(&payload_path),
         pem = sh_quote(&pem_path),
     );
-    fs::write(&fake_bin, script).unwrap();
-    fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&fake_bin, &script);
 
     format!(
         "{}:{}",

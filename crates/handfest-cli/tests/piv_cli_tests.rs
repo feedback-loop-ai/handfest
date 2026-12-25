@@ -11,6 +11,13 @@ use handfest_core::cnl::{parse_mandate, try_render_canonical};
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use program::write_program;
+
+#[cfg(unix)]
+#[path = "../../handfest-approver/tests/support/program.rs"]
+mod program;
+
 const VALID_FROM: &str = "2026-11-24T17:00:00Z";
 const VALID_UNTIL: &str = "2026-11-25T17:00:00Z";
 
@@ -135,8 +142,6 @@ impl PivCliFixture {
     }
 
     fn install_fake_pkcs11_tool(&self, exit_code: i32) {
-        use std::os::unix::fs::PermissionsExt;
-
         let script_path = self.bin_dir.join("pkcs11-tool");
         let script = format!(
             "#!/bin/sh\n\
@@ -162,8 +167,7 @@ impl PivCliFixture {
             expected_payload = self.payload_file.display(),
             sig_source = self.sig_file.display(),
         );
-        fs::write(&script_path, script).unwrap();
-        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&script_path, &script);
     }
 
     fn run_with_path(&self, args: &[&str], pin_env: Option<&str>) -> Output {

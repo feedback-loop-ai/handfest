@@ -357,6 +357,8 @@ impl<'a> Submission<'a> {
                 .map_err(|_| Stop::Expired)?
                 .map_err(Stop::failed)?;
             self.admitted = true;
+            #[cfg(test)]
+            seams::ADMITTED.set(true);
         }
         Ok(())
     }
@@ -457,7 +459,7 @@ fn evidence_limit(cleanup: Tick) -> Tick {
 /// Test seams of the calling thread at the send, the final wait and the collected evidence.
 #[cfg(test)]
 pub(crate) mod seams {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::io;
     use std::os::fd::OwnedFd;
     use std::process::ExitStatus;
@@ -474,6 +476,8 @@ pub(crate) mod seams {
     thread_local! {
         pub(crate) static SENDER: RefCell<Option<SendStep>> = const { RefCell::new(None) };
         pub(crate) static WAITER: RefCell<Option<WaitStep>> = const { RefCell::new(None) };
+        /// Whether the submission has seen its admission.
+        pub(crate) static ADMITTED: Cell<bool> = const { Cell::new(false) };
         /// Runs before each round of observations after the first failure.
         pub(crate) static ROUND: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
         /// When production observed the wait, the end of stdout and the end of stderr.

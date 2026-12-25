@@ -1,9 +1,10 @@
 //! Disposable `ots` stub for the witnessed CLI tests: no real client and no calendar.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-
+use program::write_program;
 use tempfile::TempDir;
+
+#[path = "../../../handfest-approver/tests/support/program.rs"]
+mod program;
 
 /// Writes the stub and returns its directory with a `PATH` that finds it first.
 pub(crate) fn install_fake_ots_path() -> (TempDir, String) {
@@ -64,8 +65,7 @@ fi
 echo "unknown subcommand $cmd" >&2
 exit 2
 "#;
-    fs::write(&fake_ots, script).unwrap();
-    fs::set_permissions(&fake_ots, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&fake_ots, script);
     let orig_path = std::env::var("PATH").unwrap_or_default();
     let test_path = format!("{}:{orig_path}", bin_dir.path().display());
     (bin_dir, test_path)
