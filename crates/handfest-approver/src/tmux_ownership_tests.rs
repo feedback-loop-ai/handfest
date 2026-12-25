@@ -275,7 +275,7 @@ fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
                 "display read" => request_beside_held_display(),
                 _ => request_beside_held_streams(step),
             };
-            elapsed < Duration::from_millis(200)
+            elapsed < Duration::from_millis(100)
         };
         assert!((0..20).any(is_in_time), "{step}: every request was late");
     }

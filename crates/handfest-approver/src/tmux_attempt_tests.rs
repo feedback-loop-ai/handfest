@@ -917,7 +917,7 @@ fn tmux_caller_returns_by_cutoff_with_held_owner() {
     // Hardly any real time passes on the paced clock. A wait that this clock does not see would
     // lengthen every call, and load can only do that to some.
     for step in ["allocation", "evaluate", "publish", "release", "disposal"] {
-        let is_in_time = |_| caller_beside_held_owner(step) < Duration::from_millis(200);
+        let is_in_time = |_| caller_beside_held_owner(step) < Duration::from_millis(100);
         assert!((0..20).any(is_in_time), "{step}: every caller was late");
     }
 }
