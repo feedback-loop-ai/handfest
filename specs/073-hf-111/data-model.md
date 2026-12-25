@@ -15,7 +15,7 @@ One for each item of a run, written to `results.json` in an output directory out
 | `command` | the argv as run, with the environment the driver sets for it |
 | `outcome` | `passed`, `failed` or `not run`; no other value |
 | `reason` | required for `not run` (the missing tool, target or database) and for `failed` |
-| `notes` | stand-ins, findings met and the file system of `TMPDIR` for suite items |
+| `notes` | stand-ins, findings met, the file system of `TMPDIR` for suite items and the advisory database revision for advisory items |
 | `log` | file in the output directory |
 
 Each item runs once. The run also records the umask, tool versions, the digests of `Cargo.lock` and `deny.toml`, and whether it was complete or a selection.
@@ -23,6 +23,10 @@ Each item runs once. The run also records the umask, tool versions, the digests 
 ### Observation tables
 
 `scripts/release-observations.json` holds 23 core rows and 16 release rows: identifier, ruling or run, original severity, concern, check (test names, item id, or `read` with the paths to read) and, for renamed tests, both names. Identifiers and severities are copied from the brief and the register and are not edited. A row is `open` at its original severity unless every check of it passed at the stated revision. A check that covers part of a concern leaves it open.
+
+### Left-over statement
+
+One row in the record for each statement that an earlier delivery record or specification left for the refresh of the product brief or the review packet: source file, statement, answer (`corrected` or `kept`) and, for `kept`, the reason. No other answer value. A source that names no statement is listed with none.
 
 ### Finding and verdict
 

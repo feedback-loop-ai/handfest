@@ -1,6 +1,6 @@
 # Research: 073-hf-111
 
-Read at the planning base `b70e4a03`, in the design phase. The sandbox of this phase has no Rust toolchain, so nothing that needs Cargo, rustdoc or Cargo Deny was run here.
+Read at the planning base `b70e4a03`, in the design phase, and rechecked at `56c8071c` after the second clarify pass, which changed only the change directory. The sandbox of this phase has no Rust toolchain, so nothing that needs Cargo, rustdoc or Cargo Deny was run here.
 
 ## Decision
 
@@ -27,11 +27,20 @@ Read at the planning base `b70e4a03`, in the design phase. The sandbox of this p
 - All eleven `scripts/check-hf2*-documents.py` exit 0.
 - `python3 scripts/check-review-packet.py` here reports `passed=2 failed=1 not_verified=12`. The failure is `reviewed-files`; the rest lack Cargo. Seven digests differ: anchors `lib.rs`, core `lib.rs`, `gate.rs`, `gate/evaluation.rs`, `gate_errors.rs`, `Cargo.toml` and `Cargo.lock`. The approved `deny.toml` change adds an eighth.
 - All 23 test names of the core observation table exist under the same names in `crates/handfest-core/tests`.
+- A search of the doc comments of the approver, CLI and ledger sources for raw `<...>` tags outside code spans finds three lines: CLI `main.rs` 67, `check.rs` 48 and `replay.rs` 32, all of them also command help. This is a text search, not rustdoc. `handfest-exec/src/main.rs` 39 has the same tag; its binary shares its library's name, so `cargo doc` is read not to document it, and the HF-205 record names only three failing crates.
+
+### Sources of statements left for the refresh
+
+Found by searching for `release rehearsal`, `HF-111` and `refresh`. It may not be complete.
+
+- `specs/`: 065-hf-103 (plan, "Stale sentences"), 072-hf-110, 075-hf-202, 076-hf-203, 077-hf-204, 078-hf-205, 079-hf-206, 080-hf-207, 081-hf-208, 082-hf-209, 083-hf-210, 084-hf-211, 085-hf-212, 126-hf-903, 127-hf-904, 134-hf-911.
+- `docs/reference/`, the delivery records of: decision replay, embedded facts, exact draft, grant selection, list gate, mail conformance, operation, resource gate, run broker, test determinism, wait gate, windowed limits.
 
 ### Not run, to be established by the implementation
 
 - The rustdoc warnings. The file list in the plan comes from reading doc comments, from the [HF-205 record](../../docs/reference/grant-selection-delivery.md) (approver, CLI and ledger fail "on the same links and tags") and from the [HF-204 record](../../docs/reference/list-gate-delivery.md) (ledger fails on the `WitnessProof` link).
-- The exact `skip` and `[advisories]` syntax of Cargo Deny 0.20.2.
+- The exact `skip` and `[advisories]` syntax of Cargo Deny 0.20.2, and the command that fetches only its advisory database.
+- Whether the `rust_version` of the `cargo-deny` 0.20.2 crate is at most 1.98.0.
 - Whether the SHA-256 of the `cargo-deny` 0.20.2 crate can be read here from the local Cargo cache or the index.
 - Whether the packaging suite has a further umask or git dependence after the two found ones.
 
@@ -74,6 +83,14 @@ The advisory database stays current at each run on purpose.
 ### Shape of the matrix
 
 One driver with a table of items and one module for the checks that need more than one command. A shell script was the simpler choice, but it cannot keep three outcomes, records and the refusal of a dirty tree readable within the size limits. Channel results are read from named `PASS` lines of the packaging suite, not from a second set of manifest validators.
+
+### Proving that the help is unchanged
+
+`compare-cli-help.py` compares two sets of built programs, so the proof is against the planning base itself and nothing about the help is frozen for later work. A tracked copy of the expected help was the alternative: one build instead of two, but every later help change would have to update it, and a copy made after the edit proves nothing. Commands typed by hand were the simpler choice, but they miss a subcommand and compare only what was remembered.
+
+### Showing that the matrix fails on a real defect
+
+SC-001 asks for the real checks. The matrix test commits a defect in a disposable clone and runs the command there with `--only`, so two cheap items (`fmt`, `documents`) show the path from a real check to exit 1. Breaking every item was the alternative and repeats each check's own tests.
 
 ### Doc comments that are also help text
 

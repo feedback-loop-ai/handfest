@@ -18,6 +18,7 @@
         "scripts/release-checks.py",
         "scripts/release-observations.json",
         "scripts/test-release-matrix.py",
+        "scripts/compare-cli-help.py",
         "scripts/test-release-workflow.py",
         "scripts/check-release-documents.py",
         "scripts/test-release-documents.py",

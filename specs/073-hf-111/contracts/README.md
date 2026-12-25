@@ -12,7 +12,7 @@
 | 1 | At least one item failed |
 | 2 | Refused before any item: uncommitted or untracked files, an unknown item or a bad argument |
 
-It runs committed content in a fresh clone with its own build directory and a disposable `HOME`. `CARGO_HOME` and `RUSTUP_HOME` are inherited, Cargo is offline and the git configuration is empty. Each `--tmpdir` repeats the two workspace suites with `TMPDIR` there and names its file system. It never retries.
+An advisory result names the revision of the advisory database. It runs committed content in a fresh clone with its own build directory and a disposable `HOME`. `CARGO_HOME` and `RUSTUP_HOME` are inherited, Cargo is offline and the git configuration is empty. Each `--tmpdir` repeats the two workspace suites with `TMPDIR` there and names its file system. It never retries.
 
 ### Signing key job
 
@@ -38,7 +38,17 @@ Exit 0 writes the archive. It exits non-zero and leaves no output file when a me
 
 CI job `dependencies` runs `cargo-deny --locked --all-features check licenses bans sources advisories`. It fails on a licence or source outside the policy, a second duplicate version, any advisory other than `RUSTSEC-2026-0620` (unmaintained and unsound included) and a lockfile that would have to change. A yanked version is a warning.
 
-`bash scripts/install-cargo-deny.sh <root>` installs the pinned tool under `<root>`. It exits non-zero before extracting anything when the download fails or the digest differs.
+`bash scripts/install-cargo-deny.sh <root> [url]` installs the pinned tool under `<root>`, run from the checkout root. The URL defaults to the crates.io download of the pinned version; CI gives none. It exits non-zero before extracting anything when the download fails or the digest differs.
+
+### Help comparison
+
+`python3 scripts/compare-cli-help.py --base DIR --head DIR`, each directory holding the five binaries.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Same command tree and the same `--help` bytes and exit status everywhere. It prints the number of commands compared |
+| 1 | A difference. It names each command |
+| 2 | A binary is missing or cannot run, a `--help` fails on both sides, or the `handfest` binary lists no subcommand |
 
 ### Document checks
 
