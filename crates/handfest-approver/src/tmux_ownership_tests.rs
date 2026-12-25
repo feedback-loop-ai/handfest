@@ -971,15 +971,17 @@ fn popup_shared_buffer_in_use_leaves_the_terminal_untouched() {
         // that does not wait for the buffer is seen although it is slow.
         let paced = Paced::at(START_MS, |_, _| {});
         let is_held = paced.starter();
+        let (starting, starter) = mpsc::channel();
         let ready = streams(terminal.duplicate(), terminal.duplicate());
         let access = StreamAccess {
             reserved: slot.acquire().unwrap(),
             adapter: Arc::new(SystemDescriptors),
             open: Box::new(move || {
-                std::thread::spawn(move || {
+                let start = std::thread::spawn(move || {
                     std::thread::sleep(BUDGET + CLEANUP_GRACE);
                     is_held();
                 });
+                starting.send(start).unwrap();
                 ready()
             }),
             policy: HostPolicy {
@@ -999,6 +1001,7 @@ fn popup_shared_buffer_in_use_leaves_the_terminal_untouched() {
         assert_eq!(terminal.settings(), before);
         drop(release);
         host.join().unwrap();
+        starter.recv().unwrap().join().unwrap();
         let deadline = Instant::now() + LIMIT;
         while slot.acquire().is_err() {
             assert!(Instant::now() < deadline, "never released");

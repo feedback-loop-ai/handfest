@@ -35,6 +35,9 @@ use super::tmux_reservation::ServerPool;
 use super::tmux_submission::seams::{SendStep, ADMITTED, ROUND, SENDER, STAMPS, WAITER};
 use crate::prompt::{ApprovalOutcome, PromptError};
 
+#[path = "tmux_admission_tests.rs"]
+mod admission_tests;
+
 /// Progress files that every new fixture starts without.
 const STAGES: [&str; 8] = [
     "process",

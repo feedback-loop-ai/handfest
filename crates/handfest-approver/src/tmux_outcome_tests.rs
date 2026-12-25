@@ -971,18 +971,21 @@ fn tmux_approval_needs_the_finished_record_at_its_release() {
 
 /// Resolves a finished approval whose deadline passes at the caller sample `due` behind the
 /// disposal. Also returns how many samples saw the expired clock before the result was final. After
-/// 20 s of real time the deadline passes whatever the caller does, so no run hangs.
+/// 20 s of real time the deadline passes, also when the disposal never ends, so no run hangs.
 fn approve_with_late_samples(due: usize) -> (Verdict, usize) {
     let clock = Clock::controlled(1_000, false);
     let limit = 1_000_000_000 + u64::try_from(AMPLE.as_nanos()).unwrap();
     let (storage, late) = (Arc::new(OnceLock::<PathBuf>::new()), Arc::default());
     let (watched_storage, expired) = (Arc::clone(&storage), Arc::<AtomicUsize>::clone(&late));
     let (is_disposed, taken) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let gave_up = Arc::new(AtomicBool::new(false));
+    let giving_up = Arc::clone(&gave_up);
     let (source, caller) = (clock.clone(), std::thread::current().id());
     let is_empty =
         |path: &PathBuf| fs::read_dir(path).is_ok_and(|mut names| names.next().is_none());
     let started = Instant::now();
     let watched = clock.watched(move |_| {
+        let is_stuck = started.elapsed() > Duration::from_secs(20);
         if std::thread::current().id() != caller {
             // The owner stamps its finished disposal only when the caller already waits for it.
             if watched_storage.get().is_some_and(is_empty)
@@ -992,13 +995,16 @@ fn approve_with_late_samples(due: usize) -> (Verdict, usize) {
                     std::thread::sleep(Duration::from_micros(100));
                 }
             }
-        } else if is_disposed.load(Ordering::SeqCst) {
+        } else if is_stuck || is_disposed.load(Ordering::SeqCst) {
+            if !is_disposed.load(Ordering::SeqCst) {
+                giving_up.store(true, Ordering::SeqCst);
+            }
             let sample = taken.fetch_add(1, Ordering::SeqCst);
             if sample == 0 {
                 // Time for the reply of the owner.
                 std::thread::sleep(Duration::from_millis(5));
             }
-            if sample >= due || started.elapsed() > Duration::from_secs(20) {
+            if is_stuck || sample >= due {
                 let past = u64::try_from(expired.fetch_add(1, Ordering::SeqCst)).unwrap();
                 source.advance_to(limit + past * 5_000_000);
             }
@@ -1009,6 +1015,7 @@ fn approve_with_late_samples(due: usize) -> (Verdict, usize) {
     job.finish(b"approved\n");
     storage.set(base.path().to_path_buf()).unwrap();
     let outcome = resolve(&attempt, output(""));
+    assert!(!gave_up.load(Ordering::SeqCst), "the disposal never ended");
     let late = late.load(Ordering::SeqCst);
     (outcome, late)
 }

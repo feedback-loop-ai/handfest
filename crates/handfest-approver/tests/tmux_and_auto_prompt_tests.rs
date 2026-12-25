@@ -184,6 +184,7 @@ type RecordedCall = (String, Vec<String>);
 struct ScriptedRunner {
     calls: Arc<Mutex<Vec<RecordedCall>>>,
     steps: Arc<Mutex<VecDeque<RunnerHook>>>,
+    limits: Arc<Mutex<Vec<Duration>>>,
 }
 
 impl ScriptedRunner {
@@ -191,6 +192,7 @@ impl ScriptedRunner {
         Self {
             calls: Arc::new(Mutex::new(Vec::new())),
             steps: Arc::new(Mutex::new(steps.into())),
+            limits: Arc::default(),
         }
     }
 
@@ -227,6 +229,7 @@ impl BoundedCommandRunner for ScriptedRunner {
         args: &[&str],
         timeout: Duration,
     ) -> BoundedCommandOutcome {
+        self.limits.lock().unwrap().push(timeout);
         if timeout.is_zero() {
             return BoundedCommandOutcome::TimedOut;
         }
@@ -416,6 +419,67 @@ fn tmux_prompt_with_a_zero_timeout_runs_no_command() {
         })
     );
     assert_eq!(runner.calls(), [], "nothing ran");
+}
+
+/// One approval through the public call of `prompt`, whose steps `runner` holds. Neither command may
+/// get more than `request`. The case process ends long before the rest of the hour could expire.
+fn require_request_as_limit(
+    mut prompt: impl ApprovalPrompt,
+    runner: &ScriptedRunner,
+    view: &WysiwysPromptView,
+    request: Duration,
+) {
+    let outcome = prompt.prompt_with_timeout(view, request);
+    assert_eq!(outcome, Ok(ApprovalOutcome::Approved));
+    let calls = runner.calls();
+    let forwarded = calls[1].1.last().unwrap().parse().unwrap();
+    let mut given = runner.limits.lock().unwrap().clone();
+    assert_eq!(given.len(), 2, "the client selection and the popup");
+    given.push(Duration::from_millis(forwarded));
+    for limit in given {
+        assert!(limit <= request, "{limit:?} is more than the request");
+        assert!(limit > request / 2, "{limit:?} is not from the request");
+    }
+}
+
+/// A slow machine only lowers what is left of a request, so one quick prompt among the twenty shows
+/// a limit that is a little longer than the request.
+#[test]
+fn public_prompts_give_no_command_more_time_than_the_request() {
+    let test = "public_prompts_give_no_command_more_time_than_the_request";
+    let request = Duration::from_secs(3_600);
+    let view = sample_view(&Ed25519Keypair::from_secret_bytes([0x46; 32]));
+    let scripted = || {
+        ScriptedRunner::new(vec![
+            list_clients_step("0\t0\t100\t/dev/pts/1\n"),
+            popup_step_write_result(
+                "/dev/pts/1",
+                view.format_display(),
+                JobFiles::Managed(b"approved\n"),
+                Ok(()),
+                None,
+            ),
+        ])
+    };
+    isolated(test, "tmux", || {
+        for _ in 0..20 {
+            let runner = scripted();
+            let prompt = TmuxPrompt::new(runner.clone()).with_popup_bin(approver_bin());
+            require_request_as_limit(prompt, &runner, &view, request);
+        }
+    });
+    isolated(test, "auto", || {
+        let detector = ToggleDisplayDetector {
+            has_display: Cell::new(false),
+        };
+        for _ in 0..20 {
+            let runner = scripted();
+            let prompt =
+                AutoPrompt::with_backend(runner.clone(), &detector, DesktopBackend::Zenity)
+                    .with_popup_bin(approver_bin());
+            require_request_as_limit(prompt, &runner, &view, request);
+        }
+    });
 }
 
 #[test]

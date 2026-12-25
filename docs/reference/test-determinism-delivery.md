@@ -181,7 +181,7 @@ Three traced runs of the old approver library showed only `SIGCHLD` and `SIGPIPE
 
 ## Changed and moved tests
 
-At the join there are 2,776 test functions on `main` and 2,797 here, and [the landing review](#landing-review) added six. None is ignored in either. `--test-threads=1` stands in the same four places. One test was renamed, seven moved under their names, and 21 are new, 14 of them controls of the HTTP helper that run in each program that includes it.
+At the join there are 2,776 test functions on `main` and 2,797 here, and [the landing review](#landing-review) added eight. None is ignored in either. `--test-threads=1` stands in the same four places. One test was renamed, seven moved under their names, and 21 are new, 14 of them controls of the HTTP helper that run in each program that includes it.
 
 | Test | Was in | Is in |
 | --- | --- | --- |
@@ -425,11 +425,25 @@ An eighth review found no fault in the product. Besides the first repair of the 
 
 | Item | Cause | Repair | Schedule | Fault that the check finds |
 | --- | --- | --- | --- | --- |
-| `tmux_approval_needs_time_behind_its_disposal` (S-29) | Its last case gave the owner about 25 ms for its reply, then the deadline passed | The deadline stays away until the result is there. After 20 s it passes, so a run that hangs still ends | 60 ms before each reply: failed 3 of 3 for the review, passes now | An approval that is given although the time is over |
+| `tmux_approval_needs_time_behind_its_disposal` (S-29) | Its last case gave the owner about 25 ms for its reply, then the deadline passed | The deadline stays away until the result is there. After 20 s it passes, so a run that hangs still ends ([the ninth review](#ninth-review) corrected this for a disposal that never ends) | 60 ms before each reply: failed 3 of 3 for the review, passes now | An approval that is given although the time is over |
 | `tmux_expiry_preserves_timeout_through_failed_cli_completion` (S-30) | The clock moved to the deadline once the client was gone, although the caller might not have taken it over | The fixture waits until the caller has asked for the status of its client | 300 ms before the caller takes the client: failed 2 of 2 for the review, passes now | A failure of the client that replaces the expiry |
 | Tests of `tmux_command_tests` that end a popup through `finish_job` (S-31) | The fixture ended the client once the admission stood in the record. A caller that had not learned of it yet refused the client, as it must | The fixture waits until the caller has seen the admission. One `cfg(test)` note in `tmux_submission.rs` tells it | The random stalls: four tests failed in 7 of 97 runs before. After the repair 0 of 200 failed, also with stalls up to twice as often | An approval without a seen admission fails `tmux_success_needs_its_program_status_and_time` |
 
 The random stalls were given to the approver library alone.
+
+### Ninth review
+
+A ninth review found no fault in the product. It found two checks that earlier repairs had lost, and a test that could hang.
+
+| Item | Cause | Repair | Fault that the check finds |
+| --- | --- | --- | --- |
+| The time that the public prompt forwards | `tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent` and its two neighbours now give the inner caller a finished deadline. Nothing held the step from the request to that deadline, so a prompt that forwarded 100 ms more than the request passed | `public_prompts_give_no_command_more_time_than_the_request` is new. It makes 20 approvals through the public call of `TmuxPrompt` and 20 through that of `AutoPrompt`, with one hour each, which cannot expire. The selection, the popup and `--timeout-ms` may never get more than the request | 100 ms and 10 ms more than the request, in each of the two prompts |
+| The time until a caller learns of its admission (S-31) | The repaired fixture waits for the caller, so a caller that learned of it 100 ms late passed. On `main` six tests failed then | `tmux_caller_learns_of_its_admission_without_a_pause` is new. One of up to 20 callers on each route has to learn of it within 20 ms. The clock starts at the last look at the closed admission, so load only lengthens the time | 100 ms and 30 ms between the request and its answer |
+| `tmux_approval_needs_time_behind_its_disposal` (S-29) | The 20 s that end a hanging run were looked at only after the disposal. With a disposal that never ends the test hung, as on `main` | They are looked at in every sample, and a run that needed them fails | A disposal that stays pending until the attempt is revoked fails after 20 s |
+| `popup_shared_buffer_in_use_leaves_the_terminal_untouched` (S-04) | The thread that starts the clock was not joined | It is joined at the end | As before |
+| The spec | It did not name the checks in which one of up to 20 real calls has to be in time | FR-016 names them, with what they do not see | Nothing about the product or the tests changed |
+
+The approver library with the last three repairs ran 15 times, three copies at once beside 32 busy loops on 16 processors. No run failed.
 
 ## For the release rehearsal
 
