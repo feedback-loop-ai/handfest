@@ -198,6 +198,9 @@ jobs:
           tar -xzf "${NFPM_TMP}/${NFPM_TARBALL}" -C "$NFPM_TMP" nfpm
           chmod 0755 "${NFPM_TMP}/nfpm"
 
+          # The packages carry the time of the commit, so that a second build gives the same files.
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           export HANDFEST_PKG_VERSION="${TAG_NAME#v}"
           export HANDFEST_PKG_ARCH="${PKG_ARCH}"
           export HANDFEST_PKG_BIN_DIR="target/${TARGET}/release"

@@ -39,7 +39,7 @@ assert_cmd_fails_with() {
   if [[ "$rc" -eq 0 ]]; then
     fail "${desc}: command unexpectedly succeeded"
   fi
-  if ! printf '%s\n' "$out" | grep -qF -- "$expected"; then
+  if ! grep -qF -- "$expected" <<<"$out"; then
     fail "${desc}: expected stderr containing '${expected}', got: ${out}"
   fi
 }
@@ -577,8 +577,8 @@ PY_MUT_HB2
   if HB_MUT_ERR="$(validate_homebrew_manifest "$ORACLE_TMP/packaging/homebrew/handfest.rb" "1.2.3" "$SHA_MAC_ARM" "$SHA_MAC_X64" "$SHA_LIN_X64" "$SHA_LIN_ARM" 2>&1)"; then
     fail "Homebrew verifier accepted invalid formula mutation (${hb_mut_case})"
   fi
-  [[ "$hb_mut_case" != "empty-then-filled-arch" ]] || printf '%s\n' "$HB_MUT_ERR" | grep -qF "empty architecture block" || fail "missing empty arch diagnostic: $HB_MUT_ERR"
-  [[ "$hb_mut_case" != "filled-then-empty-arch" ]] || printf '%s\n' "$HB_MUT_ERR" | grep -qF "duplicate architecture block" || fail "missing duplicate arch diagnostic: $HB_MUT_ERR"
+  [[ "$hb_mut_case" != "empty-then-filled-arch" ]] || grep -qF "empty architecture block" <<<"$HB_MUT_ERR" || fail "missing empty arch diagnostic: $HB_MUT_ERR"
+  [[ "$hb_mut_case" != "filled-then-empty-arch" ]] || grep -qF "duplicate architecture block" <<<"$HB_MUT_ERR" || fail "missing duplicate arch diagnostic: $HB_MUT_ERR"
 done
 pass "bump-from-sums.sh binds exact digests to exact active platform blocks in handfest.rb, PKGBUILD, and flake.nix"
 SHA2_MAC_ARM="aaaa111111111111111111111111111111111111111111111111111111111111"
@@ -732,7 +732,7 @@ assert_bump_unmodified
 for mf in "$BUMP_ROOT/packaging/homebrew/handfest.rb" "$BUMP_ROOT/packaging/aur/PKGBUILD" "$BUMP_ROOT/flake.nix"; do
   [[ "$(file_mode_octal "$mf")" == "0600" ]] || fail "bump-from-sums.sh widened 0600 mode on rollback for $mf"
 done
-if find "$BUMP_ROOT" \( -name '*.tmp.*' -o -name '*.bak.*' \) | grep -q .; then
+if [[ -n "$(find "$BUMP_ROOT" \( -name '*.tmp.*' -o -name '*.bak.*' \))" ]]; then
   fail "bump-from-sums.sh left behind temp/backup files after mid-commit rollback"
 fi
 SYM_BUMP_DIR="$TMP_DIR/bump-symlink-test"
@@ -1579,7 +1579,7 @@ for ambient_ps in GIT_GLOB_PATHSPECS GIT_ICASE_PATHSPECS; do
       --title "handfest nochange ${ambient_ps}" \
       --token-env "DUMMY_TOKEN" 2>&1
   )"
-  printf '%s\n' "$NOCHANGE_OUT" | grep -qF "No changes to Formula/handfest.rb in feedback-loop-ai/homebrew-tap; skipping PR." \
+  grep -qF "No changes to Formula/handfest.rb in feedback-loop-ai/homebrew-tap; skipping PR." <<<"$NOCHANGE_OUT" \
     || fail "open-channel-pr.sh tracked no-change failed under ${ambient_ps}=1: ${NOCHANGE_OUT}"
 
   AMBIENT_BR="bump-ambient-${ambient_ps}"
@@ -1710,10 +1710,10 @@ for mode_spec in \
   LEAK_OUT="$(LEAK_MODE="$mode" HANDFEST_BIN="$LEAK_BIN" "$REPO_ROOT/scripts/bootstrap-bench.sh" 2>&1)"
   LEAK_RC=$?
   set -e
-  if [[ "$LEAK_RC" -eq 0 ]] || ! printf '%s\n' "$LEAK_OUT" | grep -qF "$expected_msg"; then
+  if [[ "$LEAK_RC" -eq 0 ]] || ! grep -qF "$expected_msg" <<<"$LEAK_OUT"; then
     fail "bootstrap-bench.sh mode=${mode} expected '${expected_msg}', got rc=${LEAK_RC}: ${LEAK_OUT}"
   fi
-  if printf '%s\n' "$LEAK_OUT" | grep -qiF "$LEAK_SECRET" || printf '%s\n' "$LEAK_OUT" | grep -qF "RAW_SENTINEL_TOKEN_DO_NOT_LEAK"; then
+  if grep -qiF "$LEAK_SECRET" <<<"$LEAK_OUT" || grep -qF "RAW_SENTINEL_TOKEN_DO_NOT_LEAK" <<<"$LEAK_OUT"; then
     fail "bootstrap-bench.sh mode=${mode} leaked raw profile value/secret in diagnostics: ${LEAK_OUT}"
   fi
 done

@@ -35,7 +35,7 @@ If `/var/tmp` is a memory file system on the host, give a directory on disk inst
 ## Expected results
 
 - The matrix prints one line for each item with revision, command and outcome, and counts of passed, failed and not run. A result that is not `passed` is recorded as seen.
-- `repro-packages` reports `passed`, or `not run` with each missing tool named. Its notes say whether the builds as the workflow runs `nfpm` were equal.
+- `repro-packages` reports `passed`, or `not run` with each missing tool named. Its notes say whether the builds without a source date were equal.
 - The workflow tests print the accepted and refused tags, show the notice and no repository without a key, a failed step with an unusable key, signed repositories with a synthetic key (the RPM metadata tool named as a stand-in where `createrepo_c` is absent) and two equal archive digests.
 - The help comparison exits 0. The document, retrospective and packet checks exit 0, and the packet runner ends with `failed=0`.
 - rustdoc ends without a warning. Cargo Deny passes licences, bans and sources.

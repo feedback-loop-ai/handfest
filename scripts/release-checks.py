@@ -386,7 +386,7 @@ def package_core(context):
 
 
 def package_anchors(context):
-    """Build anchors from its package with only the packaged core, as packaged and with the one missing document."""
+    """Build anchors from its package with only the packaged core, as packaged."""
     item = "package-anchors"
     place, notes, failed = package(context, item, "handfest-anchors", "handfest-anchors")
     if failed:
@@ -394,7 +394,7 @@ def package_anchors(context):
     core, crate = (next((place / "crates").glob(f"{name}-*")) for name in ("handfest-core", "handfest-anchors"))
     before = lock_entries(crate / "Cargo.lock")
     patch = ["--config", f'patch.crates-io.handfest-core.path="{core}"']
-    result = packaged_tests(context, item, place, crate, patch, [DOCUMENT], notes)
+    result = packaged_tests(context, item, place, crate, patch, [], notes)
     if lock_entries(crate / "Cargo.lock") != before:
         return Result("failed", "the patched build changed another lock entry", tuple(notes))
     return result

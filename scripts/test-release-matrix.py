@@ -293,7 +293,7 @@ class Packages(Temporary):
         self.assertEqual(result.outcome, "passed", result.reason)
         text = " ".join(result.notes)
         for form in ("deb", "rpm"):
-            self.assertIn(f"{form} as the workflow builds it: FINDING: two builds differ", text)
+            self.assertIn(f"{form} without a source date: two builds differ", text)
             self.assertIn(f"{form} index", text)
 
     def test_missing_tools_and_other_versions_are_not_run(self):

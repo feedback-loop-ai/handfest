@@ -21,7 +21,7 @@ The matrix item `repro-packages`. It needs `nfpm` at exactly the version of `pac
 | Part | Passes when |
 | --- | --- |
 | Builds with `SOURCE_DATE_EPOCH` at the commit time | the two `.deb` files are equal, and the two `.rpm` files are equal |
-| Builds as the workflow runs `nfpm`, without it | always; equal or different is noted for each format, and a difference is a finding of the record |
+| Builds without it | always; equal or different is noted for each format. The workflow sets the date |
 | Contents of each package | exactly the eight files of `nfpm.yaml`, owned by root; the five programs equal the built ones byte for byte at mode 0755; both licence files and the service example at 0644; architecture `amd64` or `x86_64`; a C library dependency of at least 2.39 |
 | Local unsigned indexes (`dpkg-scanpackages`; `createrepo_c` with gzip) | location, size, version, architecture and SHA-256 in the plain and compressed APT index and in the RPM primary metadata match the package, and `repomd.xml` checksums match both forms of that metadata |
 

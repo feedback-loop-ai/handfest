@@ -217,7 +217,7 @@ class Packager(Steps):
         self.served.mkdir()
         (self.repo / "dist").mkdir()
         tool = self.work / "nfpm"
-        tool.write_text(f'#!/usr/bin/env bash\ntouch "{self.work}/ran"\nprintf package > "${{@: -1}}"\n')
+        tool.write_text(f'#!/usr/bin/env bash\ntouch "{self.work}/ran"\nprintf %s "$SOURCE_DATE_EPOCH" > "${{@: -1}}"\n')
         with tarfile.open(self.served / self.archive, "w:gz") as archive:
             archive.add(tool, "nfpm")
         self.digest = sha256(self.served / self.archive)
@@ -246,6 +246,9 @@ class Packager(Steps):
         sums.write_text(f"{self.digest}  {self.archive}\n")
         run, ran = self.package()
         self.assertEqual((run.returncode, ran), (0, True), run.stdout)
+        time = self.call(["git", "log", "-1", "--format=%ct"]).stdout.strip()
+        packages = [path for path in (self.repo / "dist").iterdir() if path.suffix != ".sha256"]
+        self.assertEqual([path.read_text() for path in packages], [time] * 2)
         asked = (self.work / "asked").read_text().split()
         self.assertEqual({url.rsplit("/", 1)[1] for url in asked}, {self.archive})
 

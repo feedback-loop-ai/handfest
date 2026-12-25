@@ -178,7 +178,7 @@ def check_side(context, form, stage, work, version, notes):
     def twice(source_date):
         pair = []
         for count in ("first", "second"):
-            place = work / f"{form}-{'dated' if source_date else 'workflow'}-{count}"
+            place = work / f"{form}-{'dated' if source_date else 'undated'}-{count}"
             place.mkdir()
             pair.append(build(context, stage, form, place / f"handfest.{form}", source_date))
             notes.append(f"{form} {'with' if source_date else 'without'} source date, {count}: {sha256(pair[-1])}")
@@ -186,12 +186,12 @@ def check_side(context, form, stage, work, version, notes):
                 made.append(place / f"handfest.{form}")
         return pair[0] == pair[1]
 
-    def as_the_workflow():
-        notes.append(f"{form} as the workflow builds it: {'equal' if twice('') else 'FINDING: two builds differ'}")
+    def undated():
+        notes.append(f"{form} without a source date: {'equal' if twice('') else 'two builds differ'}")
 
     part(f"{form} equal with a source date",
          lambda: require(twice(epoch), "two builds with SOURCE_DATE_EPOCH differ"), passed, failed)
-    part(f"{form} built as the workflow does", as_the_workflow, passed, failed)
+    part(f"{form} built without a source date", undated, passed, failed)
     missing = missing_tools(context, SIDES[form])
     if made and not missing:
         place = work / f"{form}-index"

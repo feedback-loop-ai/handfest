@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Pure, no_std-capable Ricardian mandate AST, Controlled-English codec, lattice attenuation, and gate evaluator"
+# These tests read files of the repository that no package holds.
+exclude = ["tests/profiled_observation_tests.rs"]
 
 [dependencies]
 sha2.workspace = true

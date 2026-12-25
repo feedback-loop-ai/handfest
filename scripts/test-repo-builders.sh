@@ -139,7 +139,7 @@ for b_kind in apt rpm; do
   b_out="$(env PATH="$NO_PY_BIN" "$REPO_ROOT/packaging/${b_kind}/build-repo.sh" \
     "$b_flag" "$b_in" --out-dir "$NO_PY_OUT" --gpg-key DEADBEEF 2>&1)" || b_rc=$?
   [[ "$b_rc" -eq 2 ]] || fail "${b_kind} missing python3 expected exit 2, got rc=${b_rc}: ${b_out}"
-  printf '%s\n' "$b_out" | grep -qF "required tool not found in PATH: python3" \
+  grep -qF "required tool not found in PATH: python3" <<<"$b_out" \
     || fail "${b_kind} missing python3 missing diagnostic: ${b_out}"
 done
 [[ "$(cat "$NO_PY_OUT/precious.deb")" == "precious-no-py-deb" && "$(cat "$NO_PY_OUT/precious.rpm")" == "precious-no-py-rpm" ]] \
@@ -182,7 +182,7 @@ ln -s "$GUARD_DIR/nonexistent/${UTF8_LONG_SEG}/pkg.rpm" "$UTF8_PY_RPMS/utf8-py.r
   py_rc=0
   py_err="$(LC_ALL="C.UTF-8" symlink_chain_overlaps_out_dir "$UTF8_PY_OUT" "$GUARD_DIR/nonexistent/${UTF8_LONG_SEG}/pkg.rpm" 2>&1)" || py_rc=$?
   [[ "$py_rc" -eq 2 ]] || fail "Python walker expected exit 2 on nonexistent/<86-euro>/pkg.rpm, got rc=$py_rc: $py_err"
-  printf '%s\n' "$py_err" | grep -qF "ENAMETOOLONG" || fail "Python walker missing ENAMETOOLONG diagnostic: $py_err"
+  grep -qF "ENAMETOOLONG" <<<"$py_err" || fail "Python walker missing ENAMETOOLONG diagnostic: $py_err"
 )
 assert_cmd_fails_with "refusing destructive removal" "rpm UTF-8 258-byte ENAMETOOLONG under nonexistent parent" \
   env LC_ALL="C.UTF-8" LANG="C.UTF-8" PATH="$NO_RM_BIN:$PATH" "$REPO_ROOT/packaging/rpm/build-repo.sh" \
@@ -419,7 +419,7 @@ if [[ -n "$RAW_EN_LOCALE" ]]; then RAW_LOCALE="$RAW_EN_LOCALE"; fi
   dang_err=""; dang_rc=0
   dang_err="$(export_gpg_public_keyring "DEADBEEF" "$DANG_DIR/dst/not-yet-created.asc" "$DANG_DIR/out" 2>&1)" || dang_rc=$?
   [[ "$dang_rc" -ne 0 ]] || fail "export_gpg_public_keyring allowed dangling symlink target in --out-dir"
-  printf '%s\n' "$dang_err" | grep -qF "same file or directory" || fail "dangling symlink export missing diagnostic: $dang_err"
+  grep -qF "same file or directory" <<<"$dang_err" || fail "dangling symlink export missing diagnostic: $dang_err"
   [[ ! -e "$DANG_DIR/dst/not-yet-created.asc" ]] || fail "dangling symlink export created --keyring-out target"
   rc=0; _keyring_samefile_py_core "$DANG_DIR/dst/not-yet-created.asc" "$DANG_DIR/out-long" >/dev/null 2>&1 || rc=$?
   [[ "$rc" -eq 2 ]] || fail "overlong dangling symlink in --out-dir expected rc=2, got rc=$rc"
@@ -438,7 +438,7 @@ if [[ -n "$RAW_EN_LOCALE" ]]; then RAW_LOCALE="$RAW_EN_LOCALE"; fi
   ts_err=""; ts_rc=0
   ts_err="$(validate_safe_keyring_out_into _ts_kr "$DANG_DIR/ts/out/key.asc" "$DANG_DIR/ts/out/" "--rpm-dir" "$DANG_DIR/ts/rpms" 2>&1)" || ts_rc=$?
   [[ "$ts_rc" -ne 0 ]] || fail "validate_safe_keyring_out_into allowed overlap with trailing-slash --out-dir"
-  printf '%s\n' "$ts_err" | grep -qF "overlaps --out-dir" || fail "trailing-slash keyring overlap missing diagnostic: $ts_err"
+  grep -qF "overlaps --out-dir" <<<"$ts_err" || fail "trailing-slash keyring overlap missing diagnostic: $ts_err"
   # Raw non-UTF-8 byte \xff directory under en_US.utf8 (strict python3 -I stdout) -> zero UnicodeEncodeError + direct buffer write
   export LC_ALL="$RAW_LOCALE" LANG="$RAW_LOCALE"
   unset PYTHONIOENCODING
@@ -542,16 +542,16 @@ ln -s "$R13_DIR/dst/dangling-target.asc" "$R13_DIR/out/link-to-kr.asc"
     r13_err=""; r13_rc=0
     r13_err="$(validate_safe_keyring_out_into _r13_kr "$R13_DIR/out/key.asc" "out" "--rpm-dir" "$R13_DIR/rpms" 2>&1)" || r13_rc=$?
     [[ "$r13_rc" -ne 0 ]] || fail "validate_safe_keyring_out_into allowed overlap with relative out_dir"
-    printf '%s\n' "$r13_err" | grep -qF "overlaps --out-dir" || fail "relative out_dir overlap missing diagnostic: $r13_err"
+    grep -qF "overlaps --out-dir" <<<"$r13_err" || fail "relative out_dir overlap missing diagnostic: $r13_err"
   )
   r13_err=""; r13_rc=0
   r13_err="$(validate_safe_keyring_out_into _r13_kr "$R13_DIR/out/key.asc" "$R13_DIR//out" "--rpm-dir" "$R13_DIR/rpms" 2>&1)" || r13_rc=$?
   [[ "$r13_rc" -ne 0 ]] || fail "validate_safe_keyring_out_into allowed overlap with non-canonical // out_dir"
-  printf '%s\n' "$r13_err" | grep -qF "overlaps --out-dir" || fail "non-canonical // out_dir overlap missing diagnostic: $r13_err"
+  grep -qF "overlaps --out-dir" <<<"$r13_err" || fail "non-canonical // out_dir overlap missing diagnostic: $r13_err"
   r13_err=""; r13_rc=0
   r13_err="$(validate_safe_keyring_out_into _r13_kr "$R13_DIR/dst/dangling-target.asc" "$R13_DIR/out" "--rpm-dir" "$R13_DIR/rpms" 2>&1)" || r13_rc=$?
   [[ "$r13_rc" -ne 0 ]] || fail "validate_safe_keyring_out_into missed dangling symlink inside out_dir"
-  printf '%s\n' "$r13_err" | grep -qF "same file or directory" || fail "out_dir walk overlap missing samefile diagnostic: $r13_err"
+  grep -qF "same file or directory" <<<"$r13_err" || fail "out_dir walk overlap missing samefile diagnostic: $r13_err"
   # Adversarial #3: empty candidate -> exit 2; nonexistent symlinked candidate, identical nonexistent, & non-symlink descendant
   r13_rc=0; _keyring_samefile_overlaps_py "$R13_DIR/dst/new.asc" "" 2>/dev/null || r13_rc=$?
   [[ "$r13_rc" -eq 2 ]] || fail "_keyring_samefile_overlaps_py expected rc=2 on empty candidate, got rc=$r13_rc"
@@ -564,11 +564,11 @@ ln -s "$R13_DIR/dst/dangling-target.asc" "$R13_DIR/out/link-to-kr.asc"
   r13_err=""; r13_rc=0
   r13_err="$(export_gpg_public_keyring "DEADBEEF" "$R13_DIR/dst/new.asc" "$R13_DIR/out" "" 2>&1)" || r13_rc=$?
   [[ "$r13_rc" -ne 0 ]] || fail "export_gpg_public_keyring allowed empty candidate"
-  printf '%s\n' "$r13_err" | grep -qF "failed to inspect samefile overlap" || fail "empty candidate export missing diagnostic: $r13_err"
+  grep -qF "failed to inspect samefile overlap" <<<"$r13_err" || fail "empty candidate export missing diagnostic: $r13_err"
   r13_err=""; r13_rc=0
   r13_err="$(export_gpg_public_keyring "DEADBEEF" "$R13_DIR/dst/new.asc" "$R13_DIR/out" "$R13_DIR/sym-to-dst/new.asc" 2>&1)" || r13_rc=$?
   [[ "$r13_rc" -ne 0 ]] || fail "export_gpg_public_keyring allowed nonexistent symlinked candidate overlap"
-  printf '%s\n' "$r13_err" | grep -qF "same file or directory" || fail "nonexistent symlinked candidate export missing diagnostic: $r13_err"
+  grep -qF "same file or directory" <<<"$r13_err" || fail "nonexistent symlinked candidate export missing diagnostic: $r13_err"
   [[ ! -e "$R13_DIR/dst/new.asc" ]] || fail "export_gpg_public_keyring created target despite nonexistent symlinked candidate overlap"
 )
 
@@ -628,11 +628,11 @@ chmod 0755 "$R14_MOCK_BIN/gpg"
     r14_err=""; r14_rc=0
     r14_err="$(_keyring_samefile_overlaps_py "$R14_DIR/dst/new.asc" "out" 2>&1)" || r14_rc=$?
     [[ "$r14_rc" -eq 2 ]] || fail "_keyring_samefile_overlaps_py unset PWD expected rc=2, got rc=$r14_rc"
-    printf '%s\n' "$r14_err" | grep -qF "invalid base working directory" || fail "_keyring_samefile_overlaps_py unset PWD missing diagnostic: $r14_err"
+    grep -qF "invalid base working directory" <<<"$r14_err" || fail "_keyring_samefile_overlaps_py unset PWD missing diagnostic: $r14_err"
     r14_err=""; r14_rc=0
     r14_err="$(PATH="$R14_MOCK_BIN:$PATH" export_gpg_public_keyring "DEADBEEF" "$R14_DIR/dst/unset-pwd.asc" "out" 2>&1)" || r14_rc=$?
     [[ "$r14_rc" -ne 0 ]] || fail "export_gpg_public_keyring succeeded under unset PWD with relative out_dir"
-    printf '%s\n' "$r14_err" | grep -qF "failed to inspect samefile overlap" || fail "export_gpg_public_keyring unset PWD missing diagnostic: $r14_err"
+    grep -qF "failed to inspect samefile overlap" <<<"$r14_err" || fail "export_gpg_public_keyring unset PWD missing diagnostic: $r14_err"
     [[ ! -e "$R14_DIR/dst/unset-pwd.asc" ]] || fail "export_gpg_public_keyring created keyring under unset PWD"
   )
   (
@@ -641,18 +641,18 @@ chmod 0755 "$R14_MOCK_BIN/gpg"
     r14_err=""; r14_rc=0
     r14_err="$(_keyring_samefile_overlaps_py "$R14_DIR/dst/new.asc" "sub" 2>&1)" || r14_rc=$?
     [[ "$r14_rc" -eq 2 ]] || fail "_keyring_samefile_overlaps_py after cd -L swap expected rc=2, got rc=$r14_rc"
-    printf '%s\n' "$r14_err" | grep -qF "does not match current working directory" || fail "_keyring_samefile_overlaps_py cd -L swap missing diagnostic: $r14_err"
+    grep -qF "does not match current working directory" <<<"$r14_err" || fail "_keyring_samefile_overlaps_py cd -L swap missing diagnostic: $r14_err"
     r14_err=""; r14_rc=0
     r14_err="$(PATH="$R14_MOCK_BIN:$PATH" export_gpg_public_keyring "DEADBEEF" "$R14_DIR/dst/swap-pwd.asc" "sub" 2>&1)" || r14_rc=$?
     [[ "$r14_rc" -ne 0 ]] || fail "export_gpg_public_keyring succeeded after cd -L swap with relative out_dir"
-    printf '%s\n' "$r14_err" | grep -qF "failed to inspect samefile overlap" || fail "export_gpg_public_keyring cd -L swap missing diagnostic: $r14_err"
+    grep -qF "failed to inspect samefile overlap" <<<"$r14_err" || fail "export_gpg_public_keyring cd -L swap missing diagnostic: $r14_err"
     [[ ! -e "$R14_DIR/dst/swap-pwd.asc" ]] || fail "export_gpg_public_keyring created keyring after cd -L swap"
   )
   # Adversarial #3: explicit empty $3="" rejected in export_gpg_public_keyring; omitted $3 (2-arg form) still works
   r14_err=""; r14_rc=0
   r14_err="$(PATH="$R14_MOCK_BIN:$PATH" export_gpg_public_keyring "DEADBEEF" "$R14_DIR/dst/empty-arg3.asc" "" 2>&1)" || r14_rc=$?
   [[ "$r14_rc" -eq 1 ]] || fail "export_gpg_public_keyring explicit empty \$3 expected rc=1, got rc=$r14_rc"
-  printf '%s\n' "$r14_err" | grep -qF -- "--out-dir must not be empty" || fail "export_gpg_public_keyring explicit empty \$3 missing diagnostic: $r14_err"
+  grep -qF -- "--out-dir must not be empty" <<<"$r14_err" || fail "export_gpg_public_keyring explicit empty \$3 missing diagnostic: $r14_err"
   [[ ! -e "$R14_DIR/dst/empty-arg3.asc" ]] || fail "export_gpg_public_keyring created file despite explicit empty \$3"
   r14_rc=0; PATH="$R14_MOCK_BIN:$PATH" export_gpg_public_keyring "DEADBEEF" "$R14_DIR/dst/empty-arg3-4.asc" "" "$R14_DIR/rpms" 2>/dev/null || r14_rc=$?
   [[ "$r14_rc" -eq 1 ]] || fail "export_gpg_public_keyring 4-arg explicit empty \$3 expected rc=1, got rc=$r14_rc"
@@ -676,7 +676,7 @@ chmod 0755 "$R14_MOCK_BIN/gpg"
     r14_err=""; r14_rc=0
     r14_err="$(validate_non_symlink_out_dir_into _r14_w "sub" "$R14_DIR/cwd-b" 2>&1)" || r14_rc=$?
     [[ "$r14_rc" -eq 2 ]] || fail "validate_non_symlink_out_dir_into mismatched \$3 expected rc=2, got rc=$r14_rc"
-    printf '%s\n' "$r14_err" | grep -qF "does not match current working directory"       || fail "validate_non_symlink_out_dir_into mismatched \$3 missing diagnostic: $r14_err"
+    grep -qF "does not match current working directory" <<<"$r14_err"       || fail "validate_non_symlink_out_dir_into mismatched \$3 missing diagnostic: $r14_err"
   )
   # Correctness #2: nonexistent PWD + relative child in canonicalize_path_into -> exit 2 with base-directory stat diagnostic
   (
@@ -686,14 +686,14 @@ chmod 0755 "$R14_MOCK_BIN/gpg"
     r14_err=""; r14_rc=0
     r14_err="$(canonicalize_path_into _r14_c "child" 2>&1)" || r14_rc=$?
     [[ "$r14_rc" -eq 2 ]] || fail "canonicalize_path_into nonexistent PWD expected rc=2, got rc=$r14_rc"
-    printf '%s\n' "$r14_err" | grep -qF "cannot validate base working directory"       || fail "canonicalize_path_into nonexistent PWD missing stat diagnostic: $r14_err"
+    grep -qF "cannot validate base working directory" <<<"$r14_err"       || fail "canonicalize_path_into nonexistent PWD missing stat diagnostic: $r14_err"
   )
   # Correctness #3: validate_safe_keyring_out_into with disjoint keyring and missing/../apt out_dir -> exact exit 2
   [[ ! -e "$R14_DIR/missing" ]] || fail "precondition failed: $R14_DIR/missing exists"
   r14_err=""; r14_rc=0
   r14_err="$(validate_safe_keyring_out_into _r14_kr "$R14_DIR/dst/disjoint.asc" "$R14_DIR/missing/../apt" "--rpm-dir" "$R14_DIR/rpms" 2>&1)" || r14_rc=$?
   [[ "$r14_rc" -eq 2 ]] || fail "validate_safe_keyring_out_into missing/../apt out_dir expected rc=2, got rc=$r14_rc"
-  printf '%s\n' "$r14_err" | grep -qF "failed to canonicalize --out-dir"     || fail "validate_safe_keyring_out_into missing/../apt out_dir missing diagnostic: $r14_err"
+  grep -qF "failed to canonicalize --out-dir" <<<"$r14_err"     || fail "validate_safe_keyring_out_into missing/../apt out_dir missing diagnostic: $r14_err"
 )
 
 # Deep (>1,000-level) directory tree MUST NOT hit RecursionError (iterative os.scandir stack)
@@ -889,7 +889,7 @@ chmod 0755 "$FIN_GPG_FAIL_BIN/gpg"
   if gpg_fail_err="$(PATH="$FIN_GPG_FAIL_BIN:$PATH" export_gpg_public_keyring "DEADBEEF" "$FIN_GPG_FAIL_DST/keyring.asc" "$KR_FIN_DIR/out-valid" "$GUARD_DIR/rpms" 2>&1)"; then
     fail "export_gpg_public_keyring unexpectedly succeeded when gpg exited 1 with non-empty output"
   fi
-  printf '%s\n' "$gpg_fail_err" | grep -qF "failed to export public keyring" \
+  grep -qF "failed to export public keyring" <<<"$gpg_fail_err" \
     || fail "nonzero gpg export missing expected diagnostic: $gpg_fail_err"
 )
 [[ -f "$FIN_GPG_FAIL_MARKER" ]] \
@@ -942,7 +942,7 @@ grep -qF "<repomd/>" "$KR_ALIAS_DIR/out/repodata/repomd.xml" \
   if alias_err="$(PATH="$KR_FIN_BIN:$PATH" export_gpg_public_keyring "DEADBEEF" "$KR_ALIAS_DIR/out/repodata/new-key.asc" "$KR_ALIAS_DIR/out" "$GUARD_DIR/rpms" 2>&1)"; then
     fail "export_gpg_public_keyring allowed writing inside freshly-created --out-dir subdir"
   fi
-  printf '%s\n' "$alias_err" | grep -qF "same file or directory" \
+  grep -qF "same file or directory" <<<"$alias_err" \
     || fail "export_gpg_public_keyring post-build subdir alias missing samefile diagnostic: $alias_err"
 )
 [[ ! -e "$KR_ALIAS_DIR/out/repodata/new-key.asc" ]] \
@@ -973,7 +973,7 @@ chmod 0755 "$KR_PM_BIN/mkdir"
   if pm_err="$(PATH="$KR_PM_BIN:$PATH" export_gpg_public_keyring "DEADBEEF" "$KR_PM_DST/sub/keyring.asc" "$KR_PM_OUT" "$GUARD_DIR/rpms" 2>&1)"; then
     fail "post-mkdir overlap check failed to catch alias created during mkdir"
   fi
-  printf '%s\n' "$pm_err" | grep -qF "same file or directory" \
+  grep -qF "same file or directory" <<<"$pm_err" \
     || fail "post-mkdir overlap check missing samefile diagnostic: $pm_err"
 )
 [[ -f "$KR_PM_MARKER" ]] || fail "mocked mkdir never ran in post-mkdir alias test"
@@ -998,7 +998,7 @@ ln "$KR_DEL_DIR/-delete/__HANDFEST_FIND_OK__" "$KR_DEL_DIR/dst/overlap.asc"
   if del_err="$(PATH="$KR_FIN_BIN:$PATH" export_gpg_public_keyring "DEADBEEF" "$KR_DEL_DIR/dst/overlap.asc" "-delete" 2>&1)"; then
     fail "export_gpg_public_keyring missed hardlink overlap with -delete/__HANDFEST_FIND_OK__ under noglob"
   fi
-  printf '%s\n' "$del_err" | grep -qF "same file or directory" \
+  grep -qF "same file or directory" <<<"$del_err" \
     || fail "export_gpg_public_keyring -delete overlap missing samefile diagnostic: $del_err"
   set +f
   shopt -s failglob
@@ -1178,7 +1178,7 @@ CTRL
   gpg --batch --verify "$APT_TEST_DIR/out/dists/stable/InRelease" >/dev/null 2>&1 || fail "InRelease signature verification failed"
   [[ -s "$APT_TEST_DIR/keyring.asc" ]] || fail "exported APT keyring is empty"
   gpg --batch --show-keys --with-fingerprint "$APT_TEST_DIR/keyring.asc" > "$APT_TEST_DIR/keyring.fpr.txt"
-  tr -d " " < "$APT_TEST_DIR/keyring.fpr.txt" | grep -qF "$APT_FPR" || fail "gpg --show-keys --with-fingerprint did not contain expected fingerprint"
+  grep -qF "$APT_FPR" <<<"$(tr -d " " < "$APT_TEST_DIR/keyring.fpr.txt")" || fail "gpg --show-keys --with-fingerprint did not contain expected fingerprint"
 
   # Backslash in --out-dir MUST NOT cause GNU sha256sum/sha512sum to emit leading '\' in Release
   APT_BS_OUT="$APT_TEST_DIR/dir\\sub"
