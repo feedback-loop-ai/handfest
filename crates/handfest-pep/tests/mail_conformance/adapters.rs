@@ -220,6 +220,32 @@ fn an_optional_member_written_as_null_counts_as_left_out() {
 }
 
 #[test]
+fn a_limit_that_does_not_fit_is_refused_and_not_cut_down() {
+    let rest = |limit: &str| {
+        let body = format!(r#"{{"fields":["code"],"limit":{limit}}}"#);
+        Rest.parse(&post(&format!("{FOLDER}/list"), &body)).1
+    };
+    let mcp = |limit: &str| {
+        let place = r#""address":"pilot@example.org","folder":"inbox""#;
+        let members = format!(r#"{{{place},"fields":["code"],"limit":{limit}}}"#);
+        Mcp.parse(&call("mail_list", &members)).1
+    };
+    for (text, value) in [("0", 0), ("4294967295", u32::MAX)] {
+        for operation in [rest(text), mcp(text)] {
+            let Some(Operation::List { limit, .. }) = operation else {
+                panic!("{text} is a limit");
+            };
+            assert_eq!(limit, value);
+        }
+    }
+    // The second and the third are 0 and 1 in the lowest 32 bits.
+    for text in ["-1", "4294967296", "4294967297", "1.5", "1e2", "null"] {
+        assert_eq!(rest(text), None, "{text}");
+        assert_eq!(mcp(text), None, "{text}");
+    }
+}
+
+#[test]
 fn an_unknown_member_or_operation_is_refused_at_every_level_of_mcp() {
     let good = mcp_read("inbox", "some-message");
     let some_message = Some(read("inbox", "some-message"));

@@ -67,7 +67,7 @@ A request states its `session`, its `operation`, and optionally `name` and `tamp
 
 In the object, REST leaves out what its path already states, and MCP has every member.
 
-Two rules hold for every transport, and only the Rust tests of the adapters ask for them. The name of a part, of a field or of an operation is a JSON text: an object that holds the word, such as `{"code":null}`, is a `bad_request`. An optional member that is `null` counts as left out.
+Three rules hold for every transport, and only the Rust tests of the adapters ask for them. The name of a part, of a field or of an operation is a JSON text: an object that holds the word, such as `{"code":null}`, is a `bad_request`. An optional member that is `null` counts as left out. A `limit` that is no whole number from 0 to 4294967295 is a `bad_request`, and is not cut down to fit.
 
 ## Other actions
 
