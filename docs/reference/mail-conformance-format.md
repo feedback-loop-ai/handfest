@@ -32,7 +32,7 @@ A message states `id`, `folder` (in a world; one that arrives gets it from its s
 | `preview` | The first 32 characters of `body`. A character is one Unicode scalar value, and neither a byte nor a UTF-16 unit. The preview of an empty `body` is empty |
 | `ref` | `id`. A list alone has this field |
 
-The fact `message.from.domain` is everything that follows the first `@` in `sender`, unchanged, and empty where `sender` has no `@`, and `message.auth.dmarc` is `dmarc`.
+The fact `message.from.domain` is everything that follows the first `@` in `sender`, unchanged, and empty where `sender` has no `@`, and `message.auth.dmarc` is `dmarc`. A value that holds a control character, such as a line feed, is no value that the library accepts, and is refused as `ProfileFactValue` before any condition is looked at.
 
 A search term is compared byte for byte. A row matches if one of the asked `code`, `headers`, `body` and `preview` values contains it. A term never matches `ref`.
 

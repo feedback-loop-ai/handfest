@@ -226,8 +226,8 @@ fn is_refused_early(step: &Trace, reason: &str, body: &str) {
 fn accepted_spellings_decide_once_and_others_never() {
     for run in both("id.domain-case") {
         // Three spellings, each in a read and in a list. Then a wait and a subscription, which
-        // one message answers.
-        assert_eq!((run.steps.len(), run.steps[8].sent.len()), (9, 2));
+        // one message answers. The rest asks two of the spellings for headers.
+        assert_eq!((run.steps.len(), run.steps[8].sent.len()), (14, 2));
         for (number, step) in run.steps[..6].iter().enumerate() {
             let first = &run.steps[number % 2];
             let (receipt, code, _, charged) = told(&step.receipts[0]);

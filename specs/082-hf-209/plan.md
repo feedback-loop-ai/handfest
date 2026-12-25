@@ -145,8 +145,9 @@ After the review this story also adds one duty to the list gate's duties in the 
 
 * **Tests with every change.** `fmt`, `clippy` with `-D warnings` and `test`, default and all features.
 * **No unsafe code, no new dependency or crate, no lock file change, no `#[allow]`.** An `#[expect]` has a reason, as the shared test modules do.
-* **Ceilings.** The line budgets above are under 800 for each code file; functions, nesting, parameters and complexity keep `clippy.toml`. `cases.json` is one table and data; it is written with one step or record on a line and should stay under 2,000 lines.
+* **Ceilings.** The line budgets above are under 800 for each code file; functions, nesting, parameters and complexity keep `clippy.toml`. `cases.json` is one table and data; it is written with one step or record on a line and was planned with under 2,000 lines. The reviews raised it to about 3,300.
 * **Typed values.** Wire and table forms are parsed into structs with `deny_unknown_fields`; no `serde_json::Value` leaves a loader or an adapter.
+* **The format of the files.** `docs/reference/mail-conformance-format.md` was added by the reviews and is checked with the other pages.
 * **One home.** Identity, the code form and the reply set exist once. `client.rs` states each wire form a second time on purpose: it is the oracle, and sharing code with an adapter would let a wrong framing pass itself.
 * **Coverage.** 100% of lines and branch arms that this story adds, with written reasons for what is not reached. Expected: the argument handling of `main.rs` and a failed read of the system's random source.
 * **Deterministic.** No model, heuristic, real clock or random value in a run of the table. Randomness is used by `generate` alone.
