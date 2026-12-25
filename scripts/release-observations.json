@@ -1,0 +1,612 @@
+{
+ "wording": "The 16 release rows use the concern of their group in the release review register. The original texts are not in this repository, and none is inferred.",
+ "core": [
+  {
+   "ruling": "101",
+   "id": "A12",
+   "severity": "medium",
+   "concern": "Reject incompatible lower bounds and prefixes. Recognize the strict implied upper bound.",
+   "code": [
+    "lattice/domain.rs"
+   ],
+   "tests": [
+    "lattice_prefix_lower_contradictions_and_prefix_bound_implication",
+    "lattice_prefix_with_lower_bound_implies_shared_upper_prefix"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "A15",
+   "severity": "low",
+   "concern": "Preserve an exactly representable sum across mantissa limits and constrain timestamp round trips to four-digit years.",
+   "code": [
+    "ast/decimal.rs",
+    "ast/time.rs"
+   ],
+   "tests": [
+    "decimal_and_timestamp_boundary_round_trips"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "A3",
+   "severity": "high",
+   "concern": "Invalid fields and scales are refused before rendering. Valid mandates round-trip canonically.",
+   "code": [
+    "ast/mandate.rs",
+    "cnl.rs"
+   ],
+   "tests": [
+    "ast_rejects_injection_control_chars_and_invalid_invariants",
+    "canonical_round_trip_and_idempotence"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "A6",
+   "severity": "high",
+   "concern": "Reject negative prior sums before adding the request.",
+   "code": [
+    "gate.rs"
+   ],
+   "tests": [
+    "gate_rejects_negative_prior_quota_snapshot_sums"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "A9",
+   "severity": "medium",
+   "concern": "Check both actor kind and key at handoff and enforce the decision at runtime.",
+   "code": [
+    "lattice/mod.rs",
+    "gate.rs"
+   ],
+   "tests": [
+    "lattice_enforces_actor_kind_preservation_on_handoff",
+    "gate_rejects_actor_kind_reclassification_on_handoff"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "C2",
+   "severity": "medium",
+   "concern": "Invalid fields and scales are refused before rendering. Valid mandates round-trip canonically.",
+   "code": [
+    "ast/mandate.rs",
+    "cnl.rs"
+   ],
+   "tests": [
+    "ast_rejects_injection_control_chars_and_invalid_invariants",
+    "canonical_round_trip_and_idempotence"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "C3",
+   "severity": "medium",
+   "concern": "Clause order preserves the denial, canonical bytes, ID and receipt.",
+   "code": [
+    "ast/mandate.rs",
+    "gate.rs"
+   ],
+   "tests": [
+    "gate_canonical_determinism_and_byte_for_byte_receipt_replay",
+    "ast_equality_is_canonical_and_order_independent"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "C4",
+   "severity": "medium",
+   "concern": "Reject negative prior sums before adding the request.",
+   "code": [
+    "gate.rs"
+   ],
+   "tests": [
+    "gate_rejects_negative_prior_quota_snapshot_sums"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "C5",
+   "severity": "medium",
+   "concern": "Preserve an exactly representable sum across mantissa limits and constrain timestamp round trips to four-digit years.",
+   "code": [
+    "ast/decimal.rs",
+    "ast/time.rs"
+   ],
+   "tests": [
+    "decimal_and_timestamp_boundary_round_trips"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "C6",
+   "severity": "medium",
+   "concern": "Reject incompatible lower bounds and prefixes. Recognize the strict implied upper bound.",
+   "code": [
+    "lattice/domain.rs"
+   ],
+   "tests": [
+    "lattice_prefix_lower_contradictions_and_prefix_bound_implication",
+    "lattice_prefix_with_lower_bound_implies_shared_upper_prefix"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "C7",
+   "severity": "medium",
+   "concern": "Reject incompatible lower bounds and prefixes. Recognize the strict implied upper bound.",
+   "code": [
+    "lattice/domain.rs"
+   ],
+   "tests": [
+    "lattice_prefix_lower_contradictions_and_prefix_bound_implication",
+    "lattice_prefix_with_lower_bound_implies_shared_upper_prefix"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "C8",
+   "severity": "low",
+   "concern": "Require a terminal LF after every permitted final clause.",
+   "code": [
+    "cnl.rs"
+   ],
+   "tests": [
+    "parse_mandate_requires_terminal_lf_after_every_final_clause"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "101",
+   "id": "C9",
+   "severity": "low",
+   "concern": "Deny a signer mismatch and a broken parent link independently.",
+   "code": [
+    "gate.rs"
+   ],
+   "tests": [
+    "gate_denies_leaf_proof_signer_mismatch_and_broken_attenuation"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "135",
+   "id": "decimal-denial-replay",
+   "severity": "medium",
+   "concern": "Equal decimal values at different scales have identical denial receipts.",
+   "code": [
+    "gate_format.rs"
+   ],
+   "tests": [
+    "gate_decimal_predicate_denial_replays_identically_across_scales"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "135",
+   "id": "interval-implies-prefix",
+   "severity": "medium",
+   "concern": "Check prefix implication at an exclusive string upper endpoint.",
+   "code": [
+    "lattice/domain.rs"
+   ],
+   "tests": [
+    "lattice_string_interval_implies_prefix"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "135",
+   "id": "resource-control-characters",
+   "severity": "medium",
+   "concern": "Refuse invalid resource identifiers and escape receipt text.",
+   "code": [
+    "gate.rs",
+    "gate_format.rs"
+   ],
+   "tests": [
+    "gate_rejects_resource_control_characters_and_escapes_receipts"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "279",
+   "id": "action-control-characters",
+   "severity": "low",
+   "concern": "Refuse invalid actions and escape actions in denial receipts.",
+   "code": [
+    "gate.rs",
+    "gate_format.rs"
+   ],
+   "tests": [
+    "gate_rejects_action_control_characters_and_escapes_receipts"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "279",
+   "id": "ast-equality-canonical-order",
+   "severity": "low",
+   "concern": "Validate structural equality after reordering clauses.",
+   "code": [
+    "ast/mandate.rs"
+   ],
+   "tests": [
+    "ast_equality_is_canonical_and_order_independent"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "279",
+   "id": "interval-implies-prefix",
+   "severity": "medium",
+   "concern": "Check prefix implication with a joint lower bound and shared exclusive upper bound.",
+   "code": [
+    "lattice/domain.rs"
+   ],
+   "tests": [
+    "lattice_prefix_with_lower_bound_implies_shared_upper_prefix"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "279",
+   "id": "unsatisfiable-scalar-boundaries",
+   "severity": "low",
+   "concern": "Refuse impossible string and decimal boundaries including gaps between adjacent values.",
+   "code": [
+    "lattice/domain.rs"
+   ],
+   "tests": [
+    "lattice_rejects_unsatisfiable_scalar_boundary_predicates"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "421",
+   "id": "interval-implies-in",
+   "severity": "medium",
+   "concern": "Accept fully covered integer, timestamp and decimal ranges. Retain the HF-104 count cutoffs.",
+   "code": [
+    "lattice/domain.rs"
+   ],
+   "tests": [
+    "lattice_bounded_int_and_timestamp_interval_implies_in_set",
+    "lattice_bounded_decimal_interval_implies_in_set",
+    "gate_permits_bounded_discrete_interval_attenuated_from_parent_in_set"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "421",
+   "id": "redundant-authorization-canonicalization",
+   "severity": "low",
+   "concern": "Inspect construction, borrowed authorization and rendering for repeat cloning or sorting. Receipt replay alone cannot prove this.",
+   "code": [
+    "ast/mandate.rs",
+    "gate.rs",
+    "cnl.rs"
+   ],
+   "tests": [
+    "gate_canonical_determinism_and_byte_for_byte_receipt_replay"
+   ],
+   "items": [],
+   "read": [
+    "crates/handfest-core/src/ast/mandate.rs",
+    "crates/handfest-core/src/gate.rs",
+    "crates/handfest-core/src/cnl.rs"
+   ]
+  },
+  {
+   "ruling": "421",
+   "id": "timestamp-predicate-domain",
+   "severity": "medium",
+   "concern": "Constrain lattice timestamps, fact timestamps and evaluation time to years 0000 through 9999.",
+   "code": [
+    "ast/time.rs",
+    "gate.rs"
+   ],
+   "tests": [
+    "lattice_enforces_rfc3339_timestamp_domain_bounds",
+    "gate_fails_closed_on_out_of_range_fact_timestamps",
+    "gate_fails_closed_on_out_of_range_now_timestamps"
+   ],
+   "items": [],
+   "read": []
+  }
+ ],
+ "release": [
+  {
+   "ruling": "04c55403",
+   "id": "5403A3",
+   "severity": "high",
+   "concern": "Installed instructions, templates and commands agree with the selected public profile and ledger",
+   "tests": [
+    "resolve_init_dir_precedence_and_empty_rejection",
+    "shell_quote_handles_safe_and_special_strings"
+   ],
+   "items": [
+    "installed-guidance",
+    "hooks",
+    "bootstrap"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C11",
+   "severity": "medium",
+   "concern": "Installed instructions, templates and commands agree with the selected public profile and ledger",
+   "tests": [
+    "resolve_init_dir_precedence_and_empty_rejection",
+    "shell_quote_handles_safe_and_special_strings"
+   ],
+   "items": [
+    "installed-guidance",
+    "hooks",
+    "bootstrap"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C13",
+   "severity": "medium",
+   "concern": "Installed instructions, templates and commands agree with the selected public profile and ledger",
+   "tests": [
+    "resolve_init_dir_precedence_and_empty_rejection",
+    "shell_quote_handles_safe_and_special_strings"
+   ],
+   "items": [
+    "installed-guidance",
+    "hooks",
+    "bootstrap"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C23",
+   "severity": "low",
+   "concern": "Installed instructions, templates and commands agree with the selected public profile and ledger",
+   "tests": [
+    "resolve_init_dir_precedence_and_empty_rejection",
+    "shell_quote_handles_safe_and_special_strings"
+   ],
+   "items": [
+    "installed-guidance",
+    "hooks",
+    "bootstrap"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403A5",
+   "severity": "high",
+   "concern": "Git work tree refusal, output conflicts and paths that stay the same from another working directory",
+   "tests": [
+    "reject_git_worktree_catches_git_dir_and_file",
+    "init_rejects_corrupt_ledger_non_file_paths_and_invalid_names",
+    "cli_init_supports_openpgp_default_home_and_enforces_git_worktree_guard",
+    "cli_init_rerun_is_idempotent_and_preserves_agent_key_and_consumed_quotas"
+   ],
+   "items": [
+    "release-concerns",
+    "bootstrap"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C5",
+   "severity": "high",
+   "concern": "Git work tree refusal, output conflicts and paths that stay the same from another working directory",
+   "tests": [
+    "reject_git_worktree_catches_git_dir_and_file",
+    "init_rejects_corrupt_ledger_non_file_paths_and_invalid_names",
+    "cli_init_supports_openpgp_default_home_and_enforces_git_worktree_guard",
+    "cli_init_rerun_is_idempotent_and_preserves_agent_key_and_consumed_quotas"
+   ],
+   "items": [
+    "release-concerns",
+    "bootstrap"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C7",
+   "severity": "medium",
+   "concern": "Git work tree refusal, output conflicts and paths that stay the same from another working directory",
+   "tests": [
+    "reject_git_worktree_catches_git_dir_and_file",
+    "init_rejects_corrupt_ledger_non_file_paths_and_invalid_names",
+    "cli_init_supports_openpgp_default_home_and_enforces_git_worktree_guard",
+    "cli_init_rerun_is_idempotent_and_preserves_agent_key_and_consumed_quotas"
+   ],
+   "items": [
+    "release-concerns",
+    "bootstrap"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C9",
+   "severity": "medium",
+   "concern": "Git work tree refusal, output conflicts and paths that stay the same from another working directory",
+   "tests": [
+    "reject_git_worktree_catches_git_dir_and_file",
+    "init_rejects_corrupt_ledger_non_file_paths_and_invalid_names",
+    "cli_init_supports_openpgp_default_home_and_enforces_git_worktree_guard",
+    "cli_init_rerun_is_idempotent_and_preserves_agent_key_and_consumed_quotas"
+   ],
+   "items": [
+    "release-concerns",
+    "bootstrap"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403A7",
+   "severity": "medium",
+   "concern": "Atomic creation, concurrent retries and shared inputs at initialization",
+   "tests": [
+    "cli_init_bootstrap_permissions_and_public_only_profile",
+    "cli_keyid_supports_all_five_interfaces_and_rejects_conflicts",
+    "cli_init_supports_ssh_sk_fido2_piv_and_reuses_explicit_agent_key",
+    "cli_init_rerun_is_idempotent_and_preserves_agent_key_and_consumed_quotas"
+   ],
+   "items": [
+    "release-concerns"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C3",
+   "severity": "high",
+   "concern": "Atomic creation, concurrent retries and shared inputs at initialization",
+   "tests": [
+    "cli_init_bootstrap_permissions_and_public_only_profile",
+    "cli_keyid_supports_all_five_interfaces_and_rejects_conflicts",
+    "cli_init_supports_ssh_sk_fido2_piv_and_reuses_explicit_agent_key",
+    "cli_init_rerun_is_idempotent_and_preserves_agent_key_and_consumed_quotas"
+   ],
+   "items": [
+    "release-concerns"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C21",
+   "severity": "medium",
+   "concern": "Atomic creation, concurrent retries and shared inputs at initialization",
+   "tests": [
+    "cli_init_bootstrap_permissions_and_public_only_profile",
+    "cli_keyid_supports_all_five_interfaces_and_rejects_conflicts",
+    "cli_init_supports_ssh_sk_fido2_piv_and_reuses_explicit_agent_key",
+    "cli_init_rerun_is_idempotent_and_preserves_agent_key_and_consumed_quotas"
+   ],
+   "items": [
+    "release-concerns"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403A9",
+   "severity": "medium",
+   "concern": "init accepts a genuine stored revocation and refuses one for its signature",
+   "tests": [
+    "init_accepts_an_existing_ledger_with_a_genuine_stored_revocation",
+    "verify_audit_and_init_refuse_each_bad_row_and_leave_the_ledger_unchanged",
+    "init_rejects_corrupt_ledger_non_file_paths_and_invalid_names"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C19",
+   "severity": "medium",
+   "concern": "init accepts a genuine stored revocation and refuses one for its signature",
+   "tests": [
+    "init_accepts_an_existing_ledger_with_a_genuine_stored_revocation",
+    "verify_audit_and_init_refuse_each_bad_row_and_leave_the_ledger_unchanged",
+    "init_rejects_corrupt_ledger_non_file_paths_and_invalid_names"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C15",
+   "severity": "medium",
+   "concern": "Actor and revocation examples agree with the public profile",
+   "tests": [
+    "profile_schema_rejects_unknown_fields",
+    "principal_key_args_into_source_and_signer_kind_flags",
+    "resolve_principal_key_rejects_malformed_inputs_fail_closed",
+    "resolve_principal_key_succeeds_for_all_five_interfaces"
+   ],
+   "items": [
+    "installed-guidance",
+    "hooks"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403C17",
+   "severity": "medium",
+   "concern": "Actor and revocation examples agree with the public profile",
+   "tests": [
+    "profile_schema_rejects_unknown_fields",
+    "principal_key_args_into_source_and_signer_kind_flags",
+    "resolve_principal_key_rejects_malformed_inputs_fail_closed",
+    "resolve_principal_key_succeeds_for_all_five_interfaces"
+   ],
+   "items": [
+    "installed-guidance",
+    "hooks"
+   ],
+   "read": []
+  },
+  {
+   "ruling": "04c55403",
+   "id": "5403A11",
+   "severity": "low",
+   "concern": "Actor and revocation examples agree with the public profile",
+   "tests": [
+    "profile_schema_rejects_unknown_fields",
+    "principal_key_args_into_source_and_signer_kind_flags",
+    "resolve_principal_key_rejects_malformed_inputs_fail_closed",
+    "resolve_principal_key_succeeds_for_all_five_interfaces"
+   ],
+   "items": [
+    "installed-guidance",
+    "hooks"
+   ],
+   "read": []
+  }
+ ]
+}

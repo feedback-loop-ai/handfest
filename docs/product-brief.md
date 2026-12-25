@@ -302,13 +302,13 @@ One row for each of the nine workspace crates. "Supported" is what the cited sou
 
 ### Distribution
 
-You can build from source: the checkout holds the locked workspace and the [instructions](guides/quickstart.md#1-install-binaries). The six channels below have checked-in definitions. Neither publication nor an installation from a published channel has been verified for any of them, so all six are **unverified**.
+You can build from source: the checkout holds the locked workspace and the [instructions](guides/quickstart.md#1-install-binaries). The six channels below have checked-in definitions. Neither publication nor an installation from a published channel has been verified for any of them, so all six are **unverified**. APT and DNF are not offered in `v0.1.0`.
 
 | Channel | Publication evidence needed | Installation evidence needed | Definition |
 | --- | --- | --- | --- |
 | Tarballs | A published asset for the platform and its `SHA256SUMS` entry | Checksum verified and five programs installed on a compatible target | [Release workflow](../.github/workflows/release.yml) |
-| APT | Deployed packages and signed Release metadata | Authenticated install on a compatible Debian or Ubuntu target | [Builder](../packaging/apt/build-repo.sh) |
-| DNF | Deployed packages and a signed `repomd.xml` | Authenticated install on a compatible RPM target | [Builder](../packaging/rpm/build-repo.sh) |
+| APT (not offered in `v0.1.0`) | Deployed packages and signed Release metadata | Authenticated install on a compatible Debian or Ubuntu target | [Builder](../packaging/apt/build-repo.sh) |
+| DNF (not offered in `v0.1.0`) | Deployed packages and a signed `repomd.xml` | Authenticated install on a compatible RPM target | [Builder](../packaging/rpm/build-repo.sh) |
 | Nix | A published flake revision with the real digests of the published assets | Install from that revision on a supported target | [Flake](../flake.nix) |
 | Homebrew | A published tap formula with real asset digests | Install from that tap on a supported target | [Formula](../packaging/homebrew/handfest.rb) |
 | AUR | A published `handfest-bin` package with real asset digests | Build and install on a compatible Arch target | [Package](../packaging/aur/PKGBUILD) |

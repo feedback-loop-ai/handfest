@@ -1255,6 +1255,9 @@ MOCK_DPKG_DEB
   gpgconf --kill all >/dev/null 2>&1 || true
   unset GNUPGHOME
   pass "apt/build-repo.sh signed repo generation, GPG verify, fingerprint, Architecture traversal guard, CDPATH resistance, and empty-dir refusal verified"
+  pass "channel apt: signed repository from a synthetic package, index and recipes checked"
+else
+  echo "SKIPPED channel apt: needs gpg, dpkg-scanpackages and dpkg-deb"
 fi
 
 # 6c. RPM signing end-to-end test (gated strictly on gpg only; never skipped for missing Debian tools)
@@ -1307,4 +1310,8 @@ MOCK_CR
   gpgconf --kill all >/dev/null 2>&1 || true
   unset GNUPGHOME
   pass "rpm/build-repo.sh signed repomd.xml.asc, strict createrepo_c args, byte-identity, and empty-dir refusal verified"
+  echo "STAND-IN: a stub writes the RPM metadata of channel dnf"
+  pass "channel dnf: signed repository metadata from a synthetic package, repository file and recipes checked"
+else
+  echo "SKIPPED channel dnf: needs gpg"
 fi

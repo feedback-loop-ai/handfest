@@ -101,6 +101,7 @@ These are configuration for the shared gate. The operator supplies the signed ch
 | --- | --- | --- |
 | Build from source (`cargo build` / `cargo install --path`) | **Working today** | Rust 1.89+, Linux & macOS. [`scripts/bootstrap-bench.sh`](../scripts/bootstrap-bench.sh) runs a disposable local setup |
 | Release tarballs + `SHA256SUMS` | *Checked-in definition. Publication and installation unverified* | [Release workflow](../.github/workflows/release.yml) & [evidence needed](../packaging/README.md#channel-status) |
-| Homebrew, APT (`.deb`), DNF (`.rpm`), Nix, AUR | *Checked-in definition. Publication and installation unverified, for each of the five* | [Evidence needed for each channel](../packaging/README.md#channel-status) |
+| Homebrew, Nix, AUR | *Checked-in definition. Publication and installation unverified, for each of the three* | [Evidence needed for each channel](../packaging/README.md#channel-status) |
+| APT, DNF | *Not offered in `v0.1.0`. Checked-in definition, unverified.* The `.deb` and `.rpm` files attached to a release come from no signed repository | [How they are switched on](../packaging/README.md#switching-apt-and-dnf-on) |
 
 A channel counts as available once its publication and an installation from it on a compatible target are both recorded. [HF-111](../backlog/stories/HF-111.md) proposes the release checklist.

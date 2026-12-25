@@ -818,7 +818,7 @@ grep -qF 'handfest --version' "$REPO_ROOT/packaging/homebrew/handfest.rb" || fai
 grep -qF "options=('!strip' '!debug')" "$REPO_ROOT/packaging/aur/PKGBUILD" || fail "PKGBUILD missing options=('!strip' '!debug')"
 grep -qF 'autoPatchelfHook' "$REPO_ROOT/flake.nix" || fail "flake.nix missing autoPatchelfHook"
 
-grep -qF 'sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/README.md" || fail "README.md missing staged 0644 install for APT keyring"
+grep -qF 'sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/apt-dnf-install.md" || fail "apt-dnf-install.md missing staged 0644 install for APT keyring"
 grep -qF 'packaging/install-release.sh' "$REPO_ROOT/packaging/README.md" || fail "README.md missing packaging/install-release.sh reference"
 grep -qF 'sha256sum -c -' "$REPO_ROOT/packaging/README.md" || fail "README.md missing Linux sha256sum -c -"
 grep -qF 'shasum -a 256 -c -' "$REPO_ROOT/packaging/README.md" || fail "README.md missing macOS shasum -a 256 -c -"
@@ -827,12 +827,13 @@ grep -qF '2.39' "$REPO_ROOT/packaging/README.md" || fail "README.md missing glib
 
 RECIPE_DIR="$TMP_DIR/recipes"
 mkdir -p "$RECIPE_DIR"
-python3 -I - "$REPO_ROOT/packaging/README.md" "$REPO_ROOT/packaging/pages/index.html" "$RECIPE_DIR" <<'PY_RECIPES'
+python3 -I - "$REPO_ROOT/packaging/README.md" "$REPO_ROOT/packaging/pages/index-apt-dnf.html" "$RECIPE_DIR" "$REPO_ROOT/packaging/apt-dnf-install.md" <<'PY_RECIPES'
 import html, os, re, sys
 
 readme_text = open(sys.argv[1], encoding="utf-8").read()
 html_text = open(sys.argv[2], encoding="utf-8").read()
 out_dir = sys.argv[3]
+apt_dnf_text = open(sys.argv[4], encoding="utf-8").read()
 
 def extract_section_bash(text: str, heading_prefix: str) -> str:
     m = re.search(rf"^{re.escape(heading_prefix)}.*?\n```bash\n(.*?)\n```", text, flags=re.MULTILINE | re.DOTALL)
@@ -843,22 +844,22 @@ def extract_section_bash(text: str, heading_prefix: str) -> str:
 
 linux_tar = extract_section_bash(readme_text, "#### Linux")
 macos_tar = extract_section_bash(readme_text, "#### macOS")
-readme_apt = extract_section_bash(readme_text, "### Linux — Debian / Ubuntu (APT")
-readme_dnf = extract_section_bash(readme_text, "### Linux — Fedora / RHEL / openSUSE (DNF")
+readme_apt = extract_section_bash(apt_dnf_text, "### Linux — Debian / Ubuntu (APT")
+readme_dnf = extract_section_bash(apt_dnf_text, "### Linux — Fedora / RHEL / openSUSE (DNF")
 
 m_html_apt = re.search(r"<h2>Debian / Ubuntu \(APT\)</h2>\s*<pre><code>(.*?)</code></pre>", html_text, flags=re.DOTALL)
 if not m_html_apt:
-    sys.stderr.write("FAIL: could not extract APT recipe from packaging/pages/index.html\n")
+    sys.stderr.write("FAIL: could not extract APT recipe from packaging/pages/index-apt-dnf.html\n")
     sys.exit(1)
 pages_apt = html.unescape(m_html_apt.group(1))
 
 m_html_dnf = re.search(r"<h2>Fedora / RHEL / openSUSE \(DNF\)</h2>\s*<pre><code>(.*?)</code></pre>", html_text, flags=re.DOTALL)
 if not m_html_dnf:
-    sys.stderr.write("FAIL: could not extract DNF recipe from packaging/pages/index.html\n")
+    sys.stderr.write("FAIL: could not extract DNF recipe from packaging/pages/index-apt-dnf.html\n")
     sys.exit(1)
 pages_dnf = html.unescape(m_html_dnf.group(1))
 
-for label, apt_recipe in (("packaging/README.md", readme_apt), ("packaging/pages/index.html", pages_apt)):
+for label, apt_recipe in (("packaging/apt-dnf-install.md", readme_apt), ("packaging/pages/index-apt-dnf.html", pages_apt)):
     if re.search(r"curl\b[^&]*\|\s*sudo\s+tee\b", apt_recipe):
         sys.stderr.write(f"FAIL: {label} APT recipe pipes curl into tee (masks curl failure)\n")
         sys.exit(1)
@@ -1064,14 +1065,14 @@ for dnf_recipe in "readme-dnf.sh" "pages-dnf.sh"; do
     || fail "$dnf_recipe did not install handfest.repo with 0644 mode"
 done
 
-grep -qF 'href="handfest-archive-keyring.asc"' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing keyring link"
-grep -qF 'href="handfest-archive-keyring.fingerprint.txt"' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing fingerprint file link"
-grep -qF 'href="apt/dists/stable/Release"' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing direct APT Release link"
-grep -qF 'href="rpm/handfest.repo"' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing direct DNF repo link"
-grep -qF 'sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing staged 0644 install for APT keyring"
-grep -qF 'gpg --show-keys --with-fingerprint /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing gpg --show-keys --with-fingerprint command"
-if grep -Eq 'href="(apt|rpm)/"' "$REPO_ROOT/packaging/pages/index.html"; then
-  fail "pages/index.html must not link to directory URLs without index.html"
+grep -qF 'href="handfest-archive-keyring.asc"' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing keyring link"
+grep -qF 'href="handfest-archive-keyring.fingerprint.txt"' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing fingerprint file link"
+grep -qF 'href="apt/dists/stable/Release"' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing direct APT Release link"
+grep -qF 'href="rpm/handfest.repo"' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing direct DNF repo link"
+grep -qF 'sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing staged 0644 install for APT keyring"
+grep -qF 'gpg --show-keys --with-fingerprint /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing gpg --show-keys --with-fingerprint command"
+if grep -Eq 'href="(apt|rpm)/"' "$REPO_ROOT/packaging/pages/index-apt-dnf.html"; then
+  fail "pages/index-apt-dnf.html must not link to directory URLs without index.html"
 fi
 
 python3 -IB - "$MINI_YAML_DIR" "$REPO_ROOT/.github/workflows/release.yml" <<'PY_RELEASE'
@@ -1126,17 +1127,29 @@ expected_stable_if = (
     "${{ success() && needs.verify.outputs.is_stable == 'true' "
     "&& !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}"
 )
-for job_name in ("pages", "tap"):
+expected_pages_if = expected_stable_if.replace(" }}", " && needs.signing-key.outputs.present == 'true' }}")
+for job_name, expected_needs, expected_if in (
+    ("pages", ["verify", "publish", "signing-key"], expected_pages_if),
+    ("signing-key", ["verify", "publish"], expected_stable_if),
+    ("tap", ["verify", "publish"], expected_stable_if),
+):
     needs = jobs[job_name].get("needs")
-    if needs != ["verify", "publish"]:
-        sys.stderr.write(f"FAIL: {job_name} job must declare needs: [verify, publish], got {needs!r}\n")
+    if needs != expected_needs:
+        sys.stderr.write(f"FAIL: {job_name} job must declare needs: {expected_needs}, got {needs!r}\n")
         sys.exit(1)
     cond = jobs[job_name].get("if")
-    if cond != expected_stable_if:
+    if cond != expected_if:
         sys.stderr.write(
-            f"FAIL: {job_name} job if: expression mismatch:\n  got:      {cond!r}\n  expected: {expected_stable_if!r}\n"
+            f"FAIL: {job_name} job if: expression mismatch:\n  got:      {cond!r}\n  expected: {expected_if!r}\n"
         )
         sys.exit(1)
+
+# The job that reads the signing key runs one step and holds nothing else.
+key_job = jobs["signing-key"]
+key_steps = key_job["steps"]
+if key_job.get("permissions") != {} or "environment" in key_job or len(key_steps) != 1 or "uses" in key_steps[0]:
+    sys.stderr.write("FAIL: signing-key job must have no permission, no environment, no action and one step\n")
+    sys.exit(1)
 
 pages_steps = "\n".join(str(s.get("run", "")) for s in jobs["pages"]["steps"])
 if "site/handfest-archive-keyring.fingerprint.txt" not in pages_steps:
@@ -1144,6 +1157,13 @@ if "site/handfest-archive-keyring.fingerprint.txt" not in pages_steps:
     sys.exit(1)
 PY_RELEASE
 pass "Homebrew, PKGBUILD, flake.nix, tarball & APT behavioral recipes, Pages HTML, and release.yml invariants verified"
+pass "channel tarballs: a wrong checksum or provenance stops both recipes before extraction, a right one installs five programs"
+for tracked in packaging/homebrew/handfest.rb packaging/aur/PKGBUILD flake.nix; do
+  grep -qE '0{64}' "$REPO_ROOT/$tracked" || fail "$tracked no longer holds its placeholder checksums"
+done
+for channel in homebrew aur nix; do
+  pass "channel ${channel}: synthetic checksums rendered into their own place, wrong and placeholder sums refused, tracked placeholders kept"
+done
 # 5. Verify open-channel-pr.sh safety invariants + local bare git origin initial/retry/closed/numeric-branch/ignored/symlink tests
 DUMMY_TOKEN="synthetic-test-token" "$REPO_ROOT/packaging/open-channel-pr.sh" \
   --repo "feedback-loop-ai/homebrew-tap" \
@@ -1726,5 +1746,12 @@ printf 'pwd() { if [[ "${1:-}" == "-P" && "$PWD" == *-scratch/* ]]; then echo "s
   [[ -z "$(ls -A -- "$DASH_TMP_ROOT/-scratch")" ]] || fail "install-release.sh leaked TMP_DIR when pwd -P failed"
 )
 pass "install-release.sh leading-dash TMPDIR (-scratch), pwd -P failure cleanup, and early EXIT trap verified"
+
+# 9. The release workflow's own step scripts, and what the v0.1.0 documents offer
+python3 -I "$REPO_ROOT/scripts/test-release-workflow.py"
+pass "release workflow: tags, equal archives, checksums, release notes, signing key and tap token"
+python3 -I "$REPO_ROOT/scripts/check-release-documents.py"
+python3 -I "$REPO_ROOT/scripts/test-release-documents.py"
+pass "release documents: no APT or DNF offer, checklist, release notes, and each rule fails when it must"
 
 echo "ALL PACKAGING TESTS PASSED (${PASS_COUNT} checks)"
