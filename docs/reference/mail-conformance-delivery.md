@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Twenty-two independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557`, `f1071eb0`, `11383b5b`, `d0472718`, `f9026bae`, `8cc46614`, `92207e1b`, `7c522216`, `aa2dba92`, `5eb8c19d` and `c4ffa996`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Twenty-three independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557`, `f1071eb0`, `11383b5b`, `d0472718`, `f9026bae`, `8cc46614`, `92207e1b`, `7c522216`, `aa2dba92`, `5eb8c19d`, `c4ffa996` and `55dec242`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -340,6 +340,8 @@ Twenty-two independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `3
 | The page had no row, and the table no case, for a lifetime that passes or a clock that goes back between the commit and the use | The row, `push.lapsed-in-use` and `push.clock-back-in-use` |
 | The reading of the revocations never grew too old by the wall clock alone | `age.over-wall` |
 | No case showed that a place is free again once a used-up limit ended a registration, before its notice, or that a search text of exactly 256 bytes is accepted | `push.places-freed` and steps in `list.bounds` |
+| The format page asked for a whole number as `limit`, which `1e2` is, and the test refuses it | The page asks for digits alone, without a fraction or an exponent. The test also refuses `2.0` |
+| The page named too wide a condition for the wall clock outside the years of a receipt | The grants must form a sound chain. The review tried it on the server: otherwise both addresses get `unavailable` |
 | **The pages named one state of a damaged ledger and left out two others that tell requests apart.** A usage count that cannot be read shows that a message exists which a condition hides, and a wall clock outside the years of a receipt shows which addresses exist | Both pages give the rule behind them, that not every refusal reads the same parts of the ledger, and all three states. The review tried both on the server. Not changed in the server or the ledger |
 | Nothing asked for a `limit` above 4294967295, so a server that cut it down to its lowest 32 bits passed | `a_limit_that_does_not_fit_is_refused_and_not_cut_down`, for both adapters. The format page says that only the Rust tests ask for it |
 | **The pages did not name a stored revocation that no longer verifies.** The gates then fail, and the refusal of an address that is not resolved is still recorded, so the two replies tell which addresses exist | Both pages name it. Tried on a copy with such a revocation: a read, a list, a search, a wait and a subscription each got `unavailable` for the known address and `refused` for the unknown one, on both adapters. Not changed in the server: a check before each request would also have to cover a ledger that can be read and not written |

@@ -51,7 +51,7 @@ A case has an `id`, the `world` of `mailboxes.json` whose messages the server ho
 | Operation | Members |
 | --- | --- |
 | `read` | `address`, `folder`, `message`, `part` |
-| `list` | `address`, `folder`, `fields`, `limit`, optional `term` and `cursor`. The cursor is `{"of": NAME}`, the one that the request NAME got, or `{"text": TEXT}`, sent as written. `limit` is a whole number from 0 to 4294967295: anything else is `bad_request`. The gate then refuses every limit outside 1 to 100 |
+| `list` | `address`, `folder`, `fields`, `limit`, optional `term` and `cursor`. The cursor is `{"of": NAME}`, the one that the request NAME got, or `{"text": TEXT}`, sent as written. `limit` is a whole number from 0 to 4294967295, written in digits alone: anything else is `bad_request`. The gate then refuses every limit outside 1 to 100 |
 | `wait`, `subscribe` | `address`, `folder`, `part` |
 
 A request states its `session`, its `operation`, and optionally `name` and `tamper`. `name` is how later steps refer to it. No address, folder or message ID of the table holds `/` or `?`.
@@ -67,7 +67,7 @@ A request states its `session`, its `operation`, and optionally `name` and `tamp
 
 In the object, REST leaves out what its path already states, and MCP has every member.
 
-Three rules hold for every transport, and only the Rust tests of the adapters ask for them. The name of a part, of a field or of an operation is a JSON text: an object that holds the word, such as `{"code":null}`, is a `bad_request`. An optional member that is `null` counts as left out. A `limit` that is no whole number from 0 to 4294967295 is a `bad_request`, and is not cut down to fit.
+Three rules hold for every transport, and only the Rust tests of the adapters ask for them. The name of a part, of a field or of an operation is a JSON text: an object that holds the word, such as `{"code":null}`, is a `bad_request`. An optional member that is `null` counts as left out. A `limit` is written in digits alone, without a fraction or an exponent, and is at most 4294967295. Everything else, `1e2` and `2.0` among it, is a `bad_request`, and nothing is cut down to fit.
 
 ## Other actions
 
