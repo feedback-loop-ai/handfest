@@ -13,6 +13,7 @@ The operator can decide whether to tag `v0.1.0` from one record of this revision
 In scope:
 
 - a local release matrix for the five programs that can be repeated, and its recorded results;
+- a new result on this revision for every earlier observation that the brief and its linked records hand to this story;
 - an operator release checklist and the release notes for `v0.1.0`;
 - one change of release behavior that the operator decided: without the package signing key the signed APT and DNF repositories are left out and the run still succeeds;
 - the release-readiness repairs of FR-021 to FR-024: the packaging suite's dependence on umask and git configuration, equal archives from equal sources, the evidence declaration of retrospective spec 047 and rustdoc warnings in three crates;
@@ -139,6 +140,8 @@ As a release reader, I find documents whose claims and numbers hold on this revi
 - **FR-030** (US6) The status page and the lists of tests that depend on load or time are refreshed once. The items and observations that the HF-103 record hands to this story are answered.
 - **FR-031** (US6) The security model states nothing that the code does not do.
 - **FR-032** (US6) Every number in a changed document comes from a run on this revision whose command is given. No tracked file added or changed here holds a host path, a person's name or an account, or says how the earlier prompt defects of HF-907 and HF-911 worked.
+- **FR-033** (US1) The record keeps one result for each of the 16 earlier release and installation observations of the [release review register](../../.brokkr/state/tasks/handfest-roadmap/RELEASE-REVIEW.md) (run `04c55403`: 4 high, 10 medium, 2 low), with its identifier, its original severity, the revision, a repeatable check of the concern of its group and the observed behavior. The checks cover agreement of the installed instructions, templates and commands with the selected public profile and ledger; the Git work tree refusal, output conflicts and paths that stay the same from another working directory; atomic creation, concurrent retries and shared inputs at initialization; a stored revocation that `init` accepts and one that it refuses for its signature; and the actor and revocation examples against the public profile. A passing test that covers part of a concern does not close it. A concern that cannot be checked stays open at its original severity.
+- **FR-034** (US1) The record answers, on this revision, every other observation that the linked records hand to this story: the installed guidance terminal check under a long private temporary path as well as a short one; a byte-for-byte comparison of the documentation that packaged anchors tests read; the file and function size limits; the MCP response order failure and the ledger lock and journal errors, with suite results in memory and on disk; MCP session shutdown timing apart from ledger outcomes; the receipt fixtures of the joint trial; and the items of the HF-103 record.
 
 ## Success criteria
 
@@ -155,6 +158,8 @@ As a release reader, I find documents whose claims and numbers hold on this revi
 - **SC-011** (US5) No step of the dependency check names a tool or action without a version and digest or a commit.
 - **SC-012** (US6) The brief's checks, `python3 scripts/check-review-packet.py`, `python3 scripts/test-review-packet.py` and the existing document checks pass.
 - **SC-013** (US6) A review finds no number without a command and no claim that the code contradicts, and a search of the change finds no host path, person, account or description of an earlier prompt defect.
+- **SC-014** (US1) The record holds 16 release observation results, one for each identifier in the register, and none is marked closed without a check, a revision and an observed behavior.
+- **SC-015** (US1) Each observation named in FR-034 has a result with its command and revision, or is listed as not run with its reason.
 
 ## Assumptions
 
@@ -170,7 +175,27 @@ As a release reader, I find documents whose claims and numbers hold on this revi
 
 ## Clarifications
 
+Checked against the commission of this run, the brief and its linked records and the tree at `b70e4a03`: actors and authority, trust inputs, normal and refusal paths, boundaries, concurrency, compatibility, delivery prerequisites and measurable success. No question is left that needs a new operator decision. "Operator decision" below marks a ruling that the commission or the brief states. Every other answer is a reading of the named source and carries no operator approval.
+
+### Operator decisions
+
 - Does `v0.1.0` ship APT and DNF? No, not for now. Without the signing key the run succeeds and leaves them out, and a key that fails to sign still fails the run. Operator decision of 2026-12-25, in the commission.
 - May the `.deb` and `.rpm` files stay on the release? Yes, if the documents say that they come from no signed repository. Same decision.
-- How is the duplicate `syn` version settled? One exception for exactly 2.0.119 with its reason, and no other policy or lockfile change. Operator decision of 2026-12-25, in the commission.
+- How is the duplicate `syn` version settled? One exception for exactly 2.0.119 with its reason, and no other policy or lockfile change. Operator decision of 2026-12-25, in the commission. It replaces the brief's earlier direction to keep the policy unchanged and to evaluate a lockfile correction.
 - What happens to RUSTSEC-2026-0620? Deferred until after v0.1 by the operator's ruling of 2026-12-23. It concerns builds with nightly Rust on processors with AVX-512, and this repository pins stable. The check names it as ignored with this reason and the operator as its owner.
+
+### Readings of the sources
+
+- Who decides what? The operator alone tags, holds keys, changes repository settings, publishes to the channels and accepts platform sign-offs. The verdict of FR-009 is a recommendation. Source: commission and brief.
+- What counts as a missing signing key? An unset or empty secret, as the present test in [release.yml](../../.github/workflows/release.yml) has it. Any other value is a key that must import and sign, or the run fails. A passphrase without a key is a missing key. Source: that workflow and the decision above.
+- What if the key is set before `v0.1.0` is tagged? The workflow publishes the signed repositories, because the presence of the key is the switch. The checklist says not to set it for `v0.1.0`, and how to switch the repositories on later. Source: the decision above.
+- May a document say to install the downloaded `.deb` or `.rpm` with `apt` or `dnf`? No. That is an APT or DNF installation path. Source: commission item 2.
+- Must the tracked release notes reach the public release by the workflow? This draft says yes (FR-020). The commission asks for the notes and their limits but not for this step. It is chosen so that the public release never stands without them, and it is open to the plan review.
+- Does pinning the dependency check also pin the advisory data? No. The tool and every action are pinned, and the advisory data is current at each run, so that a new advisory fails the check. An advisory for an unmaintained or unsound crate is an advisory like any other. A yanked version is reported and does not fail CI. Source: commission items 3 and 4 and the brief's registry warnings.
+- Does the second `getrandom` version need an exception? The commission reports that the duplicate check fails on `syn` alone. The lockfile also holds `getrandom` 0.2.17 and 0.4.3, the latter through a development dependency, and the brief asks to report both graphs. No second exception is granted. If the check fails on anything else, that is a blocker. It was not run in this phase.
+- What if no small change makes the archives equal? It is reported and nothing larger is built. A change of the packaging step must work with the tar of the Linux and of the macOS runners, which all run that step. The macOS side is shown only by the real run. Source: commission item 3 and the workflow matrix.
+- Were the prerequisites delivered? HF-101, HF-103, HF-104, HF-106, HF-108 and HF-110 are in the planning base. Source: commission and the numbered directories under `specs/`.
+- Has HF-105 removed the test input outside the anchors package? No. [compatibility.rs](../../crates/handfest-anchors/tests/verified_evidence/compatibility.rs) at line 1862 still reads `docs/reference/verified-evidence.md` from the repository. The record reports and rates it. It is not among the commissioned repairs. The extracted targets are first built as packaged. To learn about the rest, a second run supplies a byte-identical copy of the document in the disposable directory and names it as a stand-in. Source: that file and the [archive rehearsal](../../.brokkr/state/tasks/handfest-roadmap/EXTRACTED-ANCHORS.md).
+- Where is the wording of the 16 release observations? The checkout holds their identifiers, severities and the concern of each group in the register. Earlier deliveries quote or answer some of them (HF-903 and HF-904), and their records are evidence to recheck. The record says which wording it used and infers none. Source: the register and its closure rule in the brief's linked records.
+- Does an item that was not run block the verdict? A missing tool never counts as a pass. The verdict cannot be ready if a local check that the commission lists has no result on this revision. Real packaging builds, channel installations, macOS, arm64 and GitHub behavior are not such checks. They are listed beside the verdict. Source: commission items 1 and 2.
+- Can a later pass remove a failure seen under load? No. Every run is kept in the record, and the failure is rated as a finding. Source: the commission's rule against retries.
