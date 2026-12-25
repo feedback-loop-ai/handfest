@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Pluggable cryptographic and regulatory trust-anchor verifiers for handfest"
+# These tests read files of the repository that no package holds.
+exclude = ["tests/hf903_authenticator_tests.rs", "tests/verified_evidence_tests.rs", "tests/verified_evidence/"]
 
 [dependencies]
 handfest-core.workspace = true

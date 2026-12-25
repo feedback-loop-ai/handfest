@@ -531,6 +531,27 @@ HF-201 adds an optional signed `PROFILE` line to a mandate. The line names a voc
 
 No security gap was seen in this reading. The packet was reissued for that revision. It still asks for the first independent review.
 
+## HF-111 recheck
+
+The changes to the 42 reviewed files since the HF-201 recheck were read on 25 December 2026 in `git diff a5fadd8 7b965c1c`, at the full revision `7b965c1c7561bcbaf4f2e2adf1f3ec942542483d`. Every finding in the table is `checked` there unless it says otherwise. The reading is not a review, and the library comparison was not repeated.
+
+| Subject | Finding |
+| --- | --- |
+| Changed files | Eight of the 42: anchors `lib.rs`, core `lib.rs`, `gate.rs`, `gate/evaluation.rs` and `gate_errors.rs`, `Cargo.toml`, `Cargo.lock` and `deny.toml` |
+| Verifier and adapters | `p256.rs`, both adapters, the signer, anchors `evidence.rs`, core `envelope.rs` and their tests and fixtures are unchanged |
+| Anchors `lib.rs` | Two lines. They declare and export `revocation_authenticator.rs`, which hands stored revocation fields to `verify_revocation_with`. The packet names it as out of scope |
+| Core `lib.rs` | Declares five new public modules: `operation`, `revocation_auth`, `select`, `trust` and `window` |
+| Core `gate.rs`, `gate/evaluation.rs` and `gate_errors.rs` | The trust policy, limits over time and the split of the profiled decision into its own file. The proof types and `validate_proof_shape` are unchanged |
+| Manifest and lockfile | `rustix` 1.1.6 is a workspace dependency now. The lockfile gained `cfg_aliases`, `nix`, `signal-hook` and `signal-hook-registry` and lost nothing. The manifests of the anchors, core and MCP crates are unchanged |
+| Dependency policy | One exception for the exact version `syn` 2.0.119, and one ignored advisory, RUSTSEC-2026-0620, with its reason and owner. `cargo deny` passes all four checks with the advisory data of 24 December 2026 (`internal`), and CI runs it now |
+| Reviewed set | Unchanged. No file of the verifier path was added or split |
+| Release tests | `cargo test --release --offline --locked -p handfest-anchors` passed at that revision, 226 tests (`internal`) |
+| Use of `satisfies` | An earlier table says that no production code calls it yet. That was true at its revision. Since HF-108 the trust policy in core [trust.rs](../../crates/handfest-core/src/trust.rs) calls it for each requirement of a grant. The anchors `evidence.rs` is unchanged, so the adapters record the same evidence, and what a verified signer may do is still decided outside the packet's scope |
+| Afterwards | Two of the 42 changed up to `59e8d83c`, to which the packet was reissued: the manifests of core and anchors leave the tests that read files of the repository out of the packages |
+| Effect on this comparison | None on the choice. The new code uses no P-256 type |
+
+No security gap was seen in this reading. The packet still asks for the first independent review.
+
 ## Statements bound to this revision
 
 The comparison holds for the content of `0be4a6717802d36d081f94afcf433a07ac9ec063`. None of the six stories below is merged into it (`checked` in its history), so nothing is said about conflicts or compatibility with them. HF-201 was worked through afterwards, in its own [recheck](#hf-201-recheck).

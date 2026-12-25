@@ -106,7 +106,7 @@ jobs:
             nfpm_arch: arm64
             build_pkgs: true
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
             platform: macos-arm64
             pkg_arch: ""
             rpm_arch: ""
@@ -155,9 +155,8 @@ jobs:
           cp -- LICENSE-MIT LICENSE-APACHE "${STAGE_DIR}/"
 
           ARCHIVE="handfest-${PLATFORM}.tar.gz"
-          tar -C "$STAGE_DIR" -czf "dist/${ARCHIVE}" \
-            handfest handfest-approver handfest-mcp handfest-exec handfest-http \
-            LICENSE-MIT LICENSE-APACHE
+          python3 packaging/make-archive.py --stage "$STAGE_DIR" --out "dist/${ARCHIVE}" \
+            --mtime "$(git log -1 --format=%ct)"
 
           (
             cd dist
@@ -188,16 +187,20 @@ jobs:
           trap 'rm -rf "$NFPM_TMP"' EXIT
           NFPM_TARBALL="nfpm_${NFPM_VERSION}_Linux_${NFPM_ARCH}.tar.gz"
           NFPM_BASE="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}"
+          # The digests of this repository decide, not a list from the place of the download.
+          NFPM_SUMS="$PWD/packaging/nfpm-checksums.txt"
 
-          curl -fsSL "${NFPM_BASE}/checksums.txt" -o "${NFPM_TMP}/checksums.txt"
           curl -fsSL "${NFPM_BASE}/${NFPM_TARBALL}" -o "${NFPM_TMP}/${NFPM_TARBALL}"
           (
             cd "$NFPM_TMP"
-            grep -E "^[0-9a-f]{64}  ${NFPM_TARBALL}$" checksums.txt | sha256sum -c -
+            grep -E "^[0-9a-f]{64}  ${NFPM_TARBALL}$" "$NFPM_SUMS" | sha256sum -c -
           )
           tar -xzf "${NFPM_TMP}/${NFPM_TARBALL}" -C "$NFPM_TMP" nfpm
           chmod 0755 "${NFPM_TMP}/nfpm"
 
+          # The packages carry the time of the commit, so that a second build gives the same files.
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           export HANDFEST_PKG_VERSION="${TAG_NAME#v}"
           export HANDFEST_PKG_ARCH="${PKG_ARCH}"
           export HANDFEST_PKG_BIN_DIR="target/${TARGET}/release"
@@ -244,6 +247,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # First, because a later checkout would remove the downloaded artifacts. It brings the
+      # release notes. This job runs no code of the repository.
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
       - name: Download all platform artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -284,17 +294,45 @@ jobs:
           if [[ "${GITHUB_REF_NAME}" == *-* || "${GITHUB_REF_NAME}" == *+* ]]; then
             EXTRA_FLAGS+=(--prerelease)
           fi
+          NOTES="docs/releases/${TAG_NAME}.md"
+          if [[ -f "$NOTES" ]]; then
+            EXTRA_FLAGS+=(--notes-file "$NOTES")
+          else
+            EXTRA_FLAGS+=(--generate-notes)
+          fi
           gh release create "${TAG_NAME}" dist/* \
             --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
             --title "Handfest ${TAG_NAME}" \
-            --generate-notes \
             "${EXTRA_FLAGS[@]}"
+
+  # A job of its own, so that a release without the key never enters the github-pages environment.
+  signing-key:
+    name: Learn whether the package signing key is set
+    needs: [verify, publish]
+    if: ${{ success() && needs.verify.outputs.is_stable == 'true' && !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      present: ${{ steps.key.outputs.present }}
+    steps:
+      - name: Report whether the signing key is present
+        id: key
+        env:
+          HANDFEST_APT_SIGNING_KEY: ${{ secrets.HANDFEST_APT_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${HANDFEST_APT_SIGNING_KEY:-}" ]]; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::HANDFEST_APT_SIGNING_KEY is not set, so the signed APT and DNF repositories are left out of this release. The attached .deb and .rpm files come from no signed repository."
+          fi
 
   pages:
     name: Build & deploy signed APT/DNF Pages repo
-    needs: [verify, publish]
-    if: ${{ success() && needs.verify.outputs.is_stable == 'true' && !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
+    needs: [verify, publish, signing-key]
+    if: ${{ success() && needs.verify.outputs.is_stable == 'true' && !contains(github.ref_name, '-') && !contains(github.ref_name, '+') && needs.signing-key.outputs.present == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

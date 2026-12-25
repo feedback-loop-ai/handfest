@@ -18,7 +18,7 @@ The [decision record](p256-dependency-decision.md) explains why the review is wa
 
 ## Content under review
 
-* The reviewed files are those of `a5fadd82627fe6b41a3dfe00aec59f7898008591`, the content revision (`checked` against its Git objects). It adds HF-201, a signed vocabulary reference in the mandate text, to the earlier basis `0be4a6717802d36d081f94afcf433a07ac9ec063`. The decision record lists [what changed](p256-dependency-decision.md#hf-201-recheck). The digests in [reviewed-files](#1-reviewed-files) identify them.
+* The reviewed files are those of `59e8d83cbe18321cc1b86e471199816d6ff13b54`, the content revision (`checked` against its Git objects). It adds the stories merged since the earlier basis `a5fadd82627fe6b41a3dfe00aec59f7898008591`, among them the trust policy, limits over time and the authentication of stored revocations. The decision record lists [what changed](p256-dependency-decision.md#hf-111-recheck). The digests in [reviewed-files](#1-reviewed-files) identify them.
 * The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file. These steps were followed against a local clone only (`unverified U5`).
 
 ```text
@@ -47,14 +47,15 @@ git checkout --detach "$revision"
 | Tests of the verifier, both adapters and the signer, including [webauthn_p256_tests.rs](../../crates/handfest-anchors/tests/webauthn_p256_tests.rs) through the public API | The test files in [reviewed-files](#1-reviewed-files) |
 | Fixtures and build inputs | The remaining files in [reviewed-files](#1-reviewed-files) |
 
-**Files in scope in part.** In `gate.rs`, `gate/evaluation.rs`, `gate_errors.rs`, core `revocation.rs` and core `lib.rs`, the packet asks only about the proof types, the actor and assurance enums and the proof-shape check. The policy gate, chain revocation and revocation text in those files are out of scope. The policy gate includes the profile-aware decision `authorize_profiled`, the refusal of profiled mandates and their error codes. So are the verifiers of other schemes that share a file with P-256 code, such as the Ed25519 ones in `ssh_sk.rs` and `fido2.rs`.
+**Files in scope in part.** In `gate.rs`, `gate/evaluation.rs`, `gate_errors.rs`, core `revocation.rs` and core `lib.rs`, the packet asks only about the proof types, the actor and assurance enums and the proof-shape check. The policy gate, chain revocation and revocation text in those files are out of scope. The policy gate includes the profile-aware decision, the trust policy, limits over time, lists and the refusal of profiled mandates, with their error codes. So are the verifiers of other schemes that share a file with P-256 code, such as the Ed25519 ones in `ssh_sk.rs` and `fido2.rs`.
 
 `json_num.rs` scans the numbers in WebAuthn client data for `exact_json.rs`.
 
-**Called on the path and out of scope.** The adapters run this code (`checked` in the source), but the packet asks for no opinion on it:
+**On the path and out of scope.** The adapters run this code, or it calls them (`checked` in the source), but the packet asks for no opinion on it:
 
 * `crates/handfest-core/src/ast/`: `KeyId::parse`, the actor and mandate types, timestamp and quoted-text validation, and the decimal type that the JSON number scanner uses.
 * `crates/handfest-core/src/cnl.rs`: `parse_canonical` for mandate text.
+* `crates/handfest-anchors/src/revocation_authenticator.rs`: hands the fields of a stored revocation to `verify_revocation_with` of the reviewed set. It holds no cryptography.
 * `crates/handfest-core/src/cnl/render.rs`: `try_render_canonical` and `render_canonical` for mandate text.
 * `crates/handfest-core/src/profile/mod.rs`: `ProfileRef` and `ProfileDigest`, the types that `parse_canonical` builds from an optional `PROFILE` line.
 * The text parser and renderer in core `revocation.rs`.
@@ -101,7 +102,7 @@ The public functions `authenticate_mandate_evidence` and `authenticate_revocatio
 | Toolchain | Rust 1.98.0, pinned in [rust-toolchain.toml](../../rust-toolchain.toml). The workspace declares Rust 1.89 as its minimum | `checked` |
 | Features | None selected. `handfest-anchors` declares none | `checked` in its [manifest](../../crates/handfest-anchors/Cargo.toml) |
 | Platform | Linux on x86_64 is the only platform with internal test results | `internal` |
-| Release build | `cargo test --release --offline --locked -p handfest-anchors` passed on that platform at the content revision, 212 tests, on 23 December 2026 | `internal` |
+| Release build | `cargo test --release --offline --locked -p handfest-anchors` passed on that platform at the content revision, 226 tests, on 25 December 2026 | `internal` |
 | Other platforms | No result | `unverified U3` |
 | Tools | `git`, `bash`, GNU coreutils, `awk`, `grep`, Python 3, Cargo and a C compiler and linker for the SQLite source that one check builds. The network blocks also need `curl` and `cmp` | `internal` |
 | Dependencies | Registry packages at the versions and checksums in [Cargo.lock](../../Cargo.lock) | `checked` |
@@ -159,7 +160,7 @@ f4585bbdf1aeffe98d3cce19aafcb1164f0ea909ad1abc7804becdd0b5abc23d  crates/handfes
 1d4cd2eb5e1fd7be390736945311b258345831dedd47cd7428ad1808c6caaf52  crates/handfest-anchors/src/webauthn_p256_signer_tests.rs
 a490af158ea795b90d552be9af10c50f1eed63e0146bf50e983818b9f403c0eb  crates/handfest-anchors/src/fido2.rs
 c6c9028184e5465a3b7d39df4fa73973b8f783adee2d2117313e26a80e69772c  crates/handfest-anchors/tests/webauthn_p256_tests.rs
-db1f48549ee8ad8e79637433dc453a62fa22656b4015084bfe642a0d8531e617  crates/handfest-anchors/src/lib.rs
+dafd893f6b6fa558c68b0d230e8f8537886e23001d02bdb6940d99df09bba263  crates/handfest-anchors/src/lib.rs
 1acf7650376ccf9fdefc9eded58239b864f6b55c94aa3029587f37c557d42260  crates/handfest-anchors/src/revocation.rs
 603124de64b7ce415bc902de3a49b93f4c22679de3203f87a0636fec05504818  crates/handfest-anchors/src/error.rs
 031e4cc67bad830fb33d028ac7d5ac010b58dadbdef78e7d66f757a938283c83  crates/handfest-anchors/src/lower_hex.rs
@@ -168,10 +169,10 @@ dc4f4e3649a549031a64c628242bde4de8dea785c8d49bb78d05d24b2abcec26  crates/handfes
 8514853f9cf89edcc0c9534c8a1179bb14fb8a40303f76993dad428c862b3516  crates/handfest-core/src/exact_json.rs
 a7159e042e93e9b529950008bf4caf6c0e87818b88cab1e92a5efd8e864693bc  crates/handfest-core/src/json_num.rs
 a685ce40b0188c33f4c9f253e7f2a4acff115dbe4f27ce973366afe348cc69e2  crates/handfest-core/src/envelope.rs
-bfcf2fb6ec90ada61600764d6859f1de3f751cf51b9fcf058d1ee8f7bf2c60e3  crates/handfest-core/src/lib.rs
-a5bb6f99097578d77145a445c9db0fda0b38b8d01dcd006917df41cce7f1153c  crates/handfest-core/src/gate.rs
-58825b996ccb639dadfabd52c9c4bf41fb856d583fc43f0b985c6face3f41b2f  crates/handfest-core/src/gate/evaluation.rs
-c945872f97d37d8411ea647a32898d0447ea000653a6685d07620aab3a5885fe  crates/handfest-core/src/gate_errors.rs
+e75d5eace27178f9721151897eb9449ebc3978edb09a8fc55e14b269c2ec5615  crates/handfest-core/src/lib.rs
+09f2350e9ec399db4e1a6723557e3ed3665d01b8af14e23571b1c499ea046c68  crates/handfest-core/src/gate.rs
+e5ace86cced45a28e60f25fe293d1c35d9f7226ede92e49e610f4a2d0d1135e0  crates/handfest-core/src/gate/evaluation.rs
+8fa25bce037febd0218e818f731a89135e3b45181929600d9df20f6870175880  crates/handfest-core/src/gate_errors.rs
 a011318ce4cf930a69aea8874ec87bd02284423a19aa2b72e8f696d335fc2cb4  crates/handfest-core/src/revocation.rs
 fc16164626b7563b1cadb47a9b7d3478ce21e9f3fc7b58d7f3f1c1448bda4807  crates/handfest-core/src/evidence.rs
 2bac2068139b88be1724e66b24f3ebae881a4b9c4c6118ce390d5c9944e4b103  crates/handfest-core/src/evidence/properties.rs
@@ -183,12 +184,12 @@ c60de693930e386c3a5472d08081623ef8504decc54b38ac01ec6b2a2575c986  crates/handfes
 3a45c545483a5c7f13b233664b4055ddcf23d7eb0ea3d3394d8a3905dd6e643f  crates/handfest-anchors/tests/fixtures/p256/.gitattributes
 86b60a3edc9a497e2fcb75440423828099c76466cf327aac9c2652ee18ba52e6  crates/handfest-mcp/tests/p256_revocation_conformance.rs
 5130f97cdd447d50ea5a5a6ba773abb6336621c4e0f6e16317e52771ad61cbec  crates/handfest-mcp/tests/fixtures/hf105-ssh-sk-p256-revocation.json
-34037584fe0cb5ebd8913bff43edcefba24f194c82985097dff3a836f3afdda5  Cargo.toml
-8ee70bedafdb6ef89024669ab7c5d417eca009214571d7c1378a40a65776d747  Cargo.lock
-ebd7cf07fa16805e447ad31aea3cc310d83e967358348fa15ffcb00d7b8e9de2  crates/handfest-anchors/Cargo.toml
-2bf93b30a3edc36e8293d422bdf8a366796a4c5232b156d4043bcb41ab42c02f  crates/handfest-core/Cargo.toml
+0c26e90177715711ed6bc58922c50dedeb7c1acc49b1eee604689642e893c0fa  Cargo.toml
+6249ad3f2a2cafcee5b30f7f39ff3e328b0fe58292c218436fe6efd8f96637d8  Cargo.lock
+9a0c7a9a4e5dd0bd4bf0076ba1efb19c97ad7133e3b1db88cdb23b0109a81b33  crates/handfest-anchors/Cargo.toml
+70c48d13e8fbc57265b4282dc52c3e74bf36424a92cda619202a836e5017c976  crates/handfest-core/Cargo.toml
 cb1b1fcced361c44e20f5c1f058e9fbaf4a14cedeabba002da92dcfe02408ab0  crates/handfest-mcp/Cargo.toml
-3826ed994c9168dd7e5a2ec0004b2da9e24f2a1f655a6f60d36b44787c18caa1  deny.toml
+e54b29bfcd69d7a8573cc47d91b31da82f192b5c6d1c240c67543627ce26a6b1  deny.toml
 2d4ec63fa017442c601706b110ad05a05a7a075714832a9eb7f0914565fa30ad  rust-toolchain.toml
 DIGESTS
 ```
@@ -338,7 +339,7 @@ cargo test --offline --locked -p handfest-mcp --test p256_revocation_conformance
 
 ### 9. Packages locked at two versions
 
-The lockfile holds two names twice. [deny.toml](../../deny.toml) denies duplicate versions, and `cargo deny` reports only `syn`: the second `getrandom` comes in through a dev-dependency alone, which that check skips (`internal`, see the [baselines](p256-dependency-decision.md#baselines)).
+The lockfile holds two names twice. [deny.toml](../../deny.toml) denies duplicate versions with one exception, `syn` 2.0.119, which a build-time crate of `curve25519-dalek` needs. The second `getrandom` comes in through a dev-dependency alone, which that check skips. With both, `cargo deny` passes at the content revision (`internal`, see the [recheck](p256-dependency-decision.md#hf-111-recheck)).
 
 ```sh packet:duplicate-versions tools:awk,sort,uniq,paste
 awk -F'"' '/^name = /{print $2}' Cargo.lock | sort | uniq -d | paste -sd, -

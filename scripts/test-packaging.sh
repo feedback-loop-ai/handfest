@@ -12,6 +12,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The caller's git settings (commit.gpgsign, hooks, templates) must not decide a result.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+
+# The suite must leave the tracked channel files as they are, whatever checksums they hold.
+CHANNEL_FILES=(packaging/homebrew/handfest.rb packaging/aur/PKGBUILD flake.nix)
+channel_sums() { (cd "$REPO_ROOT" && sha256sum -- "${CHANNEL_FILES[@]}"); }
+CHANNEL_SUMS="$(channel_sums)"
+
 PASS_COUNT=0
 pass() {
   PASS_COUNT=$((PASS_COUNT + 1))
@@ -35,7 +44,7 @@ assert_cmd_fails_with() {
   if [[ "$rc" -eq 0 ]]; then
     fail "${desc}: command unexpectedly succeeded"
   fi
-  if ! printf '%s\n' "$out" | grep -qF -- "$expected"; then
+  if ! grep -qF -- "$expected" <<<"$out"; then
     fail "${desc}: expected stderr containing '${expected}', got: ${out}"
   fi
 }
@@ -47,265 +56,8 @@ file_mode_octal() {
 BINARIES=(handfest handfest-approver handfest-mcp handfest-exec handfest-http)
 
 # Stdlib-only YAML parser shared by nfpm.yaml and release.yml validators (works under python3 -I
-# with zero PyYAML dependency).
-cat <<'PY_MINI_YAML' > "$TMP_DIR/mini_yaml.py"
-import re
-
-def _is_escaped(text: str, pos: int) -> bool:
-    bs = 0
-    j = pos - 1
-    while j >= 0 and text[j] == "\\":
-        bs += 1
-        j -= 1
-    return bs % 2 == 1
-
-def _strip_comment(line: str) -> str:
-    in_s = in_d = False
-    i = 0
-    while i < len(line):
-        ch = line[i]
-        if ch == "'" and not in_d:
-            if in_s and i + 1 < len(line) and line[i + 1] == "'":
-                i += 2; continue
-            in_s = not in_s
-        elif ch == '"' and not in_s and not _is_escaped(line, i):
-            in_d = not in_d
-        elif ch == "#" and not in_s and not in_d and (i == 0 or line[i - 1].isspace()):
-            return line[:i].rstrip()
-        i += 1
-    return line.rstrip()
-
-def _split_flow(text: str):
-    parts, cur, stack = [], [], []
-    in_s = in_d = False
-    pairs = {"[": "]", "{": "}"}
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if ch == "'" and not in_d:
-            if in_s and i + 1 < len(text) and text[i + 1] == "'":
-                cur.append("''"); i += 2; continue
-            in_s = not in_s
-        elif ch == '"' and not in_s and not _is_escaped(text, i):
-            in_d = not in_d
-        elif not in_s and not in_d:
-            if ch in "[{":
-                stack.append(pairs[ch])
-            elif ch in "]}":
-                if not stack or stack[-1] != ch:
-                    raise ValueError(f"Unbalanced YAML flow delimiter {ch!r} in {text!r}")
-                stack.pop()
-            elif ch == "," and not stack:
-                part = "".join(cur).strip()
-                if not part:
-                    raise ValueError(f"Empty item in YAML flow collection: {text!r}")
-                parts.append(part); cur = []; i += 1; continue
-        cur.append(ch); i += 1
-    if in_s or in_d or stack:
-        raise ValueError(f"Unterminated YAML flow collection or quote: {text!r}")
-    tail = "".join(cur).strip()
-    if tail:
-        parts.append(tail)
-    return parts
-
-def _verify_wrapped_flow(s: str, close_ch: str):
-    if not s.endswith(close_ch):
-        raise ValueError(f"Unterminated YAML flow collection: {s!r}")
-    in_s = in_d = False
-    stack = []
-    pairs = {"[": "]", "{": "}"}
-    i = 0
-    while i < len(s):
-        ch = s[i]
-        if ch == "'" and not in_d:
-            if in_s and i + 1 < len(s) and s[i + 1] == "'":
-                i += 2; continue
-            in_s = not in_s
-        elif ch == '"' and not in_s and not _is_escaped(s, i):
-            in_d = not in_d
-        elif not in_s and not in_d:
-            if ch in "[{":
-                stack.append(pairs[ch])
-            elif ch in "]}":
-                if not stack or stack[-1] != ch:
-                    raise ValueError(f"Unbalanced YAML flow delimiter in {s!r}")
-                stack.pop()
-                if not stack and i != len(s) - 1:
-                    raise ValueError(f"Trailing content after YAML flow collection: {s!r}")
-        i += 1
-    if in_s or in_d or stack:
-        raise ValueError(f"Unterminated YAML flow collection: {s!r}")
-
-def _parse_scalar(text: str):
-    s = text.strip()
-    if s == "" or s in ("null", "~"):
-        return None
-    if s == "true":
-        return True
-    if s == "false":
-        return False
-    if s.startswith('"'):
-        if len(s) < 2 or not s.endswith('"') or _is_escaped(s, len(s) - 1):
-            raise ValueError(f"Unterminated double-quoted YAML scalar: {s!r}")
-        return bytes(s[1:-1], "utf-8").decode("unicode_escape")
-    if s.startswith("'"):
-        if len(s) < 2 or not s.endswith("'"):
-            raise ValueError(f"Unterminated single-quoted YAML scalar: {s!r}")
-        return s[1:-1].replace("''", "'")
-    if s.startswith("["):
-        _verify_wrapped_flow(s, "]")
-        inner = s[1:-1].strip()
-        return [] if not inner else [_parse_scalar(part) for part in _split_flow(inner)]
-    if s.startswith("{"):
-        _verify_wrapped_flow(s, "}")
-        inner = s[1:-1].strip()
-        if not inner:
-            return {}
-        out = {}
-        for part in _split_flow(inner):
-            k, v = _split_kv(part)
-            out[k] = _parse_scalar(v)
-        return out
-    if s[0] in "]}":
-        raise ValueError(f"Unexpected YAML flow closing delimiter: {s!r}")
-    if re.fullmatch(r"0[0-7]+", s) or re.fullmatch(r"0o[0-7]+", s):
-        return int(s, 8)
-    if re.fullmatch(r"-?(?:0|[1-9][0-9]*)", s):
-        return int(s, 10)
-    return s
-
-def _split_kv(text: str):
-    in_s = in_d = False
-    for i, ch in enumerate(text):
-        if ch == "'" and not in_d:
-            in_s = not in_s
-        elif ch == '"' and not in_s and not _is_escaped(text, i):
-            in_d = not in_d
-        elif ch == ":" and not in_s and not in_d and (i + 1 == len(text) or text[i + 1].isspace()):
-            raw_k = text[:i].strip()
-            k = _parse_scalar(raw_k) if (raw_k.startswith('"') or raw_k.startswith("'")) else raw_k
-            return str(k), text[i + 1 :].strip()
-    raise ValueError(f"Expected YAML key: value pair, got: {text!r}")
-
-def _has_kv(text: str) -> bool:
-    try:
-        _split_kv(text)
-        return True
-    except ValueError:
-        return False
-
-class _Parser:
-    def __init__(self, raw_lines):
-        self.raw_lines = raw_lines
-        self.n = len(raw_lines)
-        self.idx = 0
-
-    def next_content_line(self, start: int):
-        i = start
-        while i < self.n:
-            cleaned = _strip_comment(self.raw_lines[i])
-            if cleaned.strip():
-                return i, len(cleaned) - len(cleaned.lstrip(" ")), cleaned.lstrip(" ")
-            i += 1
-        return self.n, -1, ""
-
-    def read_block_scalar(self, parent_indent: int):
-        lines, block_indent = [], None
-        while self.idx < self.n:
-            raw = self.raw_lines[self.idx]
-            if not raw.strip():
-                lines.append(""); self.idx += 1; continue
-            ind = len(raw) - len(raw.lstrip(" "))
-            if ind <= parent_indent:
-                break
-            if block_indent is None:
-                block_indent = ind
-            lines.append(raw[block_indent:] if len(raw) >= block_indent else raw.lstrip(" "))
-            self.idx += 1
-        while lines and lines[-1] == "":
-            lines.pop()
-        return "\n".join(lines) + ("\n" if lines else "")
-
-    def parse_node(self, expected_indent: int):
-        i, indent, content = self.next_content_line(self.idx)
-        if i >= self.n or indent < expected_indent:
-            return None
-        return self.parse_seq(indent) if (content == "-" or content.startswith("- ")) else self.parse_map(indent)
-
-    def parse_seq(self, seq_indent: int):
-        items = []
-        while True:
-            i, indent, content = self.next_content_line(self.idx)
-            if i >= self.n or indent != seq_indent or not (content == "-" or content.startswith("- ")):
-                break
-            self.idx = i + 1
-            rest = content[1:].lstrip(" ") if len(content) > 1 else ""
-            if not rest:
-                ni, nind, _ = self.next_content_line(self.idx)
-                items.append(self.parse_node(nind) if (ni < self.n and nind > seq_indent) else None)
-            elif rest in ("|", "|-", "|+", ">", ">-"):
-                items.append(self.read_block_scalar(seq_indent))
-            elif _has_kv(rest):
-                items.append(self._parse_seq_map_item(rest, seq_indent))
-            else:
-                items.append(_parse_scalar(rest))
-        return items
-
-    def _parse_seq_map_item(self, rest: str, seq_indent: int):
-        k, v = _split_kv(rest)
-        entry = {}
-        if v in ("|", "|-", "|+", ">", ">-"):
-            entry[k] = self.read_block_scalar(seq_indent + 1)
-        elif v == "":
-            ni, nind, _ = self.next_content_line(self.idx)
-            entry[k] = self.parse_node(nind) if (ni < self.n and nind > seq_indent) else None
-        else:
-            entry[k] = _parse_scalar(v)
-        ni, nind, ncontent = self.next_content_line(self.idx)
-        if ni < self.n and nind > seq_indent and not (ncontent == "-" or ncontent.startswith("- ")):
-            for mk, mv in self.parse_map(nind).items():
-                if mk in entry:
-                    raise ValueError(f"Duplicate YAML key: {mk}")
-                entry[mk] = mv
-        return entry
-
-    def parse_map(self, map_indent: int):
-        mapping = {}
-        while True:
-            i, indent, content = self.next_content_line(self.idx)
-            if i >= self.n or indent != map_indent or content == "-" or content.startswith("- "):
-                break
-            self.idx = i + 1
-            k, v = _split_kv(content)
-            if k in mapping:
-                raise ValueError(f"Duplicate YAML key at indent {map_indent}: {k}")
-            if v in ("|", "|-", "|+", ">", ">-"):
-                mapping[k] = self.read_block_scalar(map_indent)
-            elif v == "":
-                ni, nind, ncontent = self.next_content_line(self.idx)
-                if ni < self.n and (nind > map_indent or (nind == map_indent and (ncontent == "-" or ncontent.startswith("- ")))):
-                    mapping[k] = self.parse_node(nind)
-                else:
-                    mapping[k] = None
-            else:
-                mapping[k] = _parse_scalar(v)
-        return mapping
-
-def load(text: str):
-    raw_lines = text.splitlines()
-    for lineno, line in enumerate(raw_lines, 1):
-        if line.lstrip(" ").startswith("\t"):
-            raise ValueError(f"Tab indentation forbidden in YAML at line {lineno}")
-    parser = _Parser(raw_lines)
-    i, indent, _ = parser.next_content_line(0)
-    if i >= parser.n:
-        return None
-    result = parser.parse_node(indent)
-    rem_i, _, rem_content = parser.next_content_line(parser.idx)
-    if rem_i != parser.n:
-        raise ValueError(f"Unconsumed trailing or mis-indented YAML at line {rem_i + 1}: {rem_content!r}")
-    return result
-PY_MINI_YAML
+# with zero PyYAML dependency). -B keeps bytecode out of the tracked tree.
+MINI_YAML_DIR="$REPO_ROOT/scripts/lib"
 validate_homebrew_manifest() {
   local hb_path="$1" ver="$2" mac_arm="$3" mac_x64="$4" lin_x64="$5" lin_arm="$6"
   python3 -I - "$hb_path" "$ver" "$mac_arm" "$mac_x64" "$lin_x64" "$lin_arm" "${BINARIES[@]}" <<'PY_HB'
@@ -599,7 +351,7 @@ verify_rendered_manifest_bindings() {
 validate_rendered_nfpm_yaml() {
   local yaml_path="$1"
   local repo_root="$2"
-  python3 -I - "$TMP_DIR" "$yaml_path" "$repo_root" <<'PY_NFPM'
+  python3 -IB - "$MINI_YAML_DIR" "$yaml_path" "$repo_root" <<'PY_NFPM'
 import os, sys
 sys.path.insert(0, sys.argv[1])
 import mini_yaml
@@ -830,8 +582,8 @@ PY_MUT_HB2
   if HB_MUT_ERR="$(validate_homebrew_manifest "$ORACLE_TMP/packaging/homebrew/handfest.rb" "1.2.3" "$SHA_MAC_ARM" "$SHA_MAC_X64" "$SHA_LIN_X64" "$SHA_LIN_ARM" 2>&1)"; then
     fail "Homebrew verifier accepted invalid formula mutation (${hb_mut_case})"
   fi
-  [[ "$hb_mut_case" != "empty-then-filled-arch" ]] || printf '%s\n' "$HB_MUT_ERR" | grep -qF "empty architecture block" || fail "missing empty arch diagnostic: $HB_MUT_ERR"
-  [[ "$hb_mut_case" != "filled-then-empty-arch" ]] || printf '%s\n' "$HB_MUT_ERR" | grep -qF "duplicate architecture block" || fail "missing duplicate arch diagnostic: $HB_MUT_ERR"
+  [[ "$hb_mut_case" != "empty-then-filled-arch" ]] || grep -qF "empty architecture block" <<<"$HB_MUT_ERR" || fail "missing empty arch diagnostic: $HB_MUT_ERR"
+  [[ "$hb_mut_case" != "filled-then-empty-arch" ]] || grep -qF "duplicate architecture block" <<<"$HB_MUT_ERR" || fail "missing duplicate arch diagnostic: $HB_MUT_ERR"
 done
 pass "bump-from-sums.sh binds exact digests to exact active platform blocks in handfest.rb, PKGBUILD, and flake.nix"
 SHA2_MAC_ARM="aaaa111111111111111111111111111111111111111111111111111111111111"
@@ -985,7 +737,7 @@ assert_bump_unmodified
 for mf in "$BUMP_ROOT/packaging/homebrew/handfest.rb" "$BUMP_ROOT/packaging/aur/PKGBUILD" "$BUMP_ROOT/flake.nix"; do
   [[ "$(file_mode_octal "$mf")" == "0600" ]] || fail "bump-from-sums.sh widened 0600 mode on rollback for $mf"
 done
-if find "$BUMP_ROOT" \( -name '*.tmp.*' -o -name '*.bak.*' \) | grep -q .; then
+if [[ -n "$(find "$BUMP_ROOT" \( -name '*.tmp.*' -o -name '*.bak.*' \))" ]]; then
   fail "bump-from-sums.sh left behind temp/backup files after mid-commit rollback"
 fi
 SYM_BUMP_DIR="$TMP_DIR/bump-symlink-test"
@@ -1071,7 +823,7 @@ grep -qF 'handfest --version' "$REPO_ROOT/packaging/homebrew/handfest.rb" || fai
 grep -qF "options=('!strip' '!debug')" "$REPO_ROOT/packaging/aur/PKGBUILD" || fail "PKGBUILD missing options=('!strip' '!debug')"
 grep -qF 'autoPatchelfHook' "$REPO_ROOT/flake.nix" || fail "flake.nix missing autoPatchelfHook"
 
-grep -qF 'sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/README.md" || fail "README.md missing staged 0644 install for APT keyring"
+grep -qF 'sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/apt-dnf-install.md" || fail "apt-dnf-install.md missing staged 0644 install for APT keyring"
 grep -qF 'packaging/install-release.sh' "$REPO_ROOT/packaging/README.md" || fail "README.md missing packaging/install-release.sh reference"
 grep -qF 'sha256sum -c -' "$REPO_ROOT/packaging/README.md" || fail "README.md missing Linux sha256sum -c -"
 grep -qF 'shasum -a 256 -c -' "$REPO_ROOT/packaging/README.md" || fail "README.md missing macOS shasum -a 256 -c -"
@@ -1080,12 +832,13 @@ grep -qF '2.39' "$REPO_ROOT/packaging/README.md" || fail "README.md missing glib
 
 RECIPE_DIR="$TMP_DIR/recipes"
 mkdir -p "$RECIPE_DIR"
-python3 -I - "$REPO_ROOT/packaging/README.md" "$REPO_ROOT/packaging/pages/index.html" "$RECIPE_DIR" <<'PY_RECIPES'
+python3 -I - "$REPO_ROOT/packaging/README.md" "$REPO_ROOT/packaging/pages/index-apt-dnf.html" "$RECIPE_DIR" "$REPO_ROOT/packaging/apt-dnf-install.md" <<'PY_RECIPES'
 import html, os, re, sys
 
 readme_text = open(sys.argv[1], encoding="utf-8").read()
 html_text = open(sys.argv[2], encoding="utf-8").read()
 out_dir = sys.argv[3]
+apt_dnf_text = open(sys.argv[4], encoding="utf-8").read()
 
 def extract_section_bash(text: str, heading_prefix: str) -> str:
     m = re.search(rf"^{re.escape(heading_prefix)}.*?\n```bash\n(.*?)\n```", text, flags=re.MULTILINE | re.DOTALL)
@@ -1096,22 +849,22 @@ def extract_section_bash(text: str, heading_prefix: str) -> str:
 
 linux_tar = extract_section_bash(readme_text, "#### Linux")
 macos_tar = extract_section_bash(readme_text, "#### macOS")
-readme_apt = extract_section_bash(readme_text, "### Linux — Debian / Ubuntu (APT")
-readme_dnf = extract_section_bash(readme_text, "### Linux — Fedora / RHEL / openSUSE (DNF")
+readme_apt = extract_section_bash(apt_dnf_text, "### Linux — Debian / Ubuntu (APT")
+readme_dnf = extract_section_bash(apt_dnf_text, "### Linux — Fedora / RHEL / openSUSE (DNF")
 
 m_html_apt = re.search(r"<h2>Debian / Ubuntu \(APT\)</h2>\s*<pre><code>(.*?)</code></pre>", html_text, flags=re.DOTALL)
 if not m_html_apt:
-    sys.stderr.write("FAIL: could not extract APT recipe from packaging/pages/index.html\n")
+    sys.stderr.write("FAIL: could not extract APT recipe from packaging/pages/index-apt-dnf.html\n")
     sys.exit(1)
 pages_apt = html.unescape(m_html_apt.group(1))
 
 m_html_dnf = re.search(r"<h2>Fedora / RHEL / openSUSE \(DNF\)</h2>\s*<pre><code>(.*?)</code></pre>", html_text, flags=re.DOTALL)
 if not m_html_dnf:
-    sys.stderr.write("FAIL: could not extract DNF recipe from packaging/pages/index.html\n")
+    sys.stderr.write("FAIL: could not extract DNF recipe from packaging/pages/index-apt-dnf.html\n")
     sys.exit(1)
 pages_dnf = html.unescape(m_html_dnf.group(1))
 
-for label, apt_recipe in (("packaging/README.md", readme_apt), ("packaging/pages/index.html", pages_apt)):
+for label, apt_recipe in (("packaging/apt-dnf-install.md", readme_apt), ("packaging/pages/index-apt-dnf.html", pages_apt)):
     if re.search(r"curl\b[^&]*\|\s*sudo\s+tee\b", apt_recipe):
         sys.stderr.write(f"FAIL: {label} APT recipe pipes curl into tee (masks curl failure)\n")
         sys.exit(1)
@@ -1317,17 +1070,17 @@ for dnf_recipe in "readme-dnf.sh" "pages-dnf.sh"; do
     || fail "$dnf_recipe did not install handfest.repo with 0644 mode"
 done
 
-grep -qF 'href="handfest-archive-keyring.asc"' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing keyring link"
-grep -qF 'href="handfest-archive-keyring.fingerprint.txt"' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing fingerprint file link"
-grep -qF 'href="apt/dists/stable/Release"' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing direct APT Release link"
-grep -qF 'href="rpm/handfest.repo"' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing direct DNF repo link"
-grep -qF 'sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing staged 0644 install for APT keyring"
-grep -qF 'gpg --show-keys --with-fingerprint /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/pages/index.html" || fail "pages/index.html missing gpg --show-keys --with-fingerprint command"
-if grep -Eq 'href="(apt|rpm)/"' "$REPO_ROOT/packaging/pages/index.html"; then
-  fail "pages/index.html must not link to directory URLs without index.html"
+grep -qF 'href="handfest-archive-keyring.asc"' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing keyring link"
+grep -qF 'href="handfest-archive-keyring.fingerprint.txt"' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing fingerprint file link"
+grep -qF 'href="apt/dists/stable/Release"' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing direct APT Release link"
+grep -qF 'href="rpm/handfest.repo"' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing direct DNF repo link"
+grep -qF 'sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing staged 0644 install for APT keyring"
+grep -qF 'gpg --show-keys --with-fingerprint /usr/share/keyrings/handfest-archive-keyring.asc' "$REPO_ROOT/packaging/pages/index-apt-dnf.html" || fail "pages/index-apt-dnf.html missing gpg --show-keys --with-fingerprint command"
+if grep -Eq 'href="(apt|rpm)/"' "$REPO_ROOT/packaging/pages/index-apt-dnf.html"; then
+  fail "pages/index-apt-dnf.html must not link to directory URLs without index.html"
 fi
 
-python3 -I - "$TMP_DIR" "$REPO_ROOT/.github/workflows/release.yml" <<'PY_RELEASE'
+python3 -IB - "$MINI_YAML_DIR" "$REPO_ROOT/.github/workflows/release.yml" <<'PY_RELEASE'
 import re, sys
 sys.path.insert(0, sys.argv[1])
 import mini_yaml
@@ -1379,17 +1132,29 @@ expected_stable_if = (
     "${{ success() && needs.verify.outputs.is_stable == 'true' "
     "&& !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}"
 )
-for job_name in ("pages", "tap"):
+expected_pages_if = expected_stable_if.replace(" }}", " && needs.signing-key.outputs.present == 'true' }}")
+for job_name, expected_needs, expected_if in (
+    ("pages", ["verify", "publish", "signing-key"], expected_pages_if),
+    ("signing-key", ["verify", "publish"], expected_stable_if),
+    ("tap", ["verify", "publish"], expected_stable_if),
+):
     needs = jobs[job_name].get("needs")
-    if needs != ["verify", "publish"]:
-        sys.stderr.write(f"FAIL: {job_name} job must declare needs: [verify, publish], got {needs!r}\n")
+    if needs != expected_needs:
+        sys.stderr.write(f"FAIL: {job_name} job must declare needs: {expected_needs}, got {needs!r}\n")
         sys.exit(1)
     cond = jobs[job_name].get("if")
-    if cond != expected_stable_if:
+    if cond != expected_if:
         sys.stderr.write(
-            f"FAIL: {job_name} job if: expression mismatch:\n  got:      {cond!r}\n  expected: {expected_stable_if!r}\n"
+            f"FAIL: {job_name} job if: expression mismatch:\n  got:      {cond!r}\n  expected: {expected_if!r}\n"
         )
         sys.exit(1)
+
+# The job that reads the signing key runs one step and holds nothing else.
+key_job = jobs["signing-key"]
+key_steps = key_job["steps"]
+if key_job.get("permissions") != {} or "environment" in key_job or len(key_steps) != 1 or "uses" in key_steps[0]:
+    sys.stderr.write("FAIL: signing-key job must have no permission, no environment, no action and one step\n")
+    sys.exit(1)
 
 pages_steps = "\n".join(str(s.get("run", "")) for s in jobs["pages"]["steps"])
 if "site/handfest-archive-keyring.fingerprint.txt" not in pages_steps:
@@ -1397,6 +1162,11 @@ if "site/handfest-archive-keyring.fingerprint.txt" not in pages_steps:
     sys.exit(1)
 PY_RELEASE
 pass "Homebrew, PKGBUILD, flake.nix, tarball & APT behavioral recipes, Pages HTML, and release.yml invariants verified"
+pass "channel tarballs: a wrong checksum or provenance stops both recipes before extraction, a right one installs five programs"
+[[ "$(channel_sums)" == "$CHANNEL_SUMS" ]] || fail "the suite changed a tracked channel file"
+for channel in homebrew aur nix; do
+  pass "channel ${channel}: synthetic checksums rendered into their own place, wrong and placeholder sums refused, tracked files unchanged"
+done
 # 5. Verify open-channel-pr.sh safety invariants + local bare git origin initial/retry/closed/numeric-branch/ignored/symlink tests
 DUMMY_TOKEN="synthetic-test-token" "$REPO_ROOT/packaging/open-channel-pr.sh" \
   --repo "feedback-loop-ai/homebrew-tap" \
@@ -1812,7 +1582,7 @@ for ambient_ps in GIT_GLOB_PATHSPECS GIT_ICASE_PATHSPECS; do
       --title "handfest nochange ${ambient_ps}" \
       --token-env "DUMMY_TOKEN" 2>&1
   )"
-  printf '%s\n' "$NOCHANGE_OUT" | grep -qF "No changes to Formula/handfest.rb in feedback-loop-ai/homebrew-tap; skipping PR." \
+  grep -qF "No changes to Formula/handfest.rb in feedback-loop-ai/homebrew-tap; skipping PR." <<<"$NOCHANGE_OUT" \
     || fail "open-channel-pr.sh tracked no-change failed under ${ambient_ps}=1: ${NOCHANGE_OUT}"
 
   AMBIENT_BR="bump-ambient-${ambient_ps}"
@@ -1943,10 +1713,10 @@ for mode_spec in \
   LEAK_OUT="$(LEAK_MODE="$mode" HANDFEST_BIN="$LEAK_BIN" "$REPO_ROOT/scripts/bootstrap-bench.sh" 2>&1)"
   LEAK_RC=$?
   set -e
-  if [[ "$LEAK_RC" -eq 0 ]] || ! printf '%s\n' "$LEAK_OUT" | grep -qF "$expected_msg"; then
+  if [[ "$LEAK_RC" -eq 0 ]] || ! grep -qF "$expected_msg" <<<"$LEAK_OUT"; then
     fail "bootstrap-bench.sh mode=${mode} expected '${expected_msg}', got rc=${LEAK_RC}: ${LEAK_OUT}"
   fi
-  if printf '%s\n' "$LEAK_OUT" | grep -qiF "$LEAK_SECRET" || printf '%s\n' "$LEAK_OUT" | grep -qF "RAW_SENTINEL_TOKEN_DO_NOT_LEAK"; then
+  if grep -qiF "$LEAK_SECRET" <<<"$LEAK_OUT" || grep -qF "RAW_SENTINEL_TOKEN_DO_NOT_LEAK" <<<"$LEAK_OUT"; then
     fail "bootstrap-bench.sh mode=${mode} leaked raw profile value/secret in diagnostics: ${LEAK_OUT}"
   fi
 done
@@ -1980,4 +1750,13 @@ printf 'pwd() { if [[ "${1:-}" == "-P" && "$PWD" == *-scratch/* ]]; then echo "s
 )
 pass "install-release.sh leading-dash TMPDIR (-scratch), pwd -P failure cleanup, and early EXIT trap verified"
 
+# 9. The release workflow's own step scripts, and what the v0.1.0 documents offer
+python3 -I "$REPO_ROOT/scripts/test-release-workflow.py"
+pass "release workflow: tags, equal archives, checksums, release notes, signing key and tap token"
+python3 -I "$REPO_ROOT/scripts/check-release-documents.py"
+python3 -I "$REPO_ROOT/scripts/test-release-documents.py"
+pass "release documents: no APT or DNF offer, checklist, release notes, and each rule fails when it must"
+
+# The parts after the first comparison must not change them either.
+[[ "$(channel_sums)" == "$CHANNEL_SUMS" ]] || fail "a later part of the suite changed a tracked channel file"
 echo "ALL PACKAGING TESTS PASSED (${PASS_COUNT} checks)"

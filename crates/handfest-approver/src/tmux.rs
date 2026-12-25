@@ -432,7 +432,7 @@ mod caller {
     }
 }
 
-/// `tmux display-popup` WYSIWYS approval prompt backed by a pluggable [`CommandRunner`].
+/// `tmux display-popup` WYSIWYS approval prompt backed by a pluggable [`BoundedCommandRunner`].
 ///
 /// Discovers the most recently active interactive attached `tmux` client per request, writes the
 /// canonical WYSIWYS view to a private `0600` file inside a `0700` temporary directory, and floats
@@ -461,7 +461,7 @@ impl TmuxPrompt<SystemCommandRunner> {
 }
 
 impl<R: BoundedCommandRunner> TmuxPrompt<R> {
-    /// Constructs a `tmux` prompt backed by a custom [`CommandRunner`].
+    /// Constructs a `tmux` prompt backed by a custom [`BoundedCommandRunner`].
     #[must_use]
     pub const fn new(runner: R) -> Self {
         Self {

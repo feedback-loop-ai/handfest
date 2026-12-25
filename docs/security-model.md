@@ -1,6 +1,6 @@
 # Handfest Security Model
 
-Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace at `ef40b08`, with decisions from a server's own facts added since by HF-202, lists filtered by row added since by HF-204 and identified operations added since by HF-207.
+Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace at `ef40b08`, with decisions from a server's own facts added since by HF-202, lists filtered by row added since by HF-204 and identified operations added since by HF-207. It was checked again at `7b965c1c`.
 
 ---
 
@@ -100,7 +100,7 @@ The strength of the out-of-band approval boundary depends on how the agent, prom
 
 ## 3. Attack Families & Hardening Matrix
 
-Adapted from Table 1 of the paper and expanded for `ef40b08`:
+Adapted from Table 1 of the paper and expanded for `7b965c1c`:
 
 | Attack Surface | Layer | Failure Mode Prevented | Implemented Defense | Regression Tests |
 | --- | --- | --- | --- | --- |
@@ -117,7 +117,7 @@ Adapted from Table 1 of the paper and expanded for `ef40b08`:
 
 ## 4. Explicit Non-Goals & Remaining Assumptions
 
-Several limitations noted in the paper (`344df89`) have since been implemented (at `ef40b08`): the operator trust policy (`--trust-policy`), hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
+Several limitations noted in the paper (`344df89`) have since been implemented (at `7b965c1c`): the operator trust policy (`--trust-policy`), hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
 
 The following boundaries remain **explicit non-goals or open assumptions**:
 * **Popup confirmation (HF-907).** The trust placed in the confirmation path assumes that an approval reflects the principal's answer. The `tmux` popup approves only on one clear answer and denies ambiguous input. It cannot tell who types that answer: whoever can type into the attached `tmux` client can approve.

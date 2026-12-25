@@ -6,7 +6,7 @@
       "name": "handfest",
       "base": "main",
       "branch": "main",
-      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "snapshot_sha": "b70e4a031f6f7a1281fdde1d97cea2d5bb2755d3",
       "implementation_sha": "fe3438c2a2f8a306685534ff0ddf0377ab0e0aa7",
       "sources": [
         "plugins/install.sh",
@@ -16,7 +16,8 @@
         "plugins/systemd/handfest-approver.service.example"
       ],
       "evidence": [
-        "plugins/tests/test-hooks.sh"
+        "plugins/tests/test-hooks.sh",
+        "plugins/tests/test-installer-refusals.py"
       ]
     }
   ]

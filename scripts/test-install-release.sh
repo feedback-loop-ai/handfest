@@ -23,7 +23,7 @@ DOCTOR_OUT="$(SSH_CONNECTION="1.2.3.4 55555 5.6.7.8 22" "$REPO_ROOT/packaging/in
   --check-only --bin-dir "$INST_DIR/check-bin" --handfest-home "$INST_DIR/check-hf")"
 [[ ! -e "$INST_DIR/check-bin" && ! -e "$INST_DIR/check-hf" ]] || fail "install-release.sh --check-only created directories"
 for expected_tok in "Platform:" "Topology:" "tmux" "zenity" "osascript" "ssh-keygen" "fido2-assert" "gpg" "pkcs11-tool" "systemctl" "RemoteForward" "--ssh-key" "--key"; do
-  printf '%s\n' "$DOCTOR_OUT" | grep -qF -- "$expected_tok" || fail "install-release.sh --check-only missing '${expected_tok}'"
+  grep -qF -- "$expected_tok" <<<"$DOCTOR_OUT" || fail "install-release.sh --check-only missing '${expected_tok}'"
 done
 
 # 8b. Valid offline install + setgid 2755 handfest-home stripped strictly to 0700 (not 2700)
@@ -273,7 +273,7 @@ assert_cmd_fails_with "rolling back previously installed binaries" "install-rele
   || fail "install-release.sh rollback did not preserve pre-existing binary mode"
 [[ ! -e "$RB_BIN/handfest-approver" && ! -e "$RB_BIN/handfest-mcp" ]] \
   || fail "install-release.sh rollback left newly installed binaries behind"
-if find "$RB_BIN" \( -name '*.tmp.*' -o -name '*.bak.*' \) | grep -q .; then
+if [[ -n "$(find "$RB_BIN" \( -name '*.tmp.*' -o -name '*.bak.*' \))" ]]; then
   fail "install-release.sh rollback left behind temp/backup files"
 fi
 
@@ -437,7 +437,7 @@ assert_cmd_fails_with "refusing symlink installation target" "install-release.sh
   || fail "install-release.sh wrote files into external symlinked target directory"
 [[ -L "$SYMTGT_BIN/handfest" ]] \
   || fail "install-release.sh altered symlink target despite refusal"
-if find "$SYMTGT_BIN" \( -name '*.tmp.*' -o -name '*.bak.*' \) | grep -q .; then
+if [[ -n "$(find "$SYMTGT_BIN" \( -name '*.tmp.*' -o -name '*.bak.*' \))" ]]; then
   fail "install-release.sh leaked temp/backup files on symlink target refusal"
 fi
 
@@ -455,7 +455,7 @@ assert_cmd_fails_with "refusing non-regular installation target" "install-releas
     --bin-dir "$FIFO_BIN" \
     --handfest-home "$INST_DIR/fifo-hf"
 [[ -p "$FIFO_BIN/handfest" ]] || fail "install-release.sh altered FIFO target despite refusal"
-if find "$FIFO_BIN" \( -name '*.tmp.*' -o -name '*.bak.*' \) | grep -q .; then
+if [[ -n "$(find "$FIFO_BIN" \( -name '*.tmp.*' -o -name '*.bak.*' \))" ]]; then
   fail "install-release.sh leaked temp/backup files on FIFO target refusal"
 fi
 
@@ -473,7 +473,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   UNREAD_RC=$?
   set -e
   [[ "$UNREAD_RC" -ne 0 ]] || fail "install-release.sh succeeded despite 0111 unreadable pre-existing binary"
-  if find "$UNREAD_BIN" \( -name '*.tmp.*' -o -name '*.bak.*' \) | grep -q .; then
+  if [[ -n "$(find "$UNREAD_BIN" \( -name '*.tmp.*' -o -name '*.bak.*' \))" ]]; then
     fail "install-release.sh leaked .tmp.* or .bak.* on 0111 binary backup failure"
   fi
   chmod 0644 "$UNREAD_BIN/handfest"
@@ -512,14 +512,14 @@ RBF_OUT="$(env PATH="$RBF_MV_DIR:$PATH" "$REPO_ROOT/packaging/install-release.sh
 RBF_RC=$?
 set -e
 [[ "$RBF_RC" -ne 0 ]] || fail "install-release.sh unexpectedly succeeded on double mv failure"
-printf '%s\n' "$RBF_OUT" | grep -qF "rollback failed for ${RBF_BIN}/handfest; preserved backup at " \
+grep -qF "rollback failed for ${RBF_BIN}/handfest; preserved backup at " <<<"$RBF_OUT" \
   || fail "install-release.sh rollback failure did not report preserved backup path: ${RBF_OUT}"
 PRESERVED_BAK="$(printf '%s\n' "$RBF_OUT" | sed -n 's/^ERROR: rollback failed for .*preserved backup at //p' | head -n 1)"
 [[ -n "$PRESERVED_BAK" && -f "$PRESERVED_BAK" ]] \
   || fail "install-release.sh deleted preserved backup copy on rollback failure: ${PRESERVED_BAK}"
 [[ "$(cat "$PRESERVED_BAK")" == $'#!/bin/sh\necho sole-recovery-copy' ]] \
   || fail "install-release.sh preserved backup content mismatch"
-if find "$RBF_BIN" -name '*.tmp.*' | grep -q .; then
+if [[ -n "$(find "$RBF_BIN" -name '*.tmp.*')" ]]; then
   fail "install-release.sh leaked staged .tmp.* files after failed rollback"
 fi
 

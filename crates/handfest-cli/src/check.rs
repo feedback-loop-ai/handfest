@@ -45,8 +45,8 @@ pub(crate) struct CheckCliArgs {
     chain: Vec<PathBuf>,
     #[command(flatten)]
     candidates: CandidateFiles,
-    /// Concrete requesting actor KeyId (e.g. ed25519:<hex>).
-    #[arg(long)]
+    /// Concrete requesting actor KeyId (e.g. `ed25519:<hex>`).
+    #[arg(long, help = "Concrete requesting actor KeyId (e.g. ed25519:<hex>)")]
     actor_key: String,
     /// Concrete action identifier (e.g. git.pr.merge). Mutually exclusive with --policy-map.
     #[arg(

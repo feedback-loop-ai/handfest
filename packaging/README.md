@@ -9,7 +9,7 @@ Every package installs all five Handfest binaries:
 - `handfest-exec` — deterministic command-execution PEP
 - `handfest-http` — deterministic HTTP proxy PEP
 
-Linux `.deb` and `.rpm` packages also install the example systemd user unit at `/usr/share/doc/handfest/examples/handfest-approver.service` alongside `LICENSE-MIT` and `LICENSE-APACHE`.
+The Linux `.deb` and `.rpm` files attached to a release come from no signed repository. They also install the example systemd user unit at `/usr/share/doc/handfest/examples/handfest-approver.service` alongside `LICENSE-MIT` and `LICENSE-APACHE`.
 
 ---
 
@@ -20,7 +20,7 @@ Upgrading stops every agent that uses a v1 ledger until you run `handfest transi
 Every distribution channel consumes the **exact same release artifacts** compiled once in the cold-tree `build` job of [`.github/workflows/release.yml`](../.github/workflows/release.yml):
 
 1. Zero build caches are restored (`persist-credentials: false`, `cargo build --release --locked --all-features --bins`).
-2. Each platform builds the 5 binaries once and packages `handfest-<platform>.tar.gz` (plus `.deb` and `.rpm` via pinned `nfpm` from the exact same `target/<triple>/release/` directory on Linux).
+2. Each platform builds the 5 binaries once and packages `handfest-<platform>.tar.gz` (plus `.deb` and `.rpm` via pinned `nfpm`, checked against [`nfpm-checksums.txt`](nfpm-checksums.txt), from the exact same `target/<triple>/release/` directory on Linux).
 3. Every archive and package is attested with `actions/attest-build-provenance` before publication.
 4. Downstream channels (GitHub Pages APT/DNF repos, Homebrew tap, Arch AUR `handfest-bin`, Nix flake) consume those exact SHA-256-verified attested artifacts and `SHA256SUMS` — they never recompile from source or mutate `.deb`/`.rpm` payloads.
    - Arch AUR (`packaging/aur/PKGBUILD`) sets `options=('!strip' '!debug')` so `makepkg` never strips or modifies the attested release binaries.
@@ -36,13 +36,13 @@ Native `.deb` and `.rpm` packages declare explicit minimum dependencies in [`pac
 
 ## Channel Status
 
-The definitions below are checked in, and the offline packaging suite checks them with synthetic artifacts. A channel is available only when both kinds of evidence are recorded for it. Neither has been recorded for any channel, so all six are **unverified**.
+The definitions below are checked in, and the offline packaging suite checks them with synthetic artifacts. A channel is available only when both kinds of evidence are recorded for it. Neither has been recorded for any channel, so all six are **unverified**. APT and DNF are also **not offered for `v0.1.0`**: that release ships without them.
 
 | Channel | Target Platforms | Manifest / Builder | Status |
 |---|---|---|---|
 | GitHub Releases tarballs + `SHA256SUMS` | Linux (`x86_64`, `aarch64`, glibc `>= 2.39`), macOS (`arm64`, `x86_64`) | `.github/workflows/release.yml` | Checked in; availability unverified |
-| Debian / Ubuntu signed APT repo (GitHub Pages) | Linux (`amd64`, `arm64`, `libc6 >= 2.39`) | `packaging/nfpm.yaml`, `packaging/apt/build-repo.sh` | Checked in; availability unverified |
-| Fedora / RHEL / openSUSE signed DNF repo (GitHub Pages) | Linux (`x86_64`, `aarch64`, `glibc >= 2.39`) | `packaging/nfpm.yaml`, `packaging/rpm/build-repo.sh` | Checked in; availability unverified |
+| Debian / Ubuntu signed APT repo (GitHub Pages) | Linux (`amd64`, `arm64`, `libc6 >= 2.39`) | `packaging/nfpm.yaml`, `packaging/apt/build-repo.sh` | Not offered for `v0.1.0`; definition checked in |
+| Fedora / RHEL / openSUSE signed DNF repo (GitHub Pages) | Linux (`x86_64`, `aarch64`, `glibc >= 2.39`) | `packaging/nfpm.yaml`, `packaging/rpm/build-repo.sh` | Not offered for `v0.1.0`; definition checked in |
 | Homebrew tap (`feedback-loop-ai/tap/handfest`) | macOS (`arm64`, `x86_64`), Linux (`x86_64`, `aarch64`, glibc `>= 2.39`) | `packaging/homebrew/handfest.rb`, `packaging/open-channel-pr.sh` | Checked in; availability unverified |
 | Arch Linux AUR (`handfest-bin`) | Linux (`x86_64`, `aarch64`, glibc `>= 2.39`) | `packaging/aur/PKGBUILD` | Checked in; availability unverified |
 | Nix Flake (`github:feedback-loop-ai/handfest`) | Linux & macOS (`x86_64`, `aarch64`) | `flake.nix` | Checked in; availability unverified |
@@ -56,7 +56,7 @@ The definitions below are checked in, and the offline packaging suite checks the
 | AUR | Published `handfest-bin` package definition with real asset digests | Package built and installed on a compatible Arch target |
 | Nix | Published flake revision with the real digests of the published assets | Installed from that revision on a supported target |
 
-A tag, a rendered manifest or a passing local installer test alone leaves a channel unverified. [HF-111](../backlog/stories/HF-111.md) proposes the release rehearsal and the operator checklist.
+A tag, a rendered manifest or a passing local installer test alone leaves a channel unverified. The [release checklist](../docs/reference/release-checklist.md) says what each step shows and what a person still has to do.
 
 > **Accuracy note:** All channel manifests currently carry zeroed placeholder digests (`0000...0000`) until the first `v*` release tag is pushed and `packaging/bump-from-sums.sh` populates real `SHA256SUMS` digests.
 
@@ -66,51 +66,38 @@ A tag, a rendered manifest or a passing local installer test alone leaves a chan
 
 Configure the following repository settings and secrets in `feedback-loop-ai/handfest` (never commit private keys or tokens to git):
 
-1. **GitHub Pages (for signed APT & DNF repositories):**
+1. **GitHub Pages (only for signed APT & DNF repositories, not for `v0.1.0`):**
    - Go to **Settings -> Pages -> Build and deployment** and set **Source** to **GitHub Actions**.
-2. **APT / DNF GPG Signing Key Secrets:**
+   - Go to **Settings -> Environments -> github-pages** and allow tags that match `v*`. GitHub makes this environment for the default branch alone, and it then refuses the `pages` job of a tag.
+2. **APT / DNF GPG Signing Key Secrets (optional; leave them unset for `v0.1.0`):**
    - Generate a dedicated release signing keypair (Ed25519 or RSA-4096) and export the ASCII-armored private key.
    - Store the armored private key in repository secret **`HANDFEST_APT_SIGNING_KEY`**.
    - If the key is passphrase-protected, store the passphrase in repository secret **`HANDFEST_APT_SIGNING_KEY_PASSPHRASE`**. Both `packaging/apt/build-repo.sh` and `packaging/rpm/build-repo.sh` pass passphrases strictly via stdin (`--passphrase-fd 0`), never on `argv`.
-   - The `pages` job fails closed if `HANDFEST_APT_SIGNING_KEY` is unset.
+   - It has to be a repository secret. The `signing-key` job runs outside the `github-pages` environment and does not see a secret of that environment.
+   - Without `HANDFEST_APT_SIGNING_KEY` the release run leaves the repositories out with a notice and still succeeds. With it, a key that cannot be imported or cannot sign fails the run. An unsigned repository is never published.
 3. **Homebrew Tap (`feedback-loop-ai/homebrew-tap`):**
    - Create repository `feedback-loop-ai/homebrew-tap` with a `Formula/` directory.
    - Create a fine-grained PAT scoped only to `feedback-loop-ai/homebrew-tap` (`Contents: Read and write`, `Pull requests: Read and write`) and store it as repository secret **`HANDFEST_TAP_TOKEN`**.
    - If `HANDFEST_TAP_TOKEN` is unset, the `tap` job logs a warning and skips opening the tap PR cleanly.
 4. **Cutting a Release:**
-   - Update `[workspace.package] version` in `Cargo.toml` and `Cargo.lock`, merge to `main`.
+   - Update `[workspace.package] version` and the versions of the five inner crates under `[workspace.dependencies]` in `Cargo.toml`, let Cargo update `Cargo.lock`, and merge to `main`. A pre-release does not build while the inner crates still ask for another version.
    - Tag and push `vX.Y.Z` (the `verify` job enforces an exact match between `vX.Y.Z` and `Cargo.toml`).
    - Pre-release tags containing `-` (such as `v0.1.0-rc.1`) publish a GitHub Pre-release only and automatically skip the stable APT/DNF `pages` deployment and Homebrew `tap` PR jobs; `packaging/bump-from-sums.sh` rejects pre-release versions to keep stable channels clean.
    - After `SHA256SUMS` is published on a stable GitHub Release, run `./packaging/bump-from-sums.sh --version X.Y.Z --sums SHA256SUMS` to commit updated `flake.nix`, `packaging/homebrew/handfest.rb`, and `packaging/aur/PKGBUILD` (and push `packaging/aur/PKGBUILD` to the AUR `handfest-bin` repository).
+
+### Switching APT and DNF on
+
+This is one reviewed change and one setting, for a release after `v0.1.0`:
+
+1. Copy the two recipes of [apt-dnf-install.md](apt-dnf-install.md) back into this page and `pages/index-apt-dnf.html` over `pages/index.html`, each without its notice.
+2. In the same change adapt `scripts/check-release-documents.py`, which refuses APT and DNF instructions, the statements of the release documents and the paths that the packaging suite reads.
+3. Set the Pages source and the signing key secrets as described above, then push the tag.
 
 ---
 
 ## User Install Commands (Unverified Until a Channel Is Published)
 
 These commands show how each channel is meant to be used. A pushed tag does not make them work. Use one only after its channel has both kinds of evidence listed under [Channel Status](#channel-status).
-
-### Linux — Debian / Ubuntu (APT, glibc `>= 2.39`)
-```bash
-tmp=$(mktemp) \
-  && curl -fsSL https://feedback-loop-ai.github.io/handfest/handfest-archive-keyring.asc -o "$tmp" \
-  && sudo install -d -m 0755 /usr/share/keyrings \
-  && sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc \
-  && rm -f "$tmp" \
-  && echo "deb [signed-by=/usr/share/keyrings/handfest-archive-keyring.asc] https://feedback-loop-ai.github.io/handfest/apt stable main" \
-    | sudo tee /etc/apt/sources.list.d/handfest.list >/dev/null \
-  && sudo chmod 0644 /etc/apt/sources.list.d/handfest.list \
-  && sudo apt-get update \
-  && sudo apt-get install -y handfest
-```
-
-### Linux — Fedora / RHEL / openSUSE (DNF, glibc `>= 2.39`)
-```bash
-tmp=$(mktemp) \
-  && curl -fsSL https://feedback-loop-ai.github.io/handfest/rpm/handfest.repo -o "$tmp" \
-  && sudo install -m 0644 "$tmp" /etc/yum.repos.d/handfest.repo \
-  && rm -f "$tmp" \
-  && sudo dnf install -y handfest
-```
 
 ### Linux — Arch Linux (AUR)
 ```bash

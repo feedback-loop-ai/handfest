@@ -17,7 +17,7 @@ Literal markers in local fixture checks below locate the evidence at `8c38fc6`. 
 - [X] The active policy is byte-identical across reinstall and the service command retains the intended path.
 
 - [`test_t008_compatibility_modes_and_refusals`](../../../plugins/tests/test-installer-refusals.py#L34), which replaced `INSTALL_DOLLAR_HOME` in HF-904
-- [`policy-map.json`](../../../plugins/tests/test-hooks.sh#L290)
+- [`policy-map.json`](../../../plugins/tests/test-hooks.sh#L292)
 
 ## Scope check
 

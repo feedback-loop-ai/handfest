@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Handfest Package Repositories (APT &amp; DNF)</title>
+  <title>Handfest</title>
   <style>
     :root { color-scheme: light dark; }
     body {
@@ -33,63 +33,21 @@
   </style>
 </head>
 <body>
-  <h1>Handfest Package Repositories</h1>
+  <h1>Handfest</h1>
   <p>
-    Signed <strong>APT</strong> (Debian / Ubuntu, <code>libc6 &gt;= 2.39</code>) and
-    <strong>DNF / RPM</strong> (Fedora / RHEL / openSUSE, <code>glibc &gt;= 2.39</code>)
-    repositories for <a href="https://github.com/feedback-loop-ai/handfest">Handfest</a>.
-    Every package contains the exact five pre-built binaries
-    (<code>handfest</code>, <code>handfest-approver</code>, <code>handfest-mcp</code>,
-    <code>handfest-exec</code>, <code>handfest-http</code>) attested with GitHub Build Provenance.
+    <a href="https://github.com/feedback-loop-ai/handfest">Handfest</a> decides whether an agent may
+    act, from mandates that people sign. Its programs are attached to the
+    <a href="https://github.com/feedback-loop-ai/handfest/releases">GitHub Releases</a>.
   </p>
-
-  <div class="note">
-    <strong>Published Artifacts:</strong>
-    <a href="handfest-archive-keyring.asc">handfest-archive-keyring.asc</a>
-    &middot;
-    <a href="handfest-archive-keyring.fingerprint.txt">handfest-archive-keyring.fingerprint.txt</a>
-    &middot;
-    <a href="apt/dists/stable/Release">APT Release</a>
-    &middot;
-    <a href="rpm/handfest.repo">DNF repo config</a>
-    &middot;
-    <a href="https://github.com/feedback-loop-ai/handfest/releases">GitHub Releases</a>
-  </div>
 
   <p class="note">
     Upgrading stops every agent that uses a v1 ledger until you run <code>handfest transition-ledger</code>.
     Back up the ledger first, and record revocations signed meanwhile before work resumes.
   </p>
 
-  <h2>Debian / Ubuntu (APT)</h2>
-  <pre><code>tmp=$(mktemp) \
-  &amp;&amp; curl -fsSL https://feedback-loop-ai.github.io/handfest/handfest-archive-keyring.asc -o "$tmp" \
-  &amp;&amp; sudo install -d -m 0755 /usr/share/keyrings \
-  &amp;&amp; sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc \
-  &amp;&amp; rm -f "$tmp" \
-  &amp;&amp; echo "deb [signed-by=/usr/share/keyrings/handfest-archive-keyring.asc] https://feedback-loop-ai.github.io/handfest/apt stable main" \
-    | sudo tee /etc/apt/sources.list.d/handfest.list &gt;/dev/null \
-  &amp;&amp; sudo chmod 0644 /etc/apt/sources.list.d/handfest.list \
-  &amp;&amp; sudo apt-get update \
-  &amp;&amp; sudo apt-get install -y handfest</code></pre>
-
-  <h2>Fedora / RHEL / openSUSE (DNF)</h2>
-  <pre><code>tmp=$(mktemp) \
-  &amp;&amp; curl -fsSL https://feedback-loop-ai.github.io/handfest/rpm/handfest.repo -o "$tmp" \
-  &amp;&amp; sudo install -m 0644 "$tmp" /etc/yum.repos.d/handfest.repo \
-  &amp;&amp; rm -f "$tmp" \
-  &amp;&amp; sudo dnf install -y handfest</code></pre>
-
-  <h2>Verification</h2>
   <p>
-    Inspect the published signing key fingerprint in
-    <a href="handfest-archive-keyring.fingerprint.txt">handfest-archive-keyring.fingerprint.txt</a>
-    and verify your downloaded keyring locally before trusting it:
-  </p>
-  <pre><code>gpg --show-keys --with-fingerprint /usr/share/keyrings/handfest-archive-keyring.asc</code></pre>
-  <p>
-    You can also verify individual release artifacts with
-    <code>gh attestation verify &lt;artifact&gt; -R feedback-loop-ai/handfest</code>.
+    There is no APT or DNF repository for v0.1.0. The <code>.deb</code> and <code>.rpm</code> files
+    attached to a release come from no signed repository.
   </p>
 </body>
 </html>

@@ -203,7 +203,7 @@ enum PoisonState {
 }
 
 /// Stateful bounded wire frame reader that permanently poisons itself if an oversized line cannot
-/// be fully drained to `\n` within [`MAX_OVERSIZED_DRAIN_BYTES`] (including EOF before `\n`), or
+/// be fully drained to `\n` within `MAX_OVERSIZED_DRAIN_BYTES` (including EOF before `\n`), or
 /// if a non-`Interrupted` I/O error or EOF occurs mid-line after bytes have already been consumed.
 #[derive(Debug)]
 pub struct FrameReader<R> {

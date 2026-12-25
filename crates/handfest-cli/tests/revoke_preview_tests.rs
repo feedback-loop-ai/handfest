@@ -451,14 +451,19 @@ fn reference_entry_matches_the_built_command() {
 #[cfg(unix)]
 #[test]
 fn output_failure_on_a_closed_pipe_exits_one() {
-    let (reader, writer) = std::io::pipe().unwrap();
+    // A shut-down socket refuses every write, as a pipe without a reader does. It does so even while
+    // a child that a neighbouring test is starting still holds a copy of the other end.
+    let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+    reader.shutdown(std::net::Shutdown::Both).unwrap();
+    let copy = reader.try_clone().unwrap();
     drop(reader);
     let output = preview_command()
         .arg("--timestamp-only=1")
-        .stdout(writer)
+        .stdout(std::os::fd::OwnedFd::from(writer))
         .stderr(Stdio::piped())
         .output()
         .unwrap();
+    drop(copy);
     assert_eq!(output.status.code(), Some(1));
     assert!(output
         .stderr

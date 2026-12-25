@@ -670,6 +670,8 @@ fn upgrade_warning_precedes_install_step() {
         .replacen('`', "<code>", 1)
         .replacen('`', "</code>", 1);
     let name = "packaging/pages/index.html";
+    assert!(page(name).contains(&html), "{name}");
+    let name = "packaging/pages/index-apt-dnf.html";
     let text = page(name);
     let step = text.find("<h2>Debian / Ubuntu (APT)</h2>").expect(name);
     assert!(text.find(&html).is_some_and(|at| at < step), "{name}");
