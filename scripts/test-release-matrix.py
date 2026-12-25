@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 
@@ -237,6 +238,22 @@ class Logic(Temporary):
         self.assertEqual(checks.PASSED.findall("test a::b ... ok\ntest c ... FAILED\ntest d ... ignored\n"), ["b"])
         rows = json.loads((ROOT / "scripts/release-observations.json").read_text())
         self.assertEqual([len({(r["ruling"], r["id"]) for r in rows[g]}) for g in ("core", "release")], [23, 16])
+        sources = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "crates").rglob("*.rs"))
+        named = {name for group in checks.GROUPS for row in rows[group] for name in row["tests"]}
+        self.assertEqual([name for name in sorted(named) if f"fn {name}(" not in sources], [])
+
+    def test_observations_item(self):
+        rows = {group: [{"ruling": "1", "id": group, "severity": "low", "tests": ["a"], "items": [], "read": []}]
+                for group in checks.GROUPS}
+        del rows["linked"][0]["ruling"], rows["linked"][0]["severity"]
+        rows["linked"][0]["tests"] = ["b"]
+        (self.work / "scripts").mkdir()
+        (self.work / "scripts/release-observations.json").write_text(json.dumps(rows))
+        for passed, outcome in (({"a", "b"}, "passed"), ({"a"}, "failed")):
+            context = SimpleNamespace(clone=self.work, out=self.work, results=[], named_tests=[(passed, 0), (passed, 0)])
+            result = checks.observations(context)
+            self.assertEqual(result.outcome, outcome, result)
+        self.assertIn("linked linked (none stated): b: not passed in both configurations", result.reason)
 
 
 class Packages(Temporary):

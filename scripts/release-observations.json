@@ -608,5 +608,60 @@
    ],
    "read": []
   }
+ ],
+ "linked": [
+  {
+   "id": "mcp-response-order",
+   "concern": "Every MCP response arrives, with its own ID and in order, also when the client ends its input behind 64 notifications",
+   "tests": [
+    "round8_eof_behind_64_notifications_aborts_tools_call_in_o1_without_burning_quota",
+    "mapping_denials_chain_with_permits_preserve_quotas_and_exact_reasons"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "id": "mcp-shutdown-time",
+   "concern": "A session whose client ends its input early still gives every reply, and a silent upstream ends within its bound. The ledger is checked apart from this",
+   "tests": [
+    "tools_call_permit_forwards_verbatim_relays_response_and_persists_receipt",
+    "subprocess_binary_smoke_test",
+    "pending_request_observes_cancellation_and_client_eof_on_silent_upstream"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "id": "ledger-lock-and-journal",
+   "concern": "Readers beside writers see no false lock or journal error, in memory and on disk",
+   "tests": [
+    "concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors",
+    "audit_snapshot_stays_consistent_under_concurrent_writes",
+    "concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader_audit",
+    "audit_snapshot_isolates_concurrent_writer_between_verify_and_track_record"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "id": "ledger-hardlink-lock",
+   "concern": "The observation of HF-103: a child process waits for the writer lock of a hard-linked ledger and gets it",
+   "tests": [
+    "hardlink_open_read_only_preserves_writer_lock_and_limit_one_across_processes"
+   ],
+   "items": [],
+   "read": []
+  },
+  {
+   "id": "joint-trial-fixtures",
+   "concern": "The receipt fixtures that failed to compile in the joint trial compile and pass",
+   "tests": [
+    "t014_constructor_and_revocation_clock_boundaries",
+    "t015_multi_item_permit_denial_empty_pregate_and_consulted_sensitivity",
+    "t017_public_v2_producers_extend_frozen_v1_prefix_without_mutating_sqlite"
+   ],
+   "items": [],
+   "read": []
+  }
  ]
 }
