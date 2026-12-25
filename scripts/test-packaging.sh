@@ -16,6 +16,11 @@ trap cleanup EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
 
+# The suite must leave the tracked channel files as they are, whatever checksums they hold.
+CHANNEL_FILES=(packaging/homebrew/handfest.rb packaging/aur/PKGBUILD flake.nix)
+channel_text() { (cd "$REPO_ROOT" && cat "${CHANNEL_FILES[@]}"); }
+CHANNEL_TEXT="$(channel_text)"
+
 PASS_COUNT=0
 pass() {
   PASS_COUNT=$((PASS_COUNT + 1))
@@ -1158,11 +1163,9 @@ if "site/handfest-archive-keyring.fingerprint.txt" not in pages_steps:
 PY_RELEASE
 pass "Homebrew, PKGBUILD, flake.nix, tarball & APT behavioral recipes, Pages HTML, and release.yml invariants verified"
 pass "channel tarballs: a wrong checksum or provenance stops both recipes before extraction, a right one installs five programs"
-for tracked in packaging/homebrew/handfest.rb packaging/aur/PKGBUILD flake.nix; do
-  grep -qE '0{64}' "$REPO_ROOT/$tracked" || fail "$tracked no longer holds its placeholder checksums"
-done
+[[ "$(channel_text)" == "$CHANNEL_TEXT" ]] || fail "the suite changed a tracked channel file"
 for channel in homebrew aur nix; do
-  pass "channel ${channel}: synthetic checksums rendered into their own place, wrong and placeholder sums refused, tracked placeholders kept"
+  pass "channel ${channel}: synthetic checksums rendered into their own place, wrong and placeholder sums refused, tracked files unchanged"
 done
 # 5. Verify open-channel-pr.sh safety invariants + local bare git origin initial/retry/closed/numeric-branch/ignored/symlink tests
 DUMMY_TOKEN="synthetic-test-token" "$REPO_ROOT/packaging/open-channel-pr.sh" \

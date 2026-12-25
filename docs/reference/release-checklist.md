@@ -92,7 +92,8 @@ Every check stands in one group.
 | `repro-programs` | Two builds in separate directories give equal programs |
 | `repro-archives` | Equal programs give equal archives |
 | `repro-packages` | Unsigned `.deb` and `.rpm` files for amd64: equal builds, contents and local indexes |
-| `hooks` | Hook and plugin tests |
+| `hooks` | Hook and plugin tests, except the rows with real mounts |
+| `hooks-mounts` | The placement tests with real mounts. Not run where the machine refuses them |
 | `installed-guidance` | Installed instructions under a short and a long temporary path |
 | `packaging-022-plain` | The packaging suite with umask 022 |
 | `packaging-022-signing` | The same with a git configuration that signs commits |
@@ -140,7 +141,7 @@ About `repro-packages`: the real `build` job builds the packages, but it does no
 | Read the verdict and the open findings of the [record](release-rehearsal.md) and decide | before the tag |
 | Choose the commit on `main`, and confirm that both CI jobs are green for exactly this commit | before the tag |
 | Repeat `cargo-deny --locked --all-features check licenses bans sources advisories` with fresh advisory data | before the tag |
-| Confirm that `HANDFEST_APT_SIGNING_KEY` is not set, neither as a repository secret nor in the `github-pages` environment | before the tag |
+| Confirm that `HANDFEST_APT_SIGNING_KEY` is not set: not as a repository secret, not as an organization secret shared with this repository, and not in the `github-pages` environment | before the tag |
 | Try the terminal prompt once, as described below | before the tag |
 | Create and push the tag `v0.1.0` | the release |
 | Run `packaging/bump-from-sums.sh` with the published `SHA256SUMS` and merge the new checksums | after the release |

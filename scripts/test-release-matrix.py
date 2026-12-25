@@ -202,6 +202,20 @@ class Logic(Temporary):
         self.assertEqual(checks.repro_programs(context).reason, "programs differ: handfest")
         self.assertEqual(checks.repro_archives(context).reason, "archives of equal programs differ")
 
+    def test_hooks_leave_out_only_the_rows_with_real_mounts(self):
+        folder = self.work / "clone/plugins/tests"
+        folder.mkdir(parents=True)
+        context = self.context(self.work / "clone")
+        for line, outcome in (("PASS: a", "passed"), (f"{checks.MOUNTS}a second mount: refused", "passed"),
+                              ("NOT RUN: a part: no reason", "not run"), (f"NOT RUN: a part: {checks.NEEDS_TREE}", "not run"),
+                              ("exit 1", "failed")):
+            with self.subTest(line=line):
+                (folder / "test-hooks.sh").write_text(line if line == "exit 1" else f"echo '{line}'")
+                self.assertEqual(checks.hooks(context).outcome, outcome)
+                shutil.rmtree(self.work / "legacy-hooks")
+        (folder / "test-operator-placement.py").write_text(f"print('{checks.MOUNTS}a second mount: refused')")
+        self.assertEqual(checks.hooks_mounts(context).outcome, "not run")
+
     def test_packaged_tests_may_miss_only_the_named_file(self):
         """A stub cargo reports the files that its list names until they are there."""
         clone, tools = self.work / "clone", self.work / "tools"

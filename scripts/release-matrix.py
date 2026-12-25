@@ -231,6 +231,7 @@ def table():
         Item("repro-archives", checks.repro_archives),
         Item("repro-packages", packages.repro_packages),
         Item("hooks", checks.hooks, aside=True),
+        Item("hooks-mounts", checks.hooks_mounts),
         Item("installed-guidance", checks.installed_guidance),
         *(Item(f"packaging-{mask}-{kind}", checks.packaging(mask, kind), aside=True)
           for mask in ("022", "077") for kind in ("plain", "signing")),

@@ -94,7 +94,7 @@ Switching on later: set the repository secret, copy the recipes and the index ba
 | `test`, `test-all` | both suites, once for each `--tmpdir` (memory and disk) |
 | `core-host`, `core-thumb`, `core-clippy`, `core-test` | core without default features |
 | `rustdoc` | all nine crates with warnings denied |
-| `hooks`, `installed-guidance` | the hook suite; the installed guidance terminal test under a short and a long `TMPDIR` |
+| `hooks`, `hooks-mounts`, `installed-guidance` | the hook suite with its parts that need the historical installer; its rows with real mounts, not run where the machine refuses them; the installed guidance terminal test under a short and a long `TMPDIR` |
 | `packaging-*` | the suite under the four mask and git combinations |
 | `channels` | one result for each of the six channels from named `PASS` lines of the suite; a missing line is `failed`, a skipped tool `not run` |
 | `workflow` | the tests of steps 2 and 3 |

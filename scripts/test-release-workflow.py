@@ -83,7 +83,8 @@ class Gate(Steps):
 
     def test_accepted_and_refused_tags(self):
         manifest = self.repo / "Cargo.toml"
-        version = re.search(r'^version = "([0-9.]+)"', manifest.read_text(), re.M)[1]
+        held, version = re.search(r'^version = "(([0-9.]+)[^"]*)"', manifest.read_text(), re.M).groups()
+        manifest.write_text(manifest.read_text().replace(f'version = "{held}"', f'version = "{version}"', 1))
         run = self.gate(f"v{version}")
         self.assertEqual((run.returncode, self.outputs()), (0, "is_stable=true\n"), run.stdout)
         print(f"accepted tag v{version}: is_stable=true")
@@ -293,6 +294,7 @@ class Publish(Steps):
         common = ["--repo", "example/handfest", "--verify-tag", "--title"]
         notes = "docs/releases/v0.1.0.md"
         self.assertEqual((self.repo / notes).read_bytes(), (ROOT / notes).read_bytes())
+        (self.repo / "docs/releases/v0.1.1.md").unlink(missing_ok=True)
         for tag, flags in (("v0.1.0", ["--notes-file", notes]), ("v0.1.1", ["--generate-notes"]),
                            ("v0.1.0-rc.1", ["--prerelease", "--generate-notes"])):
             with self.subTest(tag=tag):
@@ -348,9 +350,8 @@ class Pages(Steps):
                          str(dist / "handfest_0.1.0_amd64.deb")])
         self.assertEqual(run.returncode, 0, run.stdout)
         (dist / "handfest-0.1.0-1.x86_64.rpm").write_text("synthetic rpm")
-        if not shutil.which("createrepo_c"):
-            print("STAND-IN: createrepo_c is missing, a stub writes the RPM metadata")
-            self.stub("createrepo_c", 'mkdir -p "$3/repodata"\nprintf "<repomd/>\\n" > "$3/repodata/repomd.xml"\n')
+        print("STAND-IN: a stub writes the RPM metadata of the synthetic package")
+        self.stub("createrepo_c", 'mkdir -p "$3/repodata"\nprintf "<repomd/>\\n" > "$3/repodata/repomd.xml"\n')
 
     def gpg(self, *arguments):
         home = self.work / "gnupg"

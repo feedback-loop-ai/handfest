@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import time
 
@@ -21,6 +22,9 @@ CHANNELS = ("tarballs", "homebrew", "apt", "dnf", "nix", "aur")
 TARGET = "x86_64-unknown-linux-gnu"
 FLOW = ".github/workflows/release.yml"
 DOCUMENT = "docs/reference/verified-evidence.md"
+HISTORICAL = "f49a673035cf1cc217d08e74ba1a41781357225f"
+NEEDS_TREE = "no historical tree was given on the command line"
+MOUNTS = "NOT RUN: SC-012 "
 PASSED = re.compile(r"^test (?:.*::)?([a-z0-9_]+) \.\.\. ok$", re.M)
 REAL_RUN = "macOS and arm64 are shown only by the real run"
 
@@ -111,10 +115,31 @@ def repro_archives(context):
     return Result("passed", "", notes)
 
 
-def hooks(context):
-    """Run the hook suite, and any plugin test program that it does not start itself."""
+def without(done, part):
+    """Return a finished command without its NOT RUN lines that hold this text."""
+    kept = [line for line in done.stdout.splitlines() if not (line.startswith("NOT RUN:") and part in line)]
+    return subprocess.CompletedProcess(done.args, done.returncode, "\n".join(kept))
+
+
+def historical(context, item):
+    """Extract the plugins with the historical installer, and return the arguments that name them."""
+    legacy = context.work / f"legacy-{item}"
+    legacy.mkdir()
+    context.run(item, ["bash", "-c", f"git archive {HISTORICAL} plugins | tar -x -C {legacy}"])
+    return [str(legacy)] if (legacy / "plugins/install.sh").is_file() else []
+
+
+def plugin_programs(context):
     programs = builds(context)[0]
-    variables = {"HANDFEST_BIN": str(programs / "handfest"), "HANDFEST_MCP_BIN": str(programs / "handfest-mcp")}
+    return {"HANDFEST_BIN": str(programs / "handfest"), "HANDFEST_MCP_BIN": str(programs / "handfest-mcp")}
+
+
+def hooks(context):
+    """Run the hook suite, any plugin test program that it does not start itself, and the parts with a historical tree.
+
+    Only the rows with real mounts may be left out. They have an item of their own.
+    """
+    variables = plugin_programs(context)
     folder = context.clone / "plugins/tests"
     suite = (folder / "test-hooks.sh").read_text(encoding="utf-8")
     done = [context.run("hooks", ["bash", "plugins/tests/test-hooks.sh"], **variables)]
@@ -122,31 +147,38 @@ def hooks(context):
              and path.name not in suite and not re.search(rf"\b{re.escape(path.stem[5:])}\b", suite)]
     done += [context.run("hooks", ["python3" if name.endswith(".py") else "bash", f"plugins/tests/{name}"], **variables)
              for name in extra]
-    text = "\n".join(run.stdout for run in done)
-    notes = [line for line in dict.fromkeys(text.splitlines()) if line.startswith("NOT RUN:")]
+    tree = historical(context, "hooks")
+    if tree:
+        done[0] = without(done[0], NEEDS_TREE)
+        done += [context.run("hooks", ["python3", "-I", f"plugins/tests/{name}", *tree], **variables)
+                 for name in ("test-installed-guidance.py", "test-reserved-record.py")]
+    parts = [without(run, MOUNTS) for run in done]
+    notes = ["the rows with real mounts are the item hooks-mounts",
+             "historical installer: " + ("given" if tree else "not in this clone")]
     notes.append(f"programs outside the hook suite: {', '.join(extra) or 'none'}")
-    failed = [run for run in done if run.returncode]
-    command = "bash plugins/tests/test-hooks.sh"
-    return judge(failed[0], notes)._replace(command=command) if failed else Result("passed", "", tuple(notes), command)
+    return combine([judge(run) for run in parts], notes, "bash plugins/tests/test-hooks.sh")
+
+
+def hooks_mounts(context):
+    """Run the placement tests of the hook suite. This item is not run while the machine refuses real mounts."""
+    return judge(context.run("hooks-mounts", ["python3", "-I", "plugins/tests/test-operator-placement.py"],
+                             **plugin_programs(context)))
 
 
 def installed_guidance(context):
     """Run the installed guidance test under a short and a long temporary path, with the historical installer."""
-    pin, legacy = "f49a673035cf1cc217d08e74ba1a41781357225f", context.work / "legacy"
-    legacy.mkdir()
-    found = context.run("installed-guidance", ["bash", "-c", f"git archive {pin} plugins | tar -x -C {legacy}"])
+    tree = historical(context, "installed-guidance")
     long = context.work / "l"
     long = long / ("long-temporary-directory-" + "x" * 60)
     long.mkdir(parents=True, mode=0o700)
     results, notes = [], []
     for tmpdir in (context.env["TMPDIR"], str(long)):
-        command = ["python3", "-I", "plugins/tests/test-installed-guidance.py"]
-        command += [str(legacy)] if (legacy / "plugins/install.sh").is_file() else []
+        command = ["python3", "-I", "plugins/tests/test-installed-guidance.py", *tree]
         run = context.run("installed-guidance", command, TMPDIR=tmpdir,
                           HANDFEST_BIN=str(builds(context)[0] / "handfest"))
         results.append(judge(run))
         notes.append(f"TMPDIR of {len(tmpdir)} characters: {results[-1].outcome}")
-    if found.returncode:
+    if not tree:
         notes.append("the historical installer is not in this clone")
     return combine(results, notes, "python3 -I plugins/tests/test-installed-guidance.py [historical tree]")
 
@@ -428,7 +460,7 @@ def judge_row(row, passed, outcomes):
         held &= outcomes.get(name) == "passed"
         seen.append(f"item {name}: {outcomes.get(name, 'not run in this selection')}")
     if row["read"]:
-        seen.append(f"read by a person: {', '.join(row['read'])}")
+        seen.append(f"also rests on a reading of {', '.join(row['read'])}, which this run did not repeat")
     if partial := row.get("partial"):
         held = False
         seen.append(f"open part: {partial}")

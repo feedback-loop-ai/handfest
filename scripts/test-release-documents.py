@@ -95,6 +95,10 @@ class Checklist(Copies):
         self.refused("job other has no 'Published:'")
 
 
+WRITTEN_FOR = f'version = "{documents.VERSION}"' in (ROOT / "Cargo.toml").read_text()
+
+
+@unittest.skipUnless(WRITTEN_FOR, f"the rules for the notes hold for version {documents.VERSION} alone")
 class Notes(Copies):
     def test_each_limit_and_source_is_required(self):
         name = documents.NOTES
