@@ -1153,8 +1153,10 @@ Maintainer: Feedback Loop AI <oss@feedbackloop.ai>
 Description: Synthetic test package for APT repo builder verification
 CTRL
   printf '#!/bin/sh\necho handfest 0.1.0\n' > "$APT_TEST_DIR/pkg/usr/bin/handfest"
-  chmod 0755 "$APT_TEST_DIR/pkg/usr/bin/handfest"
-  dpkg-deb --root-owner-group --build "$APT_TEST_DIR/pkg" "$APT_TEST_DIR/debs/handfest_0.1.0_amd64.deb" >/dev/null 2>&1
+  chmod 0755 "$APT_TEST_DIR/pkg/usr/bin/handfest" "$APT_TEST_DIR/pkg/DEBIAN"
+  chmod 0644 "$APT_TEST_DIR/pkg/DEBIAN/control"
+  DPKG_DEB_OUT="$(dpkg-deb --root-owner-group --build "$APT_TEST_DIR/pkg" "$APT_TEST_DIR/debs/handfest_0.1.0_amd64.deb" 2>&1)" \
+    || fail "dpkg-deb could not build the APT fixture: ${DPKG_DEB_OUT}"
 
   export GNUPGHOME="$APT_TEST_DIR/gnupg"
   TEST_PASSPHRASE="ephemeral-test-passphrase"

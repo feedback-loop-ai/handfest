@@ -149,7 +149,7 @@ impl<L: TransactionalLedger, W: CheckpointWitness> AnchoredLedger<L, W> {
         Ok(records.len())
     }
 
-    /// Verifies the inner ledger's full hash chains and every persisted [`WitnessProof`] against
+    /// Verifies the inner ledger's full hash chains and every persisted [`WitnessProof`](crate::WitnessProof) against
     /// the local receipt and revocation tips and `self.witness`.
     ///
     /// Reads the checkpoint sidecar while holding SQLite's `SHARED` read lock so concurrent

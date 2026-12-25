@@ -29,8 +29,12 @@ pub(crate) struct ReplayCliArgs {
     /// Accept decisions that were made without a trust policy.
     #[arg(long, default_value_t = false, group = "accepted")]
     accept_unpinned: bool,
-    /// Replay only the decision with this receipt hash (sha256:<hex>).
-    #[arg(long, value_parser = parse_receipt_hash)]
+    /// Replay only the decision with this receipt hash (`sha256:<hex>`).
+    #[arg(
+        long,
+        value_parser = parse_receipt_hash,
+        help = "Replay only the decision with this receipt hash (sha256:<hex>)"
+    )]
     receipt: Option<MandateId>,
 }
 

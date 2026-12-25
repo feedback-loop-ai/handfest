@@ -64,7 +64,8 @@ enum Commands {
         /// Path to a HANDFEST v1 mandate file.
         file: PathBuf,
     },
-    /// Generates an Ed25519 keypair and prints its ed25519:<hex> public KeyId.
+    /// Generates an Ed25519 keypair and prints its `ed25519:<hex>` public KeyId.
+    #[command(about = "Generates an Ed25519 keypair and prints its ed25519:<hex> public KeyId")]
     Keygen {
         /// Optional path to write the secret key JSON file (prints JSON to stdout if omitted).
         #[arg(long)]
