@@ -267,8 +267,8 @@ fn paced_behind(step: &'static str, start_ms: u64) -> Paced {
 
 #[test]
 fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
-    // Hardly any real time passes on the paced clock. A wait that this clock does not see would
-    // lengthen every request, and load can only do that to some.
+    // Hardly any real time passes on the paced clock once it runs. A wait that this clock does not
+    // see would lengthen every request, and load can only do that to some.
     for step in ["acquisition", "render", "restore", "display read"] {
         let is_in_time = |_| {
             let elapsed = match step {
@@ -329,7 +329,13 @@ fn request_beside_held_streams(step: &'static str) -> Duration {
     }
     let started = Instant::now();
     let report = paths.run_on(paced.clock.clone(), slot, adapter, open, BUDGET);
-    let elapsed = started.elapsed();
+    // The fixture sees a full pipe only after many real polls of the owner, which are no part of
+    // what is judged.
+    let elapsed = if step == "render" {
+        paced.elapsed(step)
+    } else {
+        started.elapsed()
+    };
     paced.require_return_by(latest_return(), step);
     assert_eq!(report.outcome, Ok(InternalPopupOutcome::TimedOut), "{step}");
     assert_eq!(report.cleanup, Some(Rollback::Complete), "{step}");
@@ -581,11 +587,12 @@ fn popup_direct_waiting_yes_with_under_25ms_left_times_out() {
     let (moved, unread) = (source.clone(), answers.try_clone().unwrap());
     let made = Instant::now();
     let clock = source.watched(move |_| {
-        if rustix::io::ioctl_fionread(&unread) == Ok(0) {
-            moved.advance_to(limit.ns() - u64::try_from(left.as_nanos()).unwrap());
-        } else if made.elapsed() > LIMIT {
-            // Without this a reply that nobody reads would keep the case running.
+        if made.elapsed() > LIMIT {
+            // Without this a reply that nobody reads would keep the case running, and so would a
+            // quiet interval that fits into the time left.
             moved.advance_to(limit.ns());
+        } else if rustix::io::ioctl_fionread(&unread) == Ok(0) {
+            moved.advance_to(limit.ns() - u64::try_from(left.as_nanos()).unwrap());
         }
     });
     let (_drain, output) = private_pipe();

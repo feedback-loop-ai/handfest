@@ -8,7 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use handfest_core::ast::KeyId;
@@ -463,7 +463,8 @@ fn system_bounded_runner_times_out_when_descendant_holds_pipes_open() {
 pub(super) struct Paced {
     pub(super) clock: Clock,
     source: Clock,
-    starts: Arc<AtomicBool>,
+    /// Real time at which the step was seen.
+    starts: Arc<OnceLock<Instant>>,
 }
 
 impl Paced {
@@ -475,14 +476,14 @@ impl Paced {
     pub(super) fn at(ms: u64, other: impl Fn(&Clock, &str) + Send + Sync + 'static) -> Self {
         let (source, starts) = (
             Clock::controlled(ms, false),
-            Arc::new(AtomicBool::new(false)),
+            Arc::<OnceLock<Instant>>::default(),
         );
         let (moved, is_seen) = (source.clone(), Arc::clone(&starts));
         let (caller, made) = (std::thread::current().id(), Instant::now());
         let clock = source.watched(move |name| {
             if std::thread::current().id() != caller {
                 other(&moved, name);
-            } else if is_seen.load(Ordering::SeqCst) || made.elapsed() > Self::PATIENCE {
+            } else if is_seen.get().is_some() || made.elapsed() > Self::PATIENCE {
                 moved.advance_to(moved.now().plus(Self::STEP).unwrap().ns());
             }
         });
@@ -496,13 +497,23 @@ impl Paced {
     /// Reports the held step and starts the clock.
     pub(super) fn starter(&self) -> impl Fn() + Send + Sync + 'static {
         let starts = Arc::clone(&self.starts);
-        move || starts.store(true, Ordering::SeqCst)
+        move || {
+            starts.get_or_init(Instant::now);
+        }
+    }
+
+    /// Real time since the held step was reported.
+    pub(super) fn elapsed(&self, step: &str) -> Duration {
+        let start = self.starts.get();
+        start
+            .unwrap_or_else(|| panic!("{step} was never held"))
+            .elapsed()
     }
 
     /// Requires that the step was held and that the clock shows at most `limit` and one step.
     pub(super) fn require_return_by(&self, limit: Tick, step: &str) {
         let now = self.source.now();
-        assert!(self.starts.load(Ordering::SeqCst), "{step} was never held");
+        assert!(self.starts.get().is_some(), "{step} was never held");
         let bound = limit.plus(Self::STEP).unwrap();
         assert!(now <= bound, "{step}: returned at {now:?} after {bound:?}");
     }

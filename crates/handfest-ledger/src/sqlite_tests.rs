@@ -1893,7 +1893,10 @@ fn hf107_revocation_count_fault_refuses_insert() {
 #[test]
 fn a_new_wait_for_the_lock_has_its_whole_time() {
     let first = Instant::now();
-    let keeps_on = |attempts, after| keeps_waiting(attempts, first + after, |_| {});
+    // The span between two attempts is judged here, because load can hide a longer one from a test
+    // in real time.
+    let is_short = |span| assert_eq!(span, Duration::from_millis(1));
+    let keeps_on = |attempts, after| keeps_waiting(attempts, first + after, is_short);
     let nearly = LOCK_WAIT - Duration::from_nanos(1);
     assert!(keeps_on(0, Duration::ZERO));
     assert!(keeps_on(1, nearly));

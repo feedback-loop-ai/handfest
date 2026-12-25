@@ -1034,7 +1034,8 @@ fn fastest_lock_after_release(
 #[test]
 fn blocked_handles_take_the_lock_soon_after_it_is_free() {
     // SQLite's own busy handler sleeps 100 ms from its twelfth attempt on, so 340 ms after the first
-    // one its next attempt comes about 88 ms late in every round.
+    // one its next attempt comes about 88 ms late in every round of an idle host. Under load a round can
+    // hide that. The library tests hold the spans of both waits themselves.
     const LATE: Duration = Duration::from_millis(40);
     let dir = TempDir::new().unwrap();
     let db = seeded_ledger(&dir);
