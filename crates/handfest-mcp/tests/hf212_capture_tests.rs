@@ -93,6 +93,8 @@ struct Session {
 impl Session {
     fn start(case: &Case, files: &Files, capture: Option<&Path>, labels: usize) -> Self {
         let sentinel = files.dir.path().join("upstream");
+        // A case with two calls uses its files twice, and the count of the first would still be read.
+        let _ = fs::remove_file(&sentinel);
         let mut command = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"));
         command.args(files.options(case));
         command.arg("--policy-map").arg(policy_map(files, labels));
