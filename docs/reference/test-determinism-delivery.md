@@ -56,6 +56,58 @@ Each schedule and each guard removal ran in a disposable copy, in most cases onc
 | S-27 | Hangs when the look at the clock comes 20 ms late | Passes with and without that delay | Fails |
 | S-28 | Fails when a refusal returns 1,200 ms late: 9 tests | Passes: all 47 tests of the read gate | Fails for each bound one poll late, for a lock wait of 7 s, for no lock wait, and for a new bound at a second wait |
 
+### What fails without the guard
+
+The table gives the text of the failed assertion of each removal. Where a value stands for another, the first is what the test saw. The texts come from the logs of the removals. S-19, S-26, S-27 and S-28 were removed again for this table, and each failed; S-26 with a failed wait that counts as an unsuccessful exit, S-28 with a lock wait of 7 s. I-25 and the items found by the later reviews have theirs in their own sections. With the guard back each of them passes.
+
+| Items | Text of the failed assertion |
+| --- | --- |
+| I-01 | `timed-out popup must NEVER write result file`. `popup with <25ms remaining must exit 143 (TimedOut)`: `Some(0)` for `Some(143)`. On the controlled clock `Ok(Approved)` for `Ok(TimedOut)`, and `the reply was not consumed`: `Ok(4)` for `Ok(0)` |
+| I-02 | The launch goes to `/dev/pts/1` instead of `/dev/pts/4` |
+| I-03 | `failed_wait: the publication tree must be disposed` |
+| I-04 | `Result::unwrap()` on `SocketAlreadyActive` |
+| I-05 | `the client must leave a peer that still sends`. For the time of each read: `no deadline ends this request` |
+| I-06 | `the client must leave a peer that still holds` |
+| I-07 | `no deadline ends this read` |
+| I-08 | `Some(0)` for `Some(1)` |
+| I-09 | `the discovery gets the whole budget`: `120s` for `120ms` |
+| I-10 | `allocation: returned at Tick(9370000000) after Tick(1375000000)` |
+| I-11 | `handfest-http ended`, with the code `bind_failed` |
+| I-12, I-13, the shared helper | No drain: `0` for `2`. Another socket taken for the child: `matches!(followed.result, Ok(Launch::Expired { .. }))`. No drop: `the child was not reaped`. One look alone: `0 looks`. Paid too early: `Connection refused`. A failure of the upstream that is swallowed: `Result::unwrap_err()` on an `Ok` value |
+| I-14 | `poll_upstream_eof failed to detect UpstreamWriteFailed behind notification` |
+| I-15 to I-17, S-14 | One lost and one added frame. The number of frames differs, among others `3` and `8` for `4`; a malformed text gives `trailing characters`; a lost last frame gives `6 of 7 frames` |
+| I-18, S-15, S-18 | `still running after 5s` |
+| I-19 | `left: Null`, `right: Number(2)` |
+| I-20 | `expected regular-file error on startup FIFO` |
+| I-21, S-13 | `the reader must wait`: `Err(Disconnected)` for `Ok(())` |
+| I-22, I-23 | No wait: `could not be read within the 5 s wait for writers`. No grace: `open_read_only must retry a transient -journal until it clears`. A split snapshot: `receipt count and summary diverged`: `3` for `2` |
+| I-24 | `database is locked` for a deferred write. No usage recorded: `4` for `2` |
+| I-26 | `one permit, from the meeting leaf`: four permits for one |
+| S-01 | `timed out waiting for line: refusal of the reused id` |
+| S-02 | `RepairRequired`, and `concurrent reader must never see false rollback or torn snapshot`, for a checkpoint that is written late |
+| S-03 | `["--timeout-ms", "2000"]` for `["--timeout-ms", "1440"]` |
+| S-04 | `acquisition: returned at Tick(9150000000) after Tick(1405000000)` |
+| S-05 | `(Cancelled, Verified)` for `(TimedOut, Verified)` |
+| S-06 | `tmux approval prompt produced invalid confirmation file` for `tmux approval prompt timed out` |
+| S-07 | `published beside a running job`: `Some(false)` for `Some(true)` |
+| S-08 | `backlog refused a connection`. `a refused timeout never connects`: `3` for `0`. `the client must leave first` |
+| S-09 | `the daemon never closed`. The silent case: `serve_until`, with `silent client` |
+| S-10 | `timed-out child process must be killed and reaped before returning`. `pipe reader wait must be bounded by deadline instead of the end of the descendant` |
+| S-11 | `connect_op must not run when deadline already expired`. `Result::unwrap_err()` on `Ok(99)`. `pre-read fd guard must reject the pipe while its writer still runs`. `send_upstream blocked when writer queue was full`. `chatty upstream defeated shutdown timeout (proxy hung)` |
+| S-12 | `must not wait`: `1` pause for `0` |
+| S-16 | `only 2 attempts in 200 ms` |
+| S-17 | `Err(CommandFailed { program: "auto", .. })` after a detection of 40 ms, where the time is over |
+| S-19 | `concurrent SqliteLedger::open on fresh DB must succeed: Storage("database is locked")` |
+| S-20 | `expected ProxyError::Io(BrokenPipe) during the drain` |
+| S-21 | `the refusal is acknowledged`: `X` for `Y`. `no proposal and no role entry`. The exit status `1` for `143` |
+| S-22 | `upstream did not start`. For the forwarded denial `None` for the reason with its policy digest |
+| S-23 | `the session ends at its limit while the input is open: Timeout` |
+| S-24 | `a timeout leaves no result file`. `Some(0)` for `Some(143)` |
+| S-25 | `951`, the time at which the case fails |
+| S-26 | `Ok(Approved)` for `popup client output could not be captured` |
+| S-27 | `whole`: the state `B` for `K` |
+| S-28 | `upgrade` and `repair`: `7s` for `5s` |
+
 **The earlier failures of I-26, S-02 and I-24 came from the measuring tool.** `strace` stopped every thread at every system call, and the waiting threads poll the lock without pause, so they slowed the writer that they waited for. The figures above come from a small preloaded library that only delays `fsync` and `fdatasync` and records their real time. Without the added delay one sync took 2.5 ms on average. With it, the disk itself took 3 to 20 ms of each sync, with single peaks up to 12 s.
 
 **S-02 and the slow-disk limit.** HF-910 states that healthy contention can exceed the 5 s wait where one sync takes about 100 ms or more. The new fixture holds at that figure and the old one does not. Above it three writers in a row still use up the wait, which the product reports as busy. No old failure was seen with syncs below the limit, so none is a product defect.
@@ -200,7 +252,7 @@ At the join there are 2,776 test functions on `main` and 2,797 here, and [the la
 
 - A snapshot limit of 10 s became a hang bound of 60 s for each round. Limits on elapsed time in the read gate became "makes no pause", and attempts are counted in 200 ms of a controlled clock. A limit on elapsed time elsewhere became the same bound on a controlled clock, or the state that it stood for. [Each old limit](#old-limits-on-elapsed-time) is listed below. In five places the new state did not stand for the limit, which [the landing review](#landing-review) found.
 - No longer exercised: a reader that must find a gap in 30 or 40 unbroken writes, a second write that contends with a read in I-22 and I-23, eight ledger writers at once, and more than three writes in a row without a meeting point.
-- Production code: the prompt is split so that a test can give it a clock, and the ledger's read gate, the start of its audits, the lock wait of its writable handles and the clock of a single command have an override that exists only in test builds. The wait of the client for its connect worker has a function of its own, which notes the span in test builds.
+- Production code: the prompt is split so that a test can give it a clock, and the ledger's read gate, the start of its audits, the lock wait of its writable handles and the clock of a single command have an override that exists only in test builds. In test builds a submission also notes that it has seen its admission (`tmux_submission.rs`), and the controlled clock counts its samples for each thread (`tmux_deadline.rs`). The wait of the client for its connect worker has a function of its own, which notes the span in test builds.
 
 ### A check that moved against the text of HF-907
 
@@ -261,6 +313,7 @@ Read for every added or edited fixture. The HTTP owner kills and reaps its child
 | S-03 to S-10, S-17, S-21, S-24, S-25, S-27 | Approver | Repaired. S-03 moved |
 | S-11 | Approver for the client, MCP for the rest | Repaired |
 | S-26 | Approver | Repaired after [the fourth review](#fourth-review-second-reviewer) |
+| S-29, S-30, S-31 | Approver | Found and repaired after [the eighth review](#eighth-review). S-29 was corrected after [the ninth](#ninth-review) |
 
 Cause, observed state and guard removal of each are in the [plan](../../specs/065-hf-103/plan.md#inventory) and in the table of schedules above. The waits that stay, with their reasons, are in the [plan](../../specs/065-hf-103/plan.md#search-findings-fr-014).
 
@@ -331,7 +384,7 @@ A third review found that the cutoff of the worker still depended on scheduling,
 
 After these changes 400 runs of the whole managed program, 20 at once, had 0 failures.
 
-The numbers of tests in [the workspace runs](#repetition-series) count the lines in which a program announces its tests. Two ledger tests start their own program again for one test each, so 2,902 and 2,928 stand for 2,900 and 2,926 different tests. The reviews behind those runs added six more.
+The numbers of tests in [the workspace runs](#repetition-series) count the lines in which a program announces its tests. Two ledger tests start their own program again for one test each, so 2,902 and 2,928 stand for 2,900 and 2,926 different tests. The reviews after those runs added eight more.
 
 ### Fourth review
 
@@ -444,6 +497,10 @@ A ninth review found no fault in the product. It found two checks that earlier r
 | The spec | It did not name the checks in which one of up to 20 real calls has to be in time | FR-016 names them, with what they do not see | Nothing about the product or the tests changed |
 
 The approver library with the last three repairs ran 15 times, three copies at once beside 32 busy loops on 16 processors. No run failed.
+
+### Tenth review
+
+The first report of a tenth review found no fault in the product and three low points. The thread that holds an owner in `tmux_caller_returns_by_cutoff_with_held_owner` was not joined; a drop now lets the owner go and joins it. The plan left out one new test file and the `cfg(test)` clock of `tmux_deadline.rs`, and this record the texts of the failed assertions, three items and two of the edits. A recovery process that a test of the managed program stops now goes on when that test fails.
 
 ## For the release rehearsal
 

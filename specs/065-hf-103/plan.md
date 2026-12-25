@@ -24,6 +24,7 @@ No production behavior, deadline, message, order or public interface changes. Th
 - `handfest-approver/src/tmux_command.rs`: the clock of a single command comes from a private `single_command_clock()`, which is `Clock::default()` or, under `cfg(test)`, the clock of `SINGLE_COMMANDS` (added after a landing review).
 - `handfest-approver/src/client.rs`: the wait for the connect worker moves to a private `await_worker`, which notes its span under `cfg(test)` (added after a landing review).
 - `handfest-approver/src/tmux_submission.rs`: one `cfg(test)` note that the submission has seen its admission, beside the existing test seams (S-31, added after a landing review).
+- `handfest-approver/src/tmux_deadline.rs`: the `cfg(test)` clock counts its samples for each thread and no longer for all together (S-26, added after a landing review).
 - `handfest-approver/src/main.rs`: one `cfg(test)` module declaration for `tmux_expiry_tests.rs`.
 - `docs/security-model.md`: the FR-021 sentence.
 
@@ -31,7 +32,7 @@ A bound that only stops a hung test is a **hang bound**. The product does not ju
 
 ### Existing and new files
 
-[`repos.yaml`](repos.yaml) lists every path. Eight are new: `crates/handfest-approver/src/client_tests.rs` (the tests of `client.rs`, moved), `crates/handfest-approver/src/tmux_admission_tests.rs` (a child module of `tmux_command_tests.rs`, added after the ninth review), `crates/handfest-approver/src/tmux_expiry_tests.rs`, `crates/handfest-http/tests/support/server.rs`, `crates/handfest-ledger/src/read_rounds_tests.rs`, `crates/handfest-ledger/tests/support/contention.rs`, `crates/handfest-mcp/tests/support/held_client.rs`, `docs/reference/test-determinism-delivery.md`. All others exist at the base; `docs/security-model.md` is the only existing document edited. No state, schema or format changes, so nothing migrates.
+[`repos.yaml`](repos.yaml) lists every path. Nine are new outside this directory: `crates/handfest-approver/src/client_tests.rs` (the tests of `client.rs`, moved), `crates/handfest-approver/src/tmux_admission_tests.rs` (a child module of `tmux_command_tests.rs`, added after the ninth review), `crates/handfest-approver/src/tmux_expiry_tests.rs`, `crates/handfest-approver/tests/support/program.rs`, `crates/handfest-http/tests/support/server.rs`, `crates/handfest-ledger/src/read_rounds_tests.rs`, `crates/handfest-ledger/tests/support/contention.rs`, `crates/handfest-mcp/tests/support/held_client.rs`, `docs/reference/test-determinism-delivery.md`. All others exist at the base; `docs/security-model.md` is the only existing document edited. No state, schema or format changes, so nothing migrates.
 
 ### Work packages
 

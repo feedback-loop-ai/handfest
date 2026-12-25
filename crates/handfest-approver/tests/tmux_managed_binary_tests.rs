@@ -398,12 +398,12 @@ fn foreground_first<T>(job: &Job, end: impl FnOnce() -> T) -> T {
     #[cfg(target_os = "linux")]
     assert!(processes::has_channel(job.child.id()), "a channel to close");
     #[cfg(target_os = "linux")]
-    processes::stop(recovery);
+    let recovery = processes::Stopped::new(recovery);
     let ended = end();
     #[cfg(target_os = "linux")]
     {
         processes::await_hangup(job.child.id());
-        processes::signal("CONT", recovery);
+        recovery.resume();
     }
     #[cfg(not(target_os = "linux"))]
     let _ = job;
@@ -546,8 +546,36 @@ mod processes {
         assert!(status.unwrap().success());
     }
 
+    /// A stopped process. It goes on when a failed test drops this.
+    pub(super) struct Stopped {
+        process: Option<u32>,
+    }
+
+    impl Stopped {
+        pub(super) fn new(process: u32) -> Self {
+            let stopped = Self {
+                process: Some(process),
+            };
+            stop(process);
+            stopped
+        }
+
+        pub(super) fn resume(mut self) {
+            signal("CONT", self.process.take().expect("a stopped process"));
+        }
+    }
+
+    impl Drop for Stopped {
+        fn drop(&mut self) {
+            if let Some(process) = self.process {
+                let process = process.to_string();
+                let _ = Command::new("kill").args(["-s", "CONT", &process]).status();
+            }
+        }
+    }
+
     /// Stops `process` and waits until none of its threads runs any more.
-    pub(super) fn stop(process: u32) {
+    fn stop(process: u32) {
         signal("STOP", process);
         eventually("stop", || {
             let threads = fs::read_dir(format!("/proc/{process}/task")).unwrap();
@@ -644,14 +672,14 @@ mod processes {
         let mut job = Job::at_question(AMPLE_MS, AMPLE_MS);
         let recovery = child_of(job.child.id()).unwrap();
         assert!(has_channel(job.child.id()), "a channel to close");
-        stop(recovery);
+        let recovery = Stopped::new(recovery);
         let cleanup = job.attempt.revoke();
         await_hangup(job.child.id());
         eventually("cutoff", || now_ns() > cleanup);
         assert_eq!(job.attempt.state(), "B", "no cleanup without the owner");
         assert!(job.child.try_wait().unwrap().is_none(), "retained owner");
         assert!(!is_free(&job.attempt.record("foreground.lock")));
-        signal("CONT", recovery);
+        recovery.resume();
         assert_eq!(job.finish(), (Some(1), CANCELLED.to_string()));
         job.require_restored("Z", NOTHING);
     }

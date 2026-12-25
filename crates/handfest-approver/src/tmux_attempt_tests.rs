@@ -872,24 +872,43 @@ fn tmux_expired_attempt_keeps_its_timeout() {
     assert_eq!(trial.attempt.conclude(), timed_out());
 }
 
+/// The thread that holds an owner. A drop lets the owner go and joins the thread.
+struct Holder {
+    release: Option<mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        drop(self.release.take());
+        let ended = self.thread.take().map(std::thread::JoinHandle::join);
+        if !std::thread::panicking() {
+            ended.expect("a thread").expect("holder");
+        }
+    }
+}
+
 /// Holds the owner of `attempt` until [`release`] or for 20 s. A step that waits for the owner
 /// without a limit then goes on, and fails its case instead of hanging.
-fn held(attempt: &Attempt) -> mpsc::Sender<()> {
+fn held(attempt: &Attempt) -> Holder {
     let (release, released) = mpsc::channel();
     let (holds, held) = mpsc::channel();
     attempt.hold_owner(held);
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         let _ = released.recv_timeout(Duration::from_secs(20));
         drop(released);
         drop(holds);
     });
-    release
+    Holder {
+        release: Some(release),
+        thread: Some(thread),
+    }
 }
 
 /// Lets the owner go, which must still be held: no step before this waited for it.
 #[track_caller]
-fn release(hold: &mpsc::Sender<()>, step: &str) {
-    let still_held = hold.send(()).is_ok();
+fn release(hold: Holder, step: &str) {
+    let still_held = hold.release.as_ref().is_some_and(|go| go.send(()).is_ok());
     assert!(still_held, "{step}: something waited for the held owner");
 }
 
@@ -929,7 +948,7 @@ fn caller_beside_held_owner(step: &str) -> Duration {
         // The owner is still held, so a drop that joined it would never return.
         drop(attempt);
         let elapsed = started.elapsed();
-        release(&hold, "allocation");
+        release(hold, "allocation");
         eventually("disposal of the late preparation", || {
             fs::read_dir(base.path()).unwrap().next().is_none()
         });
@@ -953,7 +972,7 @@ fn caller_beside_held_owner(step: &str) -> Duration {
     paced.require_return_by(bound, step);
     assert!(!trial.outer().exists(), "{step}: nothing published");
     assert_eq!(free_slots(trial.pool), 1, "{step}: charged while pending");
-    release(&hold, step);
+    release(hold, step);
     let base = trial.base;
     drop(trial.attempt);
     eventually("late disposal", || {
