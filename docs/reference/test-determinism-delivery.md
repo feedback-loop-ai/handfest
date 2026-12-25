@@ -396,7 +396,9 @@ A sixth review found no fault in the product. One of the new real-time limits fa
 | `a_new_wait_for_the_lock_has_its_whole_time` | Only a test in real time held the 1 ms between two attempts of a writable handle, and load can hide a longer span from it | The span itself is asserted | A span of 100 ms |
 | `a_meeting_ends_only_when_every_thread_has_come` | The test of the meeting point passed 300 of 300 runs with one that holds nobody, so nothing would have shown the loss of the simultaneous starts | The early thread must still wait after 100 ms, when only the test can let it go on | A meeting point that returns at once |
 
-After the repair the first test passed 30 of 30 runs beside the same 32 loops. The whole approver library passed 40 of 40 runs, four at a time on 16 processors, where the review saw 4 of 20 fail.
+After the repair the first test passed 30 of 30 runs beside the same 32 loops. The whole approver library passed 40 of 40 runs, four at a time on 16 processors, where the review saw 4 of 20 fail. The 200 runs of the fifth review were made with less crowding for each processor and did not show the fault, so they are no evidence for this test.
+
+The review also saw `hardlink_open_read_only_preserves_writer_lock_and_limit_one_across_processes` fail in 1 of 25 runs of the ledger library under load: a child reported a locked database after its whole wait of 5 s. This story did not change that test, and HF-111 receives the observation.
 
 ## For the release rehearsal
 
