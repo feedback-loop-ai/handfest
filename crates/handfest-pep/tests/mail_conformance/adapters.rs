@@ -239,7 +239,15 @@ fn a_limit_that_does_not_fit_is_refused_and_not_cut_down() {
         }
     }
     // The second and the third are 0 and 1 in the lowest 32 bits.
-    for text in ["-1", "4294967296", "4294967297", "1.5", "2.0", "1e2", "null"] {
+    for text in [
+        "-1",
+        "4294967296",
+        "4294967297",
+        "1.5",
+        "2.0",
+        "1e2",
+        "null",
+    ] {
         assert_eq!(rest(text), None, "{text}");
         assert_eq!(mcp(text), None, "{text}");
     }
