@@ -280,7 +280,7 @@ The search was repeated for what `main` added since the plan. Its 40 new test fi
 | `observer-fifo-writer-lifetime`, Medium | No FIFO writer was added |
 | `observer-exit-evidence`, Medium | The time counts from the end of a status check, and a failed check is an error. Control: `a_failed_status_check_is_an_error` |
 | `upstream-unwind-worker-result`, Medium | Control: `a_failure_of_an_upstream_fails_its_test` |
-| `http-startup-test-file-size`, Low | The helper has its own file. The largest edited test file has 1,994 lines |
+| `http-startup-test-file-size`, Low | The helper has its own file. The largest edited test file has 1,997 lines |
 | `delivery-proof-record`, Low | This record |
 
 ## Landing review
