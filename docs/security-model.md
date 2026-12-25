@@ -1,6 +1,6 @@
 # Handfest Security Model
 
-Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace at `7b965c1c`.
+Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace at `ef40b08`, with decisions from a server's own facts added since by HF-202, lists filtered by row added since by HF-204 and identified operations added since by HF-207. It was checked again at `7b965c1c`.
 
 ---
 

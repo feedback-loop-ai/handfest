@@ -1,6 +1,6 @@
 # Handfest Status Matrix
 
-This inventory covers the nine-crate workspace at `7b965c1c`, which holds every merged story of v0.1 and v0.2. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
+This inventory covers the nine-crate workspace at `ef40b08`, with domain profiles (HF-201), decisions from a server's own facts (HF-202), enforcement on a server's own resource (HF-203), lists and searches filtered by row (HF-204), the choice of one grant among several chains (HF-205), limits over a period of time (HF-206), identified operations (HF-207), a conformance suite for mail reads and waits (HF-209), an example of a run broker (HF-211), decision records with offline replay (HF-212), an example of exact-draft approval (HF-210) and the recheck of waits, streams and queued effects (HF-208) added since. It was checked again at `7b965c1c`, which holds every merged story of v0.1 and v0.2. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
 
 ---
 
