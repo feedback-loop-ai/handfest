@@ -389,14 +389,17 @@ fn opens_and_audits_during_back_to_back_transactions_stay_consistent() {
 #[test]
 fn a_meeting_ends_only_when_every_thread_has_come() {
     let meeting = Meeting::of(2);
-    let came = std::sync::atomic::AtomicU32::new(0);
+    let (coming, has_come) = std::sync::mpsc::channel();
     thread::scope(|scope| {
         let early = scope.spawn(|| {
+            coming.send(()).unwrap();
             meeting.wait();
-            came.load(std::sync::atomic::Ordering::SeqCst)
         });
-        came.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        has_come.recv().unwrap();
+        // Only this thread can let the other one go on, however late either of them runs.
+        thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!early.is_finished(), "it went on alone");
         meeting.wait();
-        assert_eq!(early.join().unwrap(), 1);
+        early.join().unwrap();
     });
 }
