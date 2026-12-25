@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Sixteen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557`, `f1071eb0`, `11383b5b`, `d0472718` and `f9026bae`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Seventeen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557`, `f1071eb0`, `11383b5b`, `d0472718`, `f9026bae` and `8cc46614`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -315,12 +315,18 @@ Sixteen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe
 | **Nothing registered a wait after a clock went back.** A server that answers `unavailable` there tells every caller of the tenant which addresses exist, and it passed | `wait.clock-back` and `wait.monotonic-back`, for a known and an unknown address, with a caller that no grant covers among them. The example server was right. The format page says that this refusal leaves no record |
 | No case showed that the end of one registration, or one withheld push, leaves the others alone | `idle.revoked-beside` and `push.withheld-beside` |
 | No search text held a line feed, so a server that searches the headers line by line passed | A step in `search.other-parts` |
-| The limit with a failing ledger said "without a grant". A caller that presents no grant gets the same reply for both addresses, and the monotonic clock counts as well | Both pages say that one valid grant is needed, for whatever it is, and name both clocks |
+| The limit with a failing ledger said "without a grant". A caller that presents no grant gets the same reply for both addresses, and the monotonic clock counts as well | Both pages say that a grant is needed and name both clocks. The next review showed that its envelopes need only verify: one that is expired, revoked or issued to someone else is enough, and both pages now say so |
+| **The six faults in a fact were asked of a code in answered waits alone,** so a server that ignores them for a code on a stream passed. The suite page said that both were covered | Six `fact.*.push` cases |
+| A ledger that fails at an event or a tick was tried with an answered wait only, and the page of the waits did not name it. A server that then tells a subscriber `unavailable` shows that a message came which the grant hides | `push.ledger-fault`, and a row in the table of the suite page |
+| No case showed that an answered wait or a lapse leaves the other registrations, their events and the times of their notices alone | `wait.beside` and `notice.beside` |
+| A subscription for a folder that no mailbox has was stated and not tried | `push.unknown-folder` |
+| No code, message ID or folder ended in a line feed, which a pattern that ends in `$` accepts in some languages | Steps in `code.form` and `id.names` |
+| The format page said that a withheld permit is the last record. In `push.withheld-beside` it is the first of two | Corrected. The page also says that `during` acts the first time its point is reached |
 | No result of the DMARC check had a blank beside it, so a server that trims it passed | `fact.dmarc` and `fact.senders.list` |
 | A search text of six characters that are all hexadecimal stood in a digest by chance, with the new signed files | Four values were changed, and `no_case_shows_a_hidden_value` refuses such a text |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 173 cases with 1,452 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 183 cases with 1,545 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 

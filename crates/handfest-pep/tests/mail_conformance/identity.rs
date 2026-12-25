@@ -253,7 +253,7 @@ fn accepted_spellings_decide_once_and_others_never() {
         ("id.unicode", 4, "bad_request", bad),
         ("id.look-alikes", 8, "bad_request", bad),
         ("id.form", 19, "bad_request", bad),
-        ("id.names", 25, "bad_request", bad),
+        ("id.names", 30, "bad_request", bad),
         ("id.alias", 5, unresolved, REFUSED),
         ("id.unknown", 4, unresolved, REFUSED),
         ("id.unknown-names", 12, "bad_request", bad),

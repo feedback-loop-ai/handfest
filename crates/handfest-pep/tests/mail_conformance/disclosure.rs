@@ -235,7 +235,7 @@ fn no_case_shows_a_hidden_value() {
             files += 1;
         }
     }
-    assert!(files >= 324);
+    assert!(files >= 2 * suite().table.cases.len());
     let file = both("read.code")[0].ledger_dir.path().join("ledger.sqlite");
     let action = BTreeSet::from(["mail.code.read".to_string()]);
     assert!(

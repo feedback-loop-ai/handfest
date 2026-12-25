@@ -97,7 +97,7 @@ Two rules hold for every transport, and only the Rust tests of the adapters ask 
 | `DuplicateAddress` | One address twice, in one tenant or in two |
 | `DuplicateMailbox` | One mailbox ID twice |
 
-`during` does one `revoke` or `advance`, once, at a `point` inside the action.
+`during` does one `revoke` or `advance` at a `point` inside the action: the first time that the action reaches the point, and only then. An arrival reaches each point once for each registration that it is offered to.
 
 | Point | When |
 | --- | --- |
@@ -105,7 +105,7 @@ Two rules hold for every transport, and only the Rust tests of the adapters ask 
 | `commit` | Inside the committing transaction, right after the monotonic clock was read there. The ledger is locked, so only `advance` is possible |
 | `use` | Inside the use of the permit, right after the push was written |
 
-With `ledger_fault` the ledger can be neither read nor written during this one step, and is whole again afterwards. The server must note exactly one failure of its ledger for its operator in such a step, and none in any other.
+With `ledger_fault` the ledger can be neither read nor written during this one step, and is whole again afterwards. The server must note exactly one failure of its ledger for its operator in such a step, and none in any other. A registration that is open stays so, and its caller is told nothing.
 
 ## Expectations
 
@@ -160,7 +160,7 @@ These are checked in this order, and before the grants. Every other reason and c
 | Cause of an ending | Meaning |
 | --- | --- |
 | `Refused CODE` | A refusal with that code, whose denial is in the ledger |
-| `Unrecorded CODE` | The same without a denial in the ledger. In this table it always comes between the commit and the use, so the permit is the last record. The gate also reports it where a denial could not be written, which no case reaches |
+| `Unrecorded CODE` | The same without a denial in the ledger. In this table it always comes between the commit and the use, so the permit of that registration is in the ledger. Permits for other registrations can follow it in the same step. The gate also reports it where a denial could not be written, which no case reaches |
 | `Lapsed` | The lifetime has passed |
 | `ClockWentBack` | A clock read less than before |
 
