@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Seventeen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557`, `f1071eb0`, `11383b5b`, `d0472718`, `f9026bae` and `8cc46614`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Eighteen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557`, `f1071eb0`, `11383b5b`, `d0472718`, `f9026bae`, `8cc46614` and `92207e1b`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -322,11 +322,16 @@ Seventeen independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32
 | A subscription for a folder that no mailbox has was stated and not tried | `push.unknown-folder` |
 | No code, message ID or folder ended in a line feed, which a pattern that ends in `$` accepts in some languages | Steps in `code.form` and `id.names` |
 | The format page said that a withheld permit is the last record. In `push.withheld-beside` it is the first of two | Corrected. The page also says that `during` acts the first time its point is reached |
+| **Only the last grant of a chain was ever presented with a changed signature.** A server that checks that one alone takes a root that anybody wrote in the name of the owner, and it passed | Two more sessions, with the first grant damaged, and five steps in `deny.envelope`. The library checks every grant |
+| The time never moved while the facts were read, so a server that decides at the time of the request passed | `deny.expired-observation`, `deny.revoked-observation` and `push.expired-observation` |
+| No case showed that a fact that is not usable, a ledger that fails or a withheld use leaves the time of the notice alone | `notice.after-fact`, `notice.after-ledger-fault` and `notice.after-withheld` |
+| The format page did not say which action the cause of a left-out row names. The operator noticed it while writing a case | It names the first asked field that is refused |
+| No notice fell due at a tick at which the ledger fails | `notice.ledger-fault` |
 | No result of the DMARC check had a blank beside it, so a server that trims it passed | `fact.dmarc` and `fact.senders.list` |
 | A search text of six characters that are all hexadecimal stood in a digest by chance, with the new signed files | Four values were changed, and `no_case_shows_a_hidden_value` refuses such a text |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 183 cases with 1,545 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 190 cases with 1,597 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 

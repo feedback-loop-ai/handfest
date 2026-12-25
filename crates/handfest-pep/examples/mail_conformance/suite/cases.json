@@ -33,6 +33,8 @@
     "other-actor-list": {"key": "other", "tenant": "acme", "grants": ["alpha-root", "alpha-code-list"]},
     "changed-signature": {"key": "reader", "tenant": "acme", "grants": ["alpha-root", "alpha-code"], "damaged": ["alpha-code"]},
     "changed-list-signature": {"key": "reader", "tenant": "acme", "grants": ["alpha-root", "alpha-headers-list"], "damaged": ["alpha-headers-list"]},
+    "changed-root-signature": {"key": "reader", "tenant": "acme", "grants": ["alpha-root", "alpha-code"], "damaged": ["alpha-root"]},
+    "changed-root-list-signature": {"key": "reader", "tenant": "acme", "grants": ["alpha-root", "alpha-code-list"], "damaged": ["alpha-root"]},
     "no-grant": {"key": "reader", "tenant": "acme", "grants": []},
     "address-grant": {"key": "assistant", "tenant": "acme", "grants": ["address-root"]},
     "other-id-grant": {"key": "assistant", "tenant": "acme", "grants": ["capital-root"]},
@@ -205,6 +207,16 @@
       {"action": {"request": {"session": "no-grant", "operation": {"wait": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "wait-without"}}, "replies": [{"to": "wait-without", "reply": "refused"}], "records": [
         {"verdict": "deny", "code": "PreGate", "reason": "chain_unverified", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/", "grants": [], "time": 1795600000, "charged": [], "evaluated": false}]},
       {"action": {"request": {"session": "no-grant", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "subscribe-without"}}, "replies": [{"to": "subscribe-without", "reply": "refused"}], "records": [
+        {"verdict": "deny", "code": "PreGate", "reason": "chain_unverified", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/", "grants": [], "time": 1795600000, "charged": [], "evaluated": false}]},
+      {"action": {"request": {"session": "changed-root-signature", "operation": {"read": {"address": "pilot@example.org", "folder": "inbox", "message": "cc3nq0aa1ub6", "part": "code"}}, "name": "read-root"}}, "replies": [{"to": "read-root", "reply": "refused"}], "records": [
+        {"verdict": "deny", "code": "PreGate", "reason": "chain_unverified", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/cc3nq0aa1ub6", "grants": [], "time": 1795600000, "charged": [], "evaluated": false}]},
+      {"action": {"request": {"session": "changed-root-list-signature", "operation": {"list": {"address": "pilot@example.org", "folder": "inbox", "fields": ["ref", "code"], "limit": 10}}, "name": "list-root"}}, "replies": [{"to": "list-root", "reply": "refused"}], "records": [
+        {"verdict": "deny", "code": "PreGate", "reason": "chain_unverified", "actor": "reader", "action": "mail.message.search", "kind": "folder", "resource": "mailbox/m-alpha/inbox", "grants": [], "time": 1795600000, "charged": [], "evaluated": false}]},
+      {"action": {"request": {"session": "changed-root-list-signature", "operation": {"list": {"address": "pilot@example.org", "folder": "inbox", "fields": ["ref", "code"], "limit": 10, "term": "QZNJTFJI"}}, "name": "search-root"}}, "replies": [{"to": "search-root", "reply": "refused"}], "records": [
+        {"verdict": "deny", "code": "PreGate", "reason": "chain_unverified", "actor": "reader", "action": "mail.message.search", "kind": "folder", "resource": "mailbox/m-alpha/inbox", "grants": [], "time": 1795600000, "charged": [], "evaluated": false}]},
+      {"action": {"request": {"session": "changed-root-signature", "operation": {"wait": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "wait-root"}}, "replies": [{"to": "wait-root", "reply": "refused"}], "records": [
+        {"verdict": "deny", "code": "PreGate", "reason": "chain_unverified", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/", "grants": [], "time": 1795600000, "charged": [], "evaluated": false}]},
+      {"action": {"request": {"session": "changed-root-signature", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "subscribe-root"}}, "replies": [{"to": "subscribe-root", "reply": "refused"}], "records": [
         {"verdict": "deny", "code": "PreGate", "reason": "chain_unverified", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/", "grants": [], "time": 1795600000, "charged": [], "evaluated": false}]}
     ]},
     {"id": "deny.revoked", "world": "first", "unseen": ["d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
@@ -265,6 +277,14 @@
       {"action": {"request": {"session": "code", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "subscribe"}}, "replies": [{"to": "subscribe", "reply": "refused"}], "records": [
         {"verdict": "deny", "code": "RevokedMandate", "reason": "hop 0: mandate {mandate:alpha-root} revoked by {revocation:alpha-root-later}", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/", "grants": ["alpha-root", "alpha-code"], "time": 1795600030, "charged": [], "evaluated": true}]}
     ]},
+    {"id": "deny.revoked-observation", "world": "first", "unseen": ["d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
+      {"action": {"revoke": "alpha-root-later"}},
+      {"action": {"advance": {"wall_seconds": 29, "monotonic_nanos": 29000000000}}},
+      {"action": {"request": {"session": "code-list-where", "operation": {"list": {"address": "pilot@example.org", "folder": "inbox", "fields": ["ref", "code"], "limit": 1}}, "name": "permitted"}}, "replies": [{"to": "permitted", "reply": {"page": {"rows": [{"message": "cc3nq0aa1ub6", "ref": "cc3nq0aa1ub6", "code": "QZNJTFJI"}], "next": true}}}], "opened": ["mailbox/m-alpha/inbox/cc3nq0aa1ub6", "mailbox/m-alpha/inbox/d325afzvaa4n", "mailbox/m-alpha/inbox/fa86ojl7biac", "mailbox/m-alpha/inbox/g5hnx3tv5uqi", "mailbox/m-alpha/inbox/hv6q2017bea4", "mailbox/m-alpha/inbox/k68i7akghqqc", "mailbox/m-alpha/inbox/n64m9z7n219c", "mailbox/m-alpha/inbox/r1uaryre9e3t"], "records": [
+        {"verdict": "permit", "actor": "reader", "action": "mail.message.search", "kind": "folder", "resource": "mailbox/m-alpha/inbox", "grants": ["alpha-root", "alpha-code-list-where"], "time": 1795600029, "charged": ["alpha-root", "alpha-code-list-where"], "evaluated": true}], "left_out": [{"resource": "mailbox/m-alpha/inbox/d325afzvaa4n", "cause": "row_unreadable"}, {"resource": "mailbox/m-alpha/inbox/fa86ojl7biac", "cause": "row_unreadable"}, {"resource": "mailbox/m-alpha/inbox/g5hnx3tv5uqi", "cause": "row_unreadable"}, {"resource": "mailbox/m-alpha/inbox/hv6q2017bea4", "cause": "row_unreadable"}, {"resource": "mailbox/m-alpha/inbox/r1uaryre9e3t", "cause": "row_unreadable"}, {"resource": "mailbox/m-alpha/inbox/trbzfx8d6ymc", "cause": "row_condition action=mail.ref.read"}, {"resource": "mailbox/m-alpha/inbox/wm5moud08vl0", "cause": "row_condition action=mail.ref.read"}]},
+      {"action": {"request": {"session": "code-list-where", "operation": {"list": {"address": "pilot@example.org", "folder": "inbox", "fields": ["ref", "code"], "limit": 10}}, "name": "r1"}}, "during": {"point": "observation", "advance": {"wall_seconds": 1, "monotonic_nanos": 1000000000}}, "replies": [{"to": "r1", "reply": "refused"}], "opened": ["mailbox/m-alpha/inbox/cc3nq0aa1ub6", "mailbox/m-alpha/inbox/d325afzvaa4n", "mailbox/m-alpha/inbox/fa86ojl7biac", "mailbox/m-alpha/inbox/g5hnx3tv5uqi", "mailbox/m-alpha/inbox/hv6q2017bea4", "mailbox/m-alpha/inbox/k68i7akghqqc", "mailbox/m-alpha/inbox/n64m9z7n219c", "mailbox/m-alpha/inbox/r1uaryre9e3t"], "records": [
+        {"verdict": "deny", "code": "RevokedMandate", "reason": "hop 0: mandate {mandate:alpha-root} revoked by {revocation:alpha-root-later}", "actor": "reader", "action": "mail.message.search", "kind": "folder", "resource": "mailbox/m-alpha/inbox", "grants": ["alpha-root", "alpha-code-list-where"], "time": 1795600030, "charged": [], "evaluated": true}]}
+    ]},
     {"id": "deny.expired", "world": "first", "unseen": ["d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
       {"action": {"request": {"session": "code-30-seconds", "operation": {"read": {"address": "pilot@example.org", "folder": "inbox", "message": "cc3nq0aa1ub6", "part": "code"}}, "name": "r1"}}, "replies": [{"to": "r1", "reply": {"data": {"message": "cc3nq0aa1ub6", "part": "code", "value": "QZNJTFJI"}}}], "opened": ["mailbox/m-alpha/inbox/cc3nq0aa1ub6"], "records": [
         {"verdict": "permit", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/cc3nq0aa1ub6", "grants": ["alpha-root", "alpha-code-short"], "time": 1795600000, "charged": ["alpha-root", "alpha-code-short"], "evaluated": true}]},
@@ -284,6 +304,13 @@
         {"verdict": "deny", "code": "InvalidProof", "reason": "hop 1: timestamp 1795600030 outside anchor proof validity window [1700000000..1795600030)", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/", "grants": ["alpha-root", "alpha-code-short"], "time": 1795600030, "charged": [], "evaluated": true}]},
       {"action": {"request": {"session": "code-30-seconds", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "subscribe"}}, "replies": [{"to": "subscribe", "reply": "refused"}], "records": [
         {"verdict": "deny", "code": "InvalidProof", "reason": "hop 1: timestamp 1795600030 outside anchor proof validity window [1700000000..1795600030)", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/", "grants": ["alpha-root", "alpha-code-short"], "time": 1795600030, "charged": [], "evaluated": true}]}
+    ]},
+    {"id": "deny.expired-observation", "world": "first", "unseen": ["d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
+      {"action": {"advance": {"wall_seconds": 29, "monotonic_nanos": 29000000000}}},
+      {"action": {"request": {"session": "code-30-seconds", "operation": {"read": {"address": "pilot@example.org", "folder": "inbox", "message": "cc3nq0aa1ub6", "part": "code"}}, "name": "permitted"}}, "replies": [{"to": "permitted", "reply": {"data": {"message": "cc3nq0aa1ub6", "part": "code", "value": "QZNJTFJI"}}}], "opened": ["mailbox/m-alpha/inbox/cc3nq0aa1ub6"], "records": [
+        {"verdict": "permit", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/cc3nq0aa1ub6", "grants": ["alpha-root", "alpha-code-short"], "time": 1795600029, "charged": ["alpha-root", "alpha-code-short"], "evaluated": true}]},
+      {"action": {"request": {"session": "code-30-seconds", "operation": {"read": {"address": "pilot@example.org", "folder": "inbox", "message": "cc3nq0aa1ub6", "part": "code"}}, "name": "r1"}}, "replies": [{"to": "r1", "reply": "refused"}], "during": {"point": "observation", "advance": {"wall_seconds": 1, "monotonic_nanos": 1000000000}}, "opened": ["mailbox/m-alpha/inbox/cc3nq0aa1ub6"], "records": [
+        {"verdict": "deny", "code": "InvalidProof", "reason": "hop 1: timestamp 1795600030 outside anchor proof validity window [1700000000..1795600030)", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/cc3nq0aa1ub6", "grants": ["alpha-root", "alpha-code-short"], "time": 1795600030, "charged": [], "evaluated": true}]}
     ]},
     {"id": "deny.calls", "world": "first", "unseen": ["d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
       {"action": {"request": {"session": "code-1-call", "operation": {"read": {"address": "pilot@example.org", "folder": "inbox", "message": "cc3nq0aa1ub6", "part": "code"}}, "name": "r1"}}, "replies": [{"to": "r1", "reply": {"data": {"message": "cc3nq0aa1ub6", "part": "code", "value": "QZNJTFJI"}}}], "opened": ["mailbox/m-alpha/inbox/cc3nq0aa1ub6"], "records": [
@@ -2680,6 +2707,17 @@
       {"action": {"advance": {"wall_seconds": 1, "monotonic_nanos": 1000000000}}},
       {"action": "tick", "replies": [{"to": "push", "reply": "ended"}]}
     ]},
+    {"id": "push.expired-observation", "world": "first", "unseen": ["cc3nq0aa1ub6", "d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "foxkdwwbsffc", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
+      {"action": {"request": {"session": "code-30-seconds", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "push"}}},
+      {"action": {"advance": {"wall_seconds": 29, "monotonic_nanos": 29000000000}}},
+      {"action": {"arrive": {"mailbox": "m-alpha", "folder": "inbox", "message": {"id": "foxkdwwbsffc", "sender_name": "Sender QZJPBDR0H20X", "sender": "qz227sp5f8no@example.org", "recipient_name": "Reader QZ3FWLE6M4NH", "subject": "Notice QZVQF262ONB5", "date": "Tue, 24 Nov 2026 QZPYWJXJUAXG", "body": "QZAJ1DR9KUZY is the synthetic text of one stored message, longer than its preview.", "code": "QZAEYXPA", "dmarc": "pass"}}}, "during": {"point": "observation", "advance": {"wall_seconds": 1, "monotonic_nanos": 1000000000}}, "opened": ["mailbox/m-alpha/inbox/foxkdwwbsffc"], "endings": [{"of": "push", "cause": "Refused InvalidProof"}], "records": [
+        {"verdict": "deny", "code": "InvalidProof", "reason": "hop 1: timestamp 1795600030 outside anchor proof validity window [1700000000..1795600030)", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/foxkdwwbsffc", "grants": ["alpha-root", "alpha-code-short"], "time": 1795600030, "charged": [], "evaluated": true}]},
+      {"action": "tick"},
+      {"action": {"advance": {"wall_seconds": 29, "monotonic_nanos": 29000000000}}},
+      {"action": "tick"},
+      {"action": {"advance": {"wall_seconds": 1, "monotonic_nanos": 1000000000}}},
+      {"action": "tick", "replies": [{"to": "push", "reply": "ended"}]}
+    ]},
     {"id": "push.expired-in-use", "world": "first", "unseen": ["cc3nq0aa1ub6", "d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "foxkdwwbsffc", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "s6tkhq4eqb1p", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
       {"action": {"request": {"session": "code-30-seconds", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "push"}}},
       {"action": {"advance": {"wall_seconds": 29, "monotonic_nanos": 29000000000}}},
@@ -2894,6 +2932,43 @@
       {"action": {"advance": {"wall_seconds": 1, "monotonic_nanos": 1000000000}}},
       {"action": "tick", "replies": [{"to": "answer", "reply": "ended"}, {"to": "push", "reply": "ended"}], "endings": [{"of": "answer", "cause": "Lapsed"}, {"of": "push", "cause": "Lapsed"}]}
     ]},
+    {"id": "notice.after-withheld", "world": "first", "unseen": ["31pufsbahin3", "cc3nq0aa1ub6", "d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "foxkdwwbsffc", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
+      {"action": {"request": {"session": "code", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "push"}}},
+      {"action": {"request": {"session": "code", "operation": {"wait": {"address": "pilot@example.org", "folder": "archive", "part": "code"}}, "name": "answer"}}},
+      {"action": {"advance": {"wall_seconds": 30, "monotonic_nanos": 30000000000}}},
+      {"action": {"arrive": {"mailbox": "m-alpha", "folder": "inbox", "message": {"id": "foxkdwwbsffc", "sender_name": "Sender QZJPBDR0H20X", "sender": "qz227sp5f8no@example.org", "recipient_name": "Reader QZ3FWLE6M4NH", "subject": "Notice QZVQF262ONB5", "date": "Tue, 24 Nov 2026 QZPYWJXJUAXG", "body": "QZAJ1DR9KUZY is the synthetic text of one stored message, longer than its preview.", "code": "QZAEYXPA", "dmarc": "pass"}}}, "during": {"point": "commit", "advance": {"wall_seconds": 0, "monotonic_nanos": 1000000001}}, "opened": ["mailbox/m-alpha/inbox/foxkdwwbsffc"], "records": [
+        {"verdict": "permit", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/foxkdwwbsffc", "grants": ["alpha-root", "alpha-code"], "time": 1795600030, "charged": ["alpha-root", "alpha-code"], "evaluated": true}]},
+      {"action": {"arrive": {"mailbox": "m-alpha", "folder": "archive", "message": {"id": "31pufsbahin3", "sender_name": "Sender QZM7YAWTFAUX", "sender": "qz3r7qa8ipo0@example.org", "recipient_name": "Reader QZ66CGAUSTYU", "subject": "Notice QZ0ACO1T5UWW", "date": "Tue, 24 Nov 2026 QZJ5ZIIE148L", "body": "QZ2EVEO3DI0Y is the synthetic text of one stored message, longer than its preview.", "code": "QZ3EDYH9", "dmarc": "pass"}}}, "during": {"point": "commit", "advance": {"wall_seconds": 0, "monotonic_nanos": 1000000001}}, "opened": ["mailbox/m-alpha/archive/31pufsbahin3"], "records": [
+        {"verdict": "permit", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/archive/31pufsbahin3", "grants": ["alpha-root", "alpha-code"], "time": 1795600030, "charged": ["alpha-root", "alpha-code"], "evaluated": true}]},
+      {"action": {"advance": {"wall_seconds": 29, "monotonic_nanos": 27000000000}}},
+      {"action": "tick"},
+      {"action": {"advance": {"wall_seconds": 1, "monotonic_nanos": 1000000000}}},
+      {"action": "tick", "replies": [{"to": "push", "reply": "ended"}, {"to": "answer", "reply": "ended"}], "endings": [{"of": "push", "cause": "Lapsed"}, {"of": "answer", "cause": "Lapsed"}]}
+    ]},
+    {"id": "notice.after-ledger-fault", "world": "first", "unseen": ["31pufsbahin3", "cc3nq0aa1ub6", "d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "foxkdwwbsffc", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
+      {"action": {"request": {"session": "code", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "push"}}},
+      {"action": {"request": {"session": "code", "operation": {"wait": {"address": "pilot@example.org", "folder": "archive", "part": "code"}}, "name": "answer"}}},
+      {"action": {"advance": {"wall_seconds": 30, "monotonic_nanos": 30000000000}}},
+      {"action": {"arrive": {"mailbox": "m-alpha", "folder": "inbox", "message": {"id": "foxkdwwbsffc", "sender_name": "Sender QZJPBDR0H20X", "sender": "qz227sp5f8no@example.org", "recipient_name": "Reader QZ3FWLE6M4NH", "subject": "Notice QZVQF262ONB5", "date": "Tue, 24 Nov 2026 QZPYWJXJUAXG", "body": "QZAJ1DR9KUZY is the synthetic text of one stored message, longer than its preview.", "code": "QZAEYXPA", "dmarc": "pass"}}}, "ledger_fault": true},
+      {"action": {"arrive": {"mailbox": "m-alpha", "folder": "archive", "message": {"id": "31pufsbahin3", "sender_name": "Sender QZM7YAWTFAUX", "sender": "qz3r7qa8ipo0@example.org", "recipient_name": "Reader QZ66CGAUSTYU", "subject": "Notice QZ0ACO1T5UWW", "date": "Tue, 24 Nov 2026 QZJ5ZIIE148L", "body": "QZ2EVEO3DI0Y is the synthetic text of one stored message, longer than its preview.", "code": "QZ3EDYH9", "dmarc": "pass"}}}, "ledger_fault": true},
+      {"action": {"advance": {"wall_seconds": 29, "monotonic_nanos": 29000000000}}},
+      {"action": "tick"},
+      {"action": {"advance": {"wall_seconds": 1, "monotonic_nanos": 1000000000}}},
+      {"action": "tick", "replies": [{"to": "push", "reply": "ended"}, {"to": "answer", "reply": "ended"}], "endings": [{"of": "push", "cause": "Lapsed"}, {"of": "answer", "cause": "Lapsed"}]}
+    ]},
+    {"id": "notice.after-fact", "world": "facts", "unseen": ["cfa9475vz6r8", "foxkdwwbsffc", "g9fk2d12o6vk", "mfa7vdyq054h", "s6tkhq4eqb1p", "t00yzgseca9h"], "steps": [
+      {"action": {"request": {"session": "code-where", "operation": {"wait": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "answer"}}},
+      {"action": {"request": {"session": "code-where", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "push"}}},
+      {"action": {"fault": {"resource": "mailbox/m-alpha/inbox/foxkdwwbsffc", "fact": "message.auth.dmarc", "fault": "missing"}}},
+      {"action": {"advance": {"wall_seconds": 30, "monotonic_nanos": 30000000000}}},
+      {"action": {"arrive": {"mailbox": "m-alpha", "folder": "inbox", "message": {"id": "foxkdwwbsffc", "sender_name": "Sender QZJPBDR0H20X", "sender": "qz227sp5f8no@example.org", "recipient_name": "Reader QZ3FWLE6M4NH", "subject": "Notice QZVQF262ONB5", "date": "Tue, 24 Nov 2026 QZPYWJXJUAXG", "body": "QZAJ1DR9KUZY is the synthetic text of one stored message, longer than its preview.", "code": "QZAEYXPA", "dmarc": "pass"}}}, "opened": ["mailbox/m-alpha/inbox/foxkdwwbsffc", "mailbox/m-alpha/inbox/foxkdwwbsffc"], "records": [
+        {"verdict": "deny", "code": "ProfileFactMissing", "reason": "profile_fact_missing", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/foxkdwwbsffc", "grants": ["alpha-root", "alpha-code-where"], "time": 1795600030, "charged": [], "evaluated": true},
+        {"verdict": "deny", "code": "ProfileFactMissing", "reason": "profile_fact_missing", "actor": "reader", "action": "mail.code.read", "kind": "message", "resource": "mailbox/m-alpha/inbox/foxkdwwbsffc", "grants": ["alpha-root", "alpha-code-where"], "time": 1795600030, "charged": [], "evaluated": true}]},
+      {"action": {"advance": {"wall_seconds": 29, "monotonic_nanos": 29000000000}}},
+      {"action": "tick"},
+      {"action": {"advance": {"wall_seconds": 1, "monotonic_nanos": 1000000000}}},
+      {"action": "tick", "replies": [{"to": "answer", "reply": "ended"}, {"to": "push", "reply": "ended"}], "endings": [{"of": "answer", "cause": "Lapsed"}, {"of": "push", "cause": "Lapsed"}]}
+    ]},
     {"id": "notice.late", "world": "first", "unseen": ["cc3nq0aa1ub6", "d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "lqka98txo0lu", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
       {"action": {"request": {"session": "code", "operation": {"wait": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "answer"}}},
       {"action": {"request": {"session": "code", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "push"}}},
@@ -2904,6 +2979,13 @@
       {"action": {"advance": {"wall_seconds": 60, "monotonic_nanos": 60000000000}}},
       {"action": {"arrive": {"mailbox": "m-alpha", "folder": "inbox", "message": {"id": "lqka98txo0lu", "sender_name": "Sender QZISTVU3MLZG", "sender": "qzhozstus8ck@example.org", "recipient_name": "Reader QZ026YQVCGUG", "subject": "Notice QZ36YBO3HUE8", "date": "Tue, 24 Nov 2026 QZRABRVYDVCR", "body": "QZFZIPEMMEZH is the synthetic text of one stored message, longer than its preview.", "code": "QZIZZZES", "dmarc": "pass"}}}},
       {"action": "tick", "replies": [{"to": "answer", "reply": "ended"}, {"to": "push", "reply": "ended"}]}
+    ]},
+    {"id": "notice.ledger-fault", "world": "first", "unseen": ["cc3nq0aa1ub6", "d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "foxkdwwbsffc", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
+      {"action": {"request": {"session": "code", "operation": {"wait": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "answer"}}},
+      {"action": {"request": {"session": "code", "operation": {"subscribe": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "push"}}},
+      {"action": {"advance": {"wall_seconds": 60, "monotonic_nanos": 60000000000}}},
+      {"action": "tick", "replies": [{"to": "answer", "reply": "ended"}, {"to": "push", "reply": "ended"}], "endings": [{"of": "answer", "cause": "Lapsed"}, {"of": "push", "cause": "Lapsed"}], "ledger_fault": true},
+      {"action": "tick"}
     ]},
     {"id": "notice.late-lapse", "world": "first", "unseen": ["alqditz6kpat", "cc3nq0aa1ub6", "d325afzvaa4n", "eijummc99e1b", "fa86ojl7biac", "g5hnx3tv5uqi", "hv6q2017bea4", "k68i7akghqqc", "mu99k47o5c98", "n64m9z7n219c", "r1uaryre9e3t", "trbzfx8d6ymc", "wm5moud08vl0"], "steps": [
       {"action": {"request": {"session": "code", "operation": {"wait": {"address": "pilot@example.org", "folder": "inbox", "part": "code"}}, "name": "answer"}}},

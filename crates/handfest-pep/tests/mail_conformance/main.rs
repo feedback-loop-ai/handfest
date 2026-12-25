@@ -186,12 +186,12 @@ fn every_case_runs_on_both_adapters_and_they_agree() {
     let cases = &suite().table.cases;
     let runs: Vec<_> = cases.iter().flat_map(|case| both(&case.id)).collect();
     complete(&suite().table, &["rest", "mcp"], &runs).unwrap();
-    assert_eq!((cases.len(), runs.len()), (183, 366));
+    assert_eq!((cases.len(), runs.len()), (190, 380));
     let stated: usize = cases.iter().map(|case| case.steps.len()).sum();
     let ran: usize = runs.iter().map(|run| run.steps.len()).sum();
     assert_eq!(ran, stated * 2);
     // Every other case compares receipts. These decide nothing: a registration that opens,
-    // lapses or ends by its clock leaves no record.
+    // lapses or ends by its clock leaves no record, and so does an event at a failing ledger.
     let silent = runs.iter().filter(|run| {
         let mut steps = run.steps.iter();
         steps.all(|step| step.receipts.is_empty())
@@ -199,10 +199,12 @@ fn every_case_runs_on_both_adapters_and_they_agree() {
     let silent: BTreeSet<_> = silent.map(|run| run.case.as_str()).collect();
     let expected = [
         "id.directory",
+        "notice.after-ledger-fault",
         "notice.clock-back",
         "notice.clock-back-late",
         "notice.lapse",
         "notice.late-lapse",
+        "notice.ledger-fault",
         "notice.monotonic-back",
     ];
     assert_eq!(silent, BTreeSet::from(expected));
@@ -210,7 +212,7 @@ fn every_case_runs_on_both_adapters_and_they_agree() {
 
 /// The denied steps of each case with their code and the start of their reason. Every other step
 /// that asks for something is a control, which is permitted and charged.
-const DENIALS: [(&str, &[usize], &str, &str); 11] = [
+const DENIALS: [(&str, &[usize], &str, &str); 13] = [
     (
         "deny.root-unowned",
         &[1, 3, 4, 5, 6],
@@ -243,7 +245,7 @@ const DENIALS: [(&str, &[usize], &str, &str); 11] = [
     ),
     (
         "deny.envelope",
-        &[1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12],
+        &[1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
         "PreGate",
         "chain_unverified",
     ),
@@ -268,6 +270,18 @@ const DENIALS: [(&str, &[usize], &str, &str); 11] = [
     (
         "deny.expired",
         &[5, 6, 7, 8, 9],
+        "InvalidProof",
+        "hop 1: timestamp ",
+    ),
+    (
+        "deny.revoked-observation",
+        &[3],
+        "RevokedMandate",
+        "hop 0: mandate ",
+    ),
+    (
+        "deny.expired-observation",
+        &[2],
         "InvalidProof",
         "hop 1: timestamp ",
     ),

@@ -154,8 +154,8 @@ These are checked in this order, and before the grants. Every other reason and c
 | Cause of a row left out | Meaning |
 | --- | --- |
 | `row_unreadable` | The row does not have one of the asked fields |
-| `row_condition` | A condition of the grant is false. `action=` names the read action |
-| `row_fact` | A fact cannot be used. The words after it name the action and what is wrong |
+| `row_condition` | A condition of the grant is false. `action=` names the read action of the first asked field that is refused for it, in the order of the request |
+| `row_fact` | A fact cannot be used. The words after it name the action, chosen in the same way, and what is wrong |
 
 | Cause of an ending | Meaning |
 | --- | --- |
