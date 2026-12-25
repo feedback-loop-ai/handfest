@@ -95,7 +95,23 @@ class Checklist(Copies):
         self.refused("job other has no 'Published:'")
 
 
-WRITTEN_FOR = f'version = "{documents.VERSION}"' in (ROOT / "Cargo.toml").read_text()
+class LaterVersion(Copies):
+    def test_the_notes_of_this_version_bind_no_other(self):
+        """Only the version of the workspace counts, and not those of its inner dependencies."""
+        (self.root / documents.NOTES).unlink()
+        manifest = self.root / "Cargo.toml"
+        own = f'[workspace.package]\nversion = "{documents.workspace_version(ROOT)}"'
+        self.assertEqual(manifest.read_text().count(own), 1)
+        for version in ("9.9.9", f"{documents.VERSION}-rc.1"):
+            with self.subTest(version=version):
+                text = (ROOT / "Cargo.toml").read_text().replace(own, f'[workspace.package]\nversion = "{version}"')
+                manifest.write_text(text + f'\n[workspace.dependencies.inner]\nversion = "{documents.VERSION}"\n')
+                self.assertEqual(self.check(), (0, ""))
+        manifest.write_text((ROOT / "Cargo.toml").read_text().replace(own, f'[workspace.package]\nversion = "{documents.VERSION}"'))
+        self.refused(f"{documents.NOTES}: missing")
+
+
+WRITTEN_FOR = documents.workspace_version(ROOT) == documents.VERSION
 
 
 @unittest.skipUnless(WRITTEN_FOR, f"the rules for the notes hold for version {documents.VERSION} alone")

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 
@@ -137,11 +138,30 @@ class Policy(Copies):
         self.assertIn("RUSTSEC-2026-0620", output)
 
 
+def exceptions(text):
+    """Every exception of a policy, in whatever form Cargo Deny accepts it. The reasons are left out."""
+    policy = tomllib.loads(text)
+    bans, advisories = policy["bans"], policy["advisories"]
+    lists = [bans.get("skip", []), bans.get("skip-tree", []), advisories.get("ignore", []), policy["licenses"].get("exceptions", [])]
+    return [[{key: value for key, value in entry.items() if key != "reason"} if isinstance(entry, dict) else entry
+             for entry in entries] for entries in lists]
+
+
 class PolicyText(unittest.TestCase):
+    ONLY = [[{"crate": "syn@2.0.119"}], [], [{"id": "RUSTSEC-2026-0620"}], []]
+
     def test_one_exception_and_one_ignored_advisory(self):
+        self.assertEqual(exceptions((ROOT / "deny.toml").read_text()), self.ONLY)
+
+    def test_every_form_of_a_further_exception_is_seen(self):
         text = (ROOT / "deny.toml").read_text()
-        self.assertEqual(re.findall(r'crate = "([^"]+@[^"]+)"', text), ["syn@2.0.119"])
-        self.assertEqual(re.findall(r'\bid = "([^"]+)"', text), ["RUSTSEC-2026-0620"])
+        for place, entry in (("skip = [", '{ crate = "getrandom", reason = "x" }'), ("skip = [", '{ name = "clap" }'),
+                             ("skip = [", '"getrandom"'), ("skip = [", '"getrandom@0.2.17"'), ("ignore = [", '"RUSTSEC-2024-0344"'),
+                             ("ignore = [", '{ crate = "itoa@1.0.0" }'), ("[bans]", None)):
+            with self.subTest(entry=entry):
+                self.assertEqual(text.count(f"{place}\n"), 1)
+                more = f"{place}\n  {entry},\n" if entry else f'{place}\nskip-tree = ["clap"]\n'
+                self.assertNotEqual(exceptions(text.replace(f"{place}\n", more)), self.ONLY)
 
 
 class Installer(unittest.TestCase):
@@ -185,6 +205,14 @@ class Installer(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_every_action_is_named_by_its_commit(self):
+        for name in ("ci.yml", "release.yml"):
+            jobs = mini_yaml.load((ROOT / ".github/workflows" / name).read_text())["jobs"]
+            used = [step["uses"] for job in jobs.values() for step in job["steps"] if "uses" in step]
+            self.assertTrue(used)
+            for action in used:
+                self.assertRegex(action, r"\A[\w.-]+/[\w./-]+@[0-9a-f]{40}\Z", name)
+
     def test_ci_job_takes_only_pinned_tools(self):
         flow = mini_yaml.load((ROOT / ".github/workflows/ci.yml").read_text())
         job = flow["jobs"]["dependencies"]

@@ -269,6 +269,18 @@ class Logic(Temporary):
             self.assertEqual(result.outcome, outcome, result)
         self.assertIn("linked linked (none stated): b: not passed in both configurations", result.reason)
 
+    def test_one_failed_run_of_a_doubled_suite_decides(self):
+        rows = {group: [{"id": group, "tests": [], "items": ["suite"], "read": []}] for group in checks.GROUPS}
+        (self.work / "scripts").mkdir()
+        (self.work / "scripts/release-observations.json").write_text(json.dumps(rows))
+        for outcomes, outcome in ((("passed", "passed"), "passed"), (("failed", "passed"), "failed"),
+                                  (("passed", "failed"), "failed"), (("not run", "passed"), "failed")):
+            with self.subTest(outcomes=outcomes):
+                results = [{"id": "suite", "outcome": each} for each in outcomes]
+                context = SimpleNamespace(clone=self.work, out=self.work, results=results, wait=lambda _: None,
+                                          named_tests=[(set(), 0), (set(), 0)])
+                self.assertEqual(checks.observations(context).outcome, outcome)
+
 
 class Packages(Temporary):
     """The outcome rules of the unsigned package check. Nothing here says how the real tools behave."""

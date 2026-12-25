@@ -473,7 +473,10 @@ def observations(context):
     passed = [names for names, _ in tests_passed(context)]
     for name in {name for group in GROUPS for row in rows[group] for name in row["items"]}:
         context.wait(name)
-    outcomes = {record["id"]: record["outcome"] for record in context.results}
+    outcomes = {}
+    for record in context.results:  # A suite has a record for each directory. One that did not pass decides.
+        if outcomes.get(record["id"], "passed") == "passed":
+            outcomes[record["id"]] = record["outcome"]
     judged, still_open = [], []
     for group in GROUPS:
         for row in rows[group]:

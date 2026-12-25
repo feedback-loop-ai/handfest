@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,9 +114,13 @@ def checklist(root, items):
     return problems
 
 
+def workspace_version(root):
+    return tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+
+
 def notes(root):
     """Require the notes of the workspace version, and each limit with a source that says it."""
-    if f'version = "{VERSION}"' not in (root / "Cargo.toml").read_text(encoding="utf-8"):
+    if workspace_version(root) != VERSION:
         return []
     if not (root / NOTES).is_file():
         return [f"{NOTES}: missing"]

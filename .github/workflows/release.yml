@@ -106,7 +106,7 @@ jobs:
             nfpm_arch: arm64
             build_pkgs: true
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
             platform: macos-arm64
             pkg_arch: ""
             rpm_arch: ""

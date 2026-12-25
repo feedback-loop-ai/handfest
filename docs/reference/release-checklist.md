@@ -140,6 +140,7 @@ About `repro-packages`: the real `build` job builds the packages, but it does no
 | --- | --- |
 | Read the verdict and the open findings of the [record](release-rehearsal.md) and decide | before the tag |
 | Choose the commit on `main`, and confirm that both CI jobs are green for exactly this commit | before the tag |
+| Compare each machine label of `release.yml` with [GitHub's list](https://github.com/actions/runner-images#available-images). A build for a retired label never starts, and then nothing is published | before the tag |
 | Repeat `cargo-deny --locked --all-features check licenses bans sources advisories` with fresh advisory data | before the tag |
 | Confirm that `HANDFEST_APT_SIGNING_KEY` is not set: not as a repository secret, not as an organization secret shared with this repository, and not in the `github-pages` environment | before the tag |
 | Try the terminal prompt once, as described below | before the tag |

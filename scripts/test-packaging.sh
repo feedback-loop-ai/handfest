@@ -18,8 +18,8 @@ unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
 
 # The suite must leave the tracked channel files as they are, whatever checksums they hold.
 CHANNEL_FILES=(packaging/homebrew/handfest.rb packaging/aur/PKGBUILD flake.nix)
-channel_text() { (cd "$REPO_ROOT" && cat "${CHANNEL_FILES[@]}"); }
-CHANNEL_TEXT="$(channel_text)"
+channel_sums() { (cd "$REPO_ROOT" && sha256sum -- "${CHANNEL_FILES[@]}"); }
+CHANNEL_SUMS="$(channel_sums)"
 
 PASS_COUNT=0
 pass() {
@@ -1163,7 +1163,7 @@ if "site/handfest-archive-keyring.fingerprint.txt" not in pages_steps:
 PY_RELEASE
 pass "Homebrew, PKGBUILD, flake.nix, tarball & APT behavioral recipes, Pages HTML, and release.yml invariants verified"
 pass "channel tarballs: a wrong checksum or provenance stops both recipes before extraction, a right one installs five programs"
-[[ "$(channel_text)" == "$CHANNEL_TEXT" ]] || fail "the suite changed a tracked channel file"
+[[ "$(channel_sums)" == "$CHANNEL_SUMS" ]] || fail "the suite changed a tracked channel file"
 for channel in homebrew aur nix; do
   pass "channel ${channel}: synthetic checksums rendered into their own place, wrong and placeholder sums refused, tracked files unchanged"
 done
@@ -1757,4 +1757,6 @@ python3 -I "$REPO_ROOT/scripts/check-release-documents.py"
 python3 -I "$REPO_ROOT/scripts/test-release-documents.py"
 pass "release documents: no APT or DNF offer, checklist, release notes, and each rule fails when it must"
 
+# The parts after the first comparison must not change them either.
+[[ "$(channel_sums)" == "$CHANNEL_SUMS" ]] || fail "a later part of the suite changed a tracked channel file"
 echo "ALL PACKAGING TESTS PASSED (${PASS_COUNT} checks)"
