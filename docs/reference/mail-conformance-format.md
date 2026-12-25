@@ -51,7 +51,7 @@ A case has an `id`, the `world` of `mailboxes.json` whose messages the server ho
 | Operation | Members |
 | --- | --- |
 | `read` | `address`, `folder`, `message`, `part` |
-| `list` | `address`, `folder`, `fields`, `limit`, optional `term` and `cursor`. The cursor is `{"of": NAME}`, the one that the request NAME got, or `{"text": TEXT}`, sent as written |
+| `list` | `address`, `folder`, `fields`, `limit`, optional `term` and `cursor`. The cursor is `{"of": NAME}`, the one that the request NAME got, or `{"text": TEXT}`, sent as written. `limit` is a whole number from 0 to 4294967295: anything else is `bad_request`. The gate then refuses every limit outside 1 to 100 |
 | `wait`, `subscribe` | `address`, `folder`, `part` |
 
 A request states its `session`, its `operation`, and optionally `name` and `tamper`. `name` is how later steps refer to it. No address, folder or message ID of the table holds `/` or `?`.

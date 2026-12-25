@@ -246,7 +246,7 @@ fn accepted_spellings_decide_once_and_others_never() {
         ("id.local-case", 4, "bad_request", bad),
         ("id.subaddress", 4, "bad_request", bad),
         ("id.trailing-dot", 4, "bad_request", bad),
-        ("id.blank", 7, "bad_request", bad),
+        ("id.blank", 10, "bad_request", bad),
         ("id.percent", 4, "bad_request", bad),
         ("id.literal", 4, "bad_request", bad),
         ("id.quoted", 4, "bad_request", bad),

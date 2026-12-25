@@ -188,7 +188,8 @@ impl<C: Clock + Clone, M: MonotonicClock + Clone> Server<C, M> {
         self.answered(recorded.map(|_| reply))
     }
 
-    /// A ledger that fails is one fixed reply, whatever was asked.
+    /// A call of the ledger that fails is one fixed reply, whatever was asked. The gates also fail on
+    /// a stored revocation that does not verify, and the refusal before every gate does not.
     fn answered(&mut self, reply: Result<Reply, LedgerError>) -> Answer {
         Answer::Now(reply.unwrap_or_else(|_| {
             self.notes.ledger_faults += 1;

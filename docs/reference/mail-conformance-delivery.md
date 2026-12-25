@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Twenty independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557`, `f1071eb0`, `11383b5b`, `d0472718`, `f9026bae`, `8cc46614`, `92207e1b`, `7c522216` and `aa2dba92`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Twenty-one independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1`, `911cf557`, `f1071eb0`, `11383b5b`, `d0472718`, `f9026bae`, `8cc46614`, `92207e1b`, `7c522216`, `aa2dba92` and `5eb8c19d`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -340,10 +340,16 @@ Twenty independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe6
 | The page had no row, and the table no case, for a lifetime that passes or a clock that goes back between the commit and the use | The row, `push.lapsed-in-use` and `push.clock-back-in-use` |
 | The reading of the revocations never grew too old by the wall clock alone | `age.over-wall` |
 | No case showed that a place is free again once a used-up limit ended a registration, before its notice, or that a search text of exactly 256 bytes is accepted | `push.places-freed` and steps in `list.bounds` |
+| **The pages did not name a stored revocation that no longer verifies.** The gates then fail, and the refusal of an address that is not resolved is still recorded, so the two replies tell which addresses exist | Both pages name it. Tried on a copy with such a revocation: a read, a list, a search, a wait and a subscription each got `unavailable` for the known address and `refused` for the unknown one, on both adapters. Not changed in the server: a check before each request would also have to cover a ledger that can be read and not written |
+| No read asked for the beginning of a stored message ID, or for one with a character more, so a server that takes either passed | Six reads in `read.elsewhere`, two of them with a folder that is only close |
+| No served value held a carriage return, which ends a line of an event stream | Carriage returns in the messages with quotes, and terms with both line ends in `search.other-parts` |
+| A search that takes a letter with an accent for the plain letter, or ignores a hyphen, passed | Three terms in `search.other-parts` |
+| No address had a tab or a carriage return beside it | Three reads in `id.blank` |
+| The format page did not give the range of `limit` | It does |
 | A search text of six characters that are all hexadecimal stood in a digest by chance, with the new signed files | Four values were changed, and `no_case_shows_a_hidden_value` refuses such a text |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 196 cases with 1,655 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 196 cases with 1,669 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 
@@ -354,6 +360,7 @@ Guards that were removed on a copy of the repaired tree, each with exit 101:
 | The release of an answered wait's place, `events.rs` | `every_case_runs_on_both_adapters_and_they_agree`, at `wait.place-freed` |
 | The refusal of two references, `server.rs` | The same test, at `list.code-only` |
 | 13 small changes that had gone unnoticed, one at a time | Eight now fail. No caller can see the other five with the values of the suite, and the first and the last of them change only the evidence digest of a receipt, which no case states: the server's own limit for the age of a fact, which the definition sets again at 30 seconds; one second for a clock that went back; the number of the first handle and the step between two; and `registration.ended` |
+| Six more after the twenty-first: a message found by the beginning of its ID, or by a longer one; a carriage return written raw by the REST adapter, or dropped from a body; accents, and hyphens, ignored in a search | The same test, at `read.headers`, `read.body`, `read.elsewhere` and `search.other-parts` |
 | One word of the format page | `the_format_page_defines_every_word_of_the_table` |
 | Ten changes after the twentieth review, one at a time: subject and sender name trimmed; a body cut at 100 characters, or without its characters outside ASCII; quotes not escaped by the REST adapter; the asked spelling written into the headers; no call limit where a cursor is given; no look at the lifetime, at a clock that went back or at the wall clock at the use; a line feed cut from a fact | `every_case_runs_on_both_adapters_and_they_agree`, each at a case that was added or extended for it |
 | The withholding by a failed last judgment, in the library's `wait/table.rs` | `every_case_runs_on_both_adapters_and_they_agree`, at `push.expired-in-use` alone |
