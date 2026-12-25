@@ -16,6 +16,7 @@ import workflow  # noqa: E402
 matrix = sys.modules.get("release-matrix") or sys.modules["__main__"]
 Result, judge = matrix.Result, matrix.judge
 PROGRAMS = ("handfest", "handfest-approver", "handfest-mcp", "handfest-exec", "handfest-http")
+GROUPS = ("core", "release", "linked")
 CHANNELS = ("tarballs", "homebrew", "apt", "dnf", "nix", "aur")
 TARGET = "x86_64-unknown-linux-gnu"
 FLOW = ".github/workflows/release.yml"
@@ -410,7 +411,8 @@ def tests_passed(context):
                 context.named_tests.append((names, 0))
                 continue
             done = context.run("observations", ["cargo", "test", "--locked", "--no-fail-fast", "-p", "handfest-core",
-                                                "-p", "handfest-cli", *features])
+                                                "-p", "handfest-cli", "-p", "handfest-ledger", "-p", "handfest-mcp",
+                                                *features])
             context.named_tests.append((set(PASSED.findall(done.stdout)), done.returncode))
     return context.named_tests
 
@@ -434,22 +436,23 @@ def judge_row(row, passed, outcomes):
 
 
 def observations(context):
-    """Judge the 23 core and 16 release observations from the named tests and items."""
+    """Judge the 23 core, the 16 release and the linked observations from the named tests and items."""
     rows = json.loads((context.clone / "scripts/release-observations.json").read_text(encoding="utf-8"))
     passed = [names for names, _ in tests_passed(context)]
-    for name in {name for group in ("core", "release") for row in rows[group] for name in row["items"]}:
+    for name in {name for group in GROUPS for row in rows[group] for name in row["items"]}:
         context.wait(name)
     outcomes = {record["id"]: record["outcome"] for record in context.results}
     judged, still_open = [], []
-    for group in ("core", "release"):
+    for group in GROUPS:
         for row in rows[group]:
             state, seen = judge_row(row, passed, outcomes)
-            judged.append({"group": group, "ruling": row["ruling"], "id": row["id"], "severity": row["severity"],
+            ruling, severity = row.get("ruling", group), row.get("severity", "none stated")
+            judged.append({"group": group, "ruling": ruling, "id": row["id"], "severity": severity,
                            "state": state, "seen": seen})
             if state == "open":
-                still_open.append(f"{row['ruling']} {row['id']} ({row['severity']}): {'; '.join(seen)}")
+                still_open.append(f"{ruling} {row['id']} ({severity}): {'; '.join(seen)}")
     (context.out / "observations.json").write_text(json.dumps(judged, indent=2) + "\n", encoding="utf-8")
-    notes = [f"{len(rows['core'])} core and {len(rows['release'])} release rows, {len(still_open)} open"]
+    notes = [f"{len(rows['core'])} core, {len(rows['release'])} release and {len(rows['linked'])} linked rows, {len(still_open)} open"]
     broken = [f"exit {code}" for _, code in context.named_tests if code]
     if still_open or broken:
         return Result("failed", "; ".join([*still_open, *broken]), tuple(notes))

@@ -104,7 +104,7 @@ Every check stands in one group.
 | `release-concerns` | Git work trees, conflicts, paths and parallel `init` calls |
 | `package-core` | The extracted Cargo package of core builds and passes its tests |
 | `package-anchors` | The same for anchors, with the packaged core |
-| `observations` | The 23 core and 16 release observations |
+| `observations` | The 23 core and 16 release observations, and the tests of the observations that earlier records left for this story |
 | `sizes` | File size limits |
 | `deny` | Licences, duplicate versions, sources and advisories |
 | `dependency-policy` | The dependency check fails when it must |
