@@ -131,10 +131,10 @@ Order of measurement: commit steps 1 to 7 and the matrix; that commit M is the c
 
 | Finding | Where | Note |
 | --- | --- | --- |
-| The `nfpm` checksum list is fetched from the same upstream release; this repository records no digest | `release.yml` | Not commissioned for repair. The job holds `id-token` and `attestations` write and `nfpm` runs before the attest steps, so the design author reads this as at least medium, which by FR-009 blocks the verdict. The record rates it from the evidence; the operator decides whether to commission a pin |
+| The `nfpm` checksum list is fetched from the same upstream release; this repository records no digest | `release.yml` | Not commissioned for repair. The job holds `id-token` and `attestations` write and `nfpm` runs before the attest steps, so the design author reads this as at least medium, which by FR-009 blocks the verdict. The record rates it from the evidence; the operator decides whether to commission a pin. Commissioned and repaired: `packaging/nfpm-checksums.txt` |
 | The `nfpm` step set no `SOURCE_DATE_EPOCH`, so two builds of the same programs give different `.deb` and `.rpm` bytes. [Seen at an earlier revision](../../.brokkr/state/tasks/handfest-roadmap/UNSIGNED-PACKAGES.md), not on this one | `release.yml` | Repaired after the first review: the step now sets it to the time of the commit, and `repro-packages` shows equal builds |
-| Packaged anchors tests read a document outside the package | `verified_evidence/compatibility.rs` | The release publishes no crate |
-| The existing CI job uses actions by tag | `ci.yml` | Outside the new dependency check |
+| Packaged anchors tests read a document outside the package | `verified_evidence/compatibility.rs` | The release publishes no crate. Repaired after the first review: the packages leave these tests out |
+| The existing CI job uses actions by tag | `ci.yml` | Outside the new dependency check. Repaired after the first review: every action is named by its commit |
 
 ### Errors and refusals
 

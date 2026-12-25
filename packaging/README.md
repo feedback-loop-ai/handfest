@@ -68,6 +68,7 @@ Configure the following repository settings and secrets in `feedback-loop-ai/han
 
 1. **GitHub Pages (only for signed APT & DNF repositories, not for `v0.1.0`):**
    - Go to **Settings -> Pages -> Build and deployment** and set **Source** to **GitHub Actions**.
+   - Go to **Settings -> Environments -> github-pages** and allow tags that match `v*`. GitHub makes this environment for the default branch alone, and it then refuses the `pages` job of a tag.
 2. **APT / DNF GPG Signing Key Secrets (optional; leave them unset for `v0.1.0`):**
    - Generate a dedicated release signing keypair (Ed25519 or RSA-4096) and export the ASCII-armored private key.
    - Store the armored private key in repository secret **`HANDFEST_APT_SIGNING_KEY`**.
@@ -79,7 +80,7 @@ Configure the following repository settings and secrets in `feedback-loop-ai/han
    - Create a fine-grained PAT scoped only to `feedback-loop-ai/homebrew-tap` (`Contents: Read and write`, `Pull requests: Read and write`) and store it as repository secret **`HANDFEST_TAP_TOKEN`**.
    - If `HANDFEST_TAP_TOKEN` is unset, the `tap` job logs a warning and skips opening the tap PR cleanly.
 4. **Cutting a Release:**
-   - Update `[workspace.package] version` in `Cargo.toml` and `Cargo.lock`, merge to `main`.
+   - Update `[workspace.package] version` and the versions of the five inner crates under `[workspace.dependencies]` in `Cargo.toml`, let Cargo update `Cargo.lock`, and merge to `main`. A pre-release does not build while the inner crates still ask for another version.
    - Tag and push `vX.Y.Z` (the `verify` job enforces an exact match between `vX.Y.Z` and `Cargo.toml`).
    - Pre-release tags containing `-` (such as `v0.1.0-rc.1`) publish a GitHub Pre-release only and automatically skip the stable APT/DNF `pages` deployment and Homebrew `tap` PR jobs; `packaging/bump-from-sums.sh` rejects pre-release versions to keep stable channels clean.
    - After `SHA256SUMS` is published on a stable GitHub Release, run `./packaging/bump-from-sums.sh --version X.Y.Z --sums SHA256SUMS` to commit updated `flake.nix`, `packaging/homebrew/handfest.rb`, and `packaging/aur/PKGBUILD` (and push `packaging/aur/PKGBUILD` to the AUR `handfest-bin` repository).

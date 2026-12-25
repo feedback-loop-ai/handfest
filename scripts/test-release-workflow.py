@@ -294,7 +294,8 @@ class Publish(Steps):
         common = ["--repo", "example/handfest", "--verify-tag", "--title"]
         notes = "docs/releases/v0.1.0.md"
         self.assertEqual((self.repo / notes).read_bytes(), (ROOT / notes).read_bytes())
-        (self.repo / "docs/releases/v0.1.1.md").unlink(missing_ok=True)
+        for tag in ("v0.1.1", "v0.1.0-rc.1"):
+            (self.repo / f"docs/releases/{tag}.md").unlink(missing_ok=True)
         for tag, flags in (("v0.1.0", ["--notes-file", notes]), ("v0.1.1", ["--generate-notes"]),
                            ("v0.1.0-rc.1", ["--prerelease", "--generate-notes"])):
             with self.subTest(tag=tag):

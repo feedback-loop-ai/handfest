@@ -138,30 +138,46 @@ class Policy(Copies):
         self.assertIn("RUSTSEC-2026-0620", output)
 
 
-def exceptions(text):
-    """Every exception of a policy, in whatever form Cargo Deny accepts it. The reasons are left out."""
-    policy = tomllib.loads(text)
-    bans, advisories = policy["bans"], policy["advisories"]
-    lists = [bans.get("skip", []), bans.get("skip-tree", []), advisories.get("ignore", []), policy["licenses"].get("exceptions", [])]
-    return [[{key: value for key, value in entry.items() if key != "reason"} if isinstance(entry, dict) else entry
-             for entry in entries] for entries in lists]
+def rules(text):
+    """The whole policy but the reasons and the layers of this workspace, which name what must not depend on what."""
+    def plain(value):
+        if isinstance(value, dict):
+            return {key: plain(entry) for key, entry in value.items() if key != "reason"}
+        return [plain(entry) for entry in value] if isinstance(value, list) else value
+    policy = plain(tomllib.loads(text))
+    policy["bans"].pop("deny")
+    return policy
 
 
 class PolicyText(unittest.TestCase):
-    ONLY = [[{"crate": "syn@2.0.119"}], [], [{"id": "RUSTSEC-2026-0620"}], []]
+    """Any other rule or exception has to be written here as well."""
+
+    ONLY = {
+        "graph": {"all-features": True},
+        "licenses": {"include-dev": True, "allow": [
+            "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib",
+            "Unicode-3.0", "MIT-0"]},
+        "sources": {"unknown-registry": "deny", "unknown-git": "deny"},
+        "bans": {"multiple-versions": "deny", "skip": [{"crate": "syn@2.0.119"}]},
+        "advisories": {"yanked": "warn", "unmaintained": "all", "unsound": "all", "ignore": [{"id": "RUSTSEC-2026-0620"}]},
+    }
 
     def test_one_exception_and_one_ignored_advisory(self):
-        self.assertEqual(exceptions((ROOT / "deny.toml").read_text()), self.ONLY)
+        self.assertEqual(rules((ROOT / "deny.toml").read_text()), self.ONLY)
 
     def test_every_form_of_a_further_exception_is_seen(self):
         text = (ROOT / "deny.toml").read_text()
-        for place, entry in (("skip = [", '{ crate = "getrandom", reason = "x" }'), ("skip = [", '{ name = "clap" }'),
-                             ("skip = [", '"getrandom"'), ("skip = [", '"getrandom@0.2.17"'), ("ignore = [", '"RUSTSEC-2024-0344"'),
-                             ("ignore = [", '{ crate = "itoa@1.0.0" }'), ("[bans]", None)):
-            with self.subTest(entry=entry):
-                self.assertEqual(text.count(f"{place}\n"), 1)
-                more = f"{place}\n  {entry},\n" if entry else f'{place}\nskip-tree = ["clap"]\n'
-                self.assertNotEqual(exceptions(text.replace(f"{place}\n", more)), self.ONLY)
+        for old, new in (
+            ("skip = [\n", 'skip = [\n  { crate = "getrandom", reason = "x" },\n'), ("skip = [\n", 'skip = [\n  { name = "clap" },\n'),
+            ("skip = [\n", 'skip = [\n  "getrandom@0.2.17",\n'), ("[bans]\n", '[bans]\nskip-tree = ["clap"]\n'),
+            ("ignore = [\n", 'ignore = [\n  "RUSTSEC-2024-0344",\n'), ("ignore = [\n", 'ignore = [\n  { crate = "itoa@1.0.0" },\n'),
+            ("[graph]\n", '[graph]\nexclude = ["rusqlite"]\n'), ('  "MIT",\n', '  "MIT",\n  "GPL-3.0",\n'),
+            ('unknown-git = "deny"', 'unknown-git = "allow"'), ('yanked = "warn"', 'yanked = "allow"'),
+            ("[sources]\n", '[sources]\nallow-git = ["https://example.invalid/x"]\n'),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(text.count(old), 1)
+                self.assertNotEqual(rules(text.replace(old, new)), self.ONLY)
 
 
 class Installer(unittest.TestCase):

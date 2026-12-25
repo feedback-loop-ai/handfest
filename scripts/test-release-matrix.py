@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import tomllib
 from types import SimpleNamespace
 import unittest
 
@@ -35,6 +36,7 @@ def nfpm():
         return print("nfpm " + os.environ["STUB_VERSION"])
     form, target = args[args.index("--packager") + 1], args[args.index("--target") + 1]
     text, epoch = pathlib.Path("rendered.yaml").read_text(), os.environ.get("SOURCE_DATE_EPOCH")
+    version = re.search(r'^version: "(.+)"', text, re.M)[1].replace("-", "~", 1) if change != "version" else "9.9.9"
     files = [(s, d, int(m, 8)) for s, d, m in re.findall(r'src: "(.+)"\n\s+dst: "(.+)"\n\s+file_info:\n\s+mode: (\d+)', text)]
     if change == "missing": files.pop()
     if change == "extra": files.append(("LICENSE-MIT", "/usr/share/doc/handfest/other", 0o644))
@@ -46,14 +48,14 @@ def nfpm():
     if form == "rpm":
         body = {n: [base64.b64encode(b).decode(), m] for n, (b, m) in held.items()}
         owner = "root" if change != "owner" else "user"
-        pathlib.Path(target).write_text(json.dumps({"files": body, "arch": arch, "glibc": needed, "stamp": stamp, "owner": owner}))
+        pathlib.Path(target).write_text(json.dumps({"files": body, "arch": arch, "glibc": needed, "version": version, "stamp": stamp, "owner": owner}))
         return
     with tempfile.TemporaryDirectory() as root:
         os.chmod(root, 0o755)
         for n, (b, m) in held.items():
             path = pathlib.Path(root + n); path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b); path.chmod(m)
         control = pathlib.Path(root, "DEBIAN"); control.mkdir(); control.chmod(0o755)
-        (control / "control").write_text(f"Package: handfest\nVersion: 0.1.0-1\nArchitecture: {arch}\nDepends: libc6 (>= {needed})\n"
+        (control / "control").write_text(f"Package: handfest\nVersion: {version}-1\nArchitecture: {arch}\nDepends: libc6 (>= {needed})\n"
                                          f"Maintainer: t <t@example.invalid>\nDescription: s {stamp}\n")
         owner = ["--root-owner-group"] if change != "owner" else []
         subprocess.run(["dpkg-deb", *owner, "--build", root, target], check=True, stdout=subprocess.DEVNULL)
@@ -64,7 +66,7 @@ def rpm():
     query = args[args.index("--qf") + 1]
     if "FILENAMES" in query:
         for n, (_, m) in held["files"].items(): print(f"{n} {0o100000 | m:o} {held['owner']} {held['owner']}")
-    else: print({"%{ARCH}": held["arch"], "%{VERSION}": "0.1.0"}[query], end="")
+    else: print({"%{ARCH}": held["arch"], "%{VERSION}": held["version"]}[query], end="")
 def rpm2cpio():
     with tempfile.TemporaryDirectory() as root:
         for n, (b, m) in load(args[0])["files"].items():
@@ -75,7 +77,7 @@ def createrepo_c():
     package = next(pathlib.Path(".").glob("*.rpm")); data = package.read_bytes()
     size = len(data) + (1 if change == "index" else 0)
     plain = (f'<metadata xmlns="http://linux.duke.edu/metadata/common"><package type="rpm"><arch>{load(package)["arch"]}</arch>'
-             f'<version ver="0.1.0"/><checksum type="sha256">{digest(data)}</checksum><size package="{size}"/><location href="{package}"/></package></metadata>').encode()
+             f'<version ver="{load(package)["version"]}"/><checksum type="sha256">{digest(data)}</checksum><size package="{size}"/><location href="{package}"/></package></metadata>').encode()
     packed = gzip.compress(plain, mtime=0); pathlib.Path("repodata").mkdir(); pathlib.Path("repodata/primary.xml.gz").write_bytes(packed)
     wrong = "0" * 64 if change == "repomd" else digest(packed)
     pathlib.Path("repodata/repomd.xml").write_text(f'<repomd xmlns="http://linux.duke.edu/metadata/repo"><data type="primary"><checksum>{wrong}</checksum>'
@@ -295,7 +297,7 @@ class Packages(Temporary):
                 print(f"NOT RUN: the package cases need {tool}")
                 self.skipTest(f"{tool} is missing")
 
-    def check(self, change="", version="", without=()):
+    def check(self, change="", version="", without=(), clone=ROOT):
         """Run the check once with stand-in tools on a path that holds nothing else."""
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         tools = self.work / "tools"
@@ -308,7 +310,7 @@ class Packages(Temporary):
             (tools / name).write_text(STUB)
             (tools / name).chmod(0o755)
         wanted = (ROOT / "packaging/nfpm-version.txt").read_text().strip()
-        context = self.context(ROOT, PATH=str(tools), STUB_CHANGE=change, STUB_VERSION=version or wanted)
+        context = self.context(clone, PATH=str(tools), STUB_CHANGE=change, STUB_VERSION=version or wanted)
         result = packages.repro_packages(context)
         left = [path for name in ("Packages", "Packages.gz", "repomd.xml") for path in self.work.rglob(name)]
         self.assertEqual(left, [])
@@ -321,6 +323,19 @@ class Packages(Temporary):
         for form in ("deb", "rpm"):
             self.assertIn(f"{form} without a source date: two builds differ", text)
             self.assertIn(f"{form} index", text)
+
+    def test_a_pre_release_and_a_later_version_pass(self):
+        manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+        for version in ("9.8.7", "9.8.7-rc.1"):
+            with self.subTest(version=version):
+                clone = Path(self.enterContext(tempfile.TemporaryDirectory())) / "clone"
+                git(ROOT, "clone", "-q", "--shared", str(ROOT), str(clone))
+                text = (ROOT / "Cargo.toml").read_text()
+                own = f'[workspace.package]\nversion = "{manifest}"'
+                self.assertEqual(text.count(own), 1)
+                (clone / "Cargo.toml").write_text(text.replace(own, f'[workspace.package]\nversion = "{version}"'))
+                result = self.check(clone=clone)
+                self.assertEqual(result.outcome, "passed", result.reason)
 
     def test_missing_tools_and_other_versions_are_not_run(self):
         result = self.check(version="9.9.9")
@@ -336,7 +351,7 @@ class Packages(Temporary):
         for change, message in (
             ("unstable", "two builds with SOURCE_DATE_EPOCH differ"), ("missing", "files differ"), ("extra", "files differ"),
             ("altered", "other bytes"), ("mode", "mode 0700"), ("owner", "owner "), ("architecture", "architecture 'arm64'"),
-            ("dependency", "C library dependency"), ("index", "RPM index entry differs"), ("repomd", "repomd.xml checksum")):
+            ("dependency", "C library dependency"), ("version", "deb version '9.9.9'"), ("version", "rpm version '9.9.9'"), ("index", "RPM index entry differs"), ("repomd", "repomd.xml checksum")):
             with self.subTest(change=change):
                 result = self.check(change)
                 self.assertEqual(result.outcome, "failed", result)

@@ -18,7 +18,7 @@ Checks that the tag is `vX.Y.Z` or `vX.Y.Z-suffix` and equals the workspace vers
 
 ### `build`
 
-Runs once for each of Linux x86-64, Linux arm64, macOS arm64 and macOS x86-64. It builds the five programs, writes the archive and, on Linux, the `.deb` and `.rpm` files, which come from no signed repository. It then attests each file and uploads it as a workflow artifact.
+Runs once for each of Linux x86-64, Linux arm64, macOS arm64 and macOS x86-64. It builds the five programs, writes the archive and, on Linux, the `.deb` and `.rpm` files, which come from no signed repository. It then attests the archive and the packages, and uploads all files as a workflow artifact.
 
 - Published: provenance attestations of the platforms that finished. There is no release yet.
 - Half done: if one platform fails, the others still finish. Their artifacts and attestations exist, and `publish` does not start.
@@ -45,7 +45,7 @@ For a stable tag it looks whether the repository secret `HANDFEST_APT_SIGNING_KE
 Runs only when the key is set. It builds and signs the APT and DNF repositories and deploys them with the pages index of the tagged tree.
 
 - Published: without the key, nothing: the job is skipped. With the key, the site is replaced at its last step.
-- Half done: with a key that cannot be imported or cannot sign, or with Pages switched off, this job and the run are red **although the release is already public**. Nothing unsigned is published, and an earlier site stays as it was.
+- Half done: with a key that cannot be imported or cannot sign, with Pages switched off, or with an environment `github-pages` that admits no tags, this job and the run are red **although the release is already public**. Nothing unsigned is published, and an earlier site stays as it was.
 - To do: the release needs no repair. Correct the key or the Pages setting and start only this job again. Or remove the key and start `signing-key` again, and `pages` is left out.
 
 ### `tap`
@@ -127,7 +127,7 @@ About `repro-packages`: the real `build` job builds the packages, but it does no
 | macOS on both processors | The two macOS builds are green |
 | Linux on arm64 | The arm64 build is green |
 | Download of the packaging tool | The Linux builds are green |
-| Provenance attestation | `gh attestation verify <file> -R feedback-loop-ai/handfest` for each file |
+| Provenance attestation | `gh attestation verify <file> -R feedback-loop-ai/handfest` for each archive and package. `SHA256SUMS` has no attestation |
 | Public release with its notes | The release page shows the known limits |
 | Notice about the missing key | `signing-key` shows it, and `pages` is skipped |
 | GitHub Pages | Not for `v0.1.0`. Later, the deployed site |
