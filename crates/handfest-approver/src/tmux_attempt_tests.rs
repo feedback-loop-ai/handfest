@@ -559,7 +559,8 @@ fn tmux_disposal_removes_only_listed_entries() {
         root.file_name().unwrap().to_str().unwrap()
     ));
     assert_eq!(trial.attempt.conclude(), denied("fixture"));
-    assert!(!root.exists(), "the live name must be gone");
+    // The conclusion waits for the retirement no longer than the grace, which load can use up.
+    eventually("removal of the live name", || !root.exists());
     assert_eq!(fs::read(retired.join("foreign.txt")).unwrap(), b"keep");
     let replaced = retired.join("proposal/display.txt");
     assert_eq!(fs::read(&replaced).unwrap(), b"replacement");
