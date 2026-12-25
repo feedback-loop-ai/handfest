@@ -21,6 +21,7 @@
         "crates/handfest-approver/src/tmux_outcome_tests.rs",
         "crates/handfest-approver/src/tmux_ownership_tests.rs",
         "crates/handfest-approver/src/tmux_recovery.rs",
+        "crates/handfest-approver/src/tmux_submission.rs",
         "crates/handfest-approver/src/tmux_terminal_tests.rs",
         "crates/handfest-approver/src/tmux_tests.rs",
         "crates/handfest-approver/tests/daemon_tests.rs",

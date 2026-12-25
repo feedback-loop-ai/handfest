@@ -21,6 +21,9 @@ No production behavior, deadline, message, order or public interface changes. Th
 - `handfest-ledger/src/read_gate.rs`: one `cfg(test)` override and one `cfg(test)` module declaration. `handfest-ledger/src/reconcile.rs`: one `cfg(test)` call of that override where an audit begins to read (added after the landing review).
 - `handfest-ledger/src/sqlite.rs`: the body of `wait_for_lock` moves to a private `keeps_waiting(earlier_attempts, now, pause)`, which gets the system's time and sleep, or under `cfg(test)` those of the same override (S-28).
 - `handfest-approver/src/tmux.rs`: the body of `AutoPrompt::run_with_timeout` moves to a private `run_on(clock, view, timeout)`, which `run_with_timeout` calls with `Clock::default()`.
+- `handfest-approver/src/tmux_command.rs`: the clock of a single command comes from a private `single_command_clock()`, which is `Clock::default()` or, under `cfg(test)`, the clock of `SINGLE_COMMANDS` (added after a landing review).
+- `handfest-approver/src/client.rs`: the wait for the connect worker moves to a private `await_worker`, which notes its span under `cfg(test)` (added after a landing review).
+- `handfest-approver/src/tmux_submission.rs`: one `cfg(test)` note that the submission has seen its admission, beside the existing test seams (S-31, added after a landing review).
 - `handfest-approver/src/main.rs`: one `cfg(test)` module declaration for `tmux_expiry_tests.rs`.
 - `docs/security-model.md`: the FR-021 sentence.
 
@@ -228,6 +231,9 @@ A finding is kept only when none applies, and its row says why. An elapsed limit
 | S-17 `auto_prompt_spends_detection_time_from_its_own_deadline`: a real 500 ms budget with a 60 ms detection, and `< slow + 200 ms` | P1 | (a), (b). `run_on` a stepping controlled clock; the detector advances it 60 ms. Late case (40 ms): timed out and nothing launched. In time (500 ms): discovery receives exactly 440 ms. The elapsed limit becomes: the clock reads start + 60 ms at return, so nothing waited. Desktop case unchanged. Schedule: 450 ms sleep after detection. Guard: the limit is taken after detection |
 | S-27 `tmux_recovery_settles_an_activation_that_its_deadline_overtakes` (`tmux_recovery.rs`), found by the series | P1 | (c). The test moves the clock to the deadline and then waits for one more sample, which may have been the last. The next sample itself brings the deadline, through `Clock::watched`. Schedule: 20 ms before the look at the number of samples. Guard: the look at a received submission |
 | S-28 Limits of 1 s above the 5 s wait in `read_gate_tests` and `read_gate_v2_tests`, found by the series in `blocking_writer_with_a_journal_is_busy_without_a_lock_table` | P5 | (b). They were kept because they had 1 s to spare. A stepped clock, which only the pauses of the call move, now shows a wait of exactly 5 s. The lock wait of writable handles (`wait_for_lock`) takes the same clock in unit tests and is otherwise unchanged. `read_beside_writer_tests` measures the public calls and has no such clock, so its limit now tells one wait from two. Schedule: 1,200 ms before a refusal returns. Guards: each bound one poll late, a lock wait of 7 s, no lock wait, and a new bound for a second wait |
+| S-29 `tmux_approval_needs_time_behind_its_disposal` (`tmux_outcome_tests`), found by the eighth review | P1 | (c). Its last case gave the owner 100 samples of the caller, about 25 ms, for its reply. The deadline now stays away until the result is there. Schedule: 60 ms before each reply of an owner |
+| S-30 `tmux_expiry_preserves_timeout_through_failed_cli_completion` (`tmux_command_tests`), found by the eighth review | P2 | (c), the cause of S-10. The clock moved to the deadline once the client was gone, although the caller might not have taken it over yet. The fixture now waits until the caller has asked for its status. Schedule: 300 ms before the caller takes the client |
+| S-31 Every test of `tmux_command_tests` that ends a popup through `finish_job`, found by the stalls that followed the eighth review | P1 | (c). The fixture ended the client when the admission stood in the record, but the caller learns of it later. A client that ends in between is refused, as `tmux_success_needs_its_program_status_and_time` requires. The fixture now waits until the caller has seen the admission. Schedule: random stalls of 60 ms at clock samples and around the work of each owner thread |
 
 | Failed once, cause to establish | Owner | What decides |
 | --- | --- | --- |
@@ -265,13 +271,13 @@ Through the public `run`, nothing lets a fixture see that the writer's failure w
 ## House rules
 
 - `cargo fmt --all -- --check`, Clippy with all targets and `-D warnings`, `cargo test --locked`, default and all features.
-- No `unsafe`, no new dependency, functions of at most 100 lines, exact error variants asserted. `tmux.rs` (710 lines) and `main.rs` (741) stay below 800.
+- No `unsafe`, no new dependency, functions of at most 100 lines, exact error variants asserted. `tmux.rs` (720 lines) and `main.rs` (745) stay below 800.
 - Test files stay below 2,000 lines, production files below 800. Close: `tmux_exec_tests.rs` (1998, only shrinks), `round11_tests.rs` (1931, only call changes), `witness_tests.rs` (1907), `session_transport_tests.rs` (1874), `proxy_e2e_tests.rs` (1789), `socket_and_client_tests.rs` (1708), `hardening_and_denial_tests.rs` (1691). The HTTP and MCP helpers are new files for that reason.
 - Every child, thread, watchdog, socket and temporary file in a fixture that this change adds or edits is bounded and joined or reaped on every path, assertion failure included. No FIFO writer is added. In HTTP tests every accept, in edited and unedited files listed in `repos.yaml`, is bounded.
 - Synthetic data and disposable keys only. No network service, signing or publication.
 - Coverage: no production statement or branch is added outside `cfg(test)`; `run_on` and `keeps_waiting` hold the moved statements and are run by the existing and repaired cases.
 
-**Exceptions requested:** the `cfg(test)` override in `read_gate.rs` (a fixture cannot otherwise observe or hold a waiting reader); the private `keeps_waiting` in `sqlite.rs` (a fixture cannot otherwise control the clock of the lock wait); the private `run_on` in `tmux.rs` (a fixture cannot otherwise control the clock that `AutoPrompt` judges by); one real wait in each test listed as kept.
+**Exceptions requested:** the `cfg(test)` override in `read_gate.rs` (a fixture cannot otherwise observe or hold a waiting reader); the private `keeps_waiting` in `sqlite.rs` (a fixture cannot otherwise control the clock of the lock wait); the private `run_on` in `tmux.rs` (a fixture cannot otherwise control the clock that `AutoPrompt` judges by); the private `single_command_clock` in `tmux_command.rs` and `await_worker` in `client.rs` (a fixture cannot otherwise control the clock of a single command or see the span of the connect wait); the `cfg(test)` note in `tmux_submission.rs` (a fixture cannot otherwise see when the caller knows its admission); one real wait in each test listed as kept.
 
 ## Verification
 

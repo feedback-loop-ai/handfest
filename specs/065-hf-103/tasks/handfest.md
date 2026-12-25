@@ -4,7 +4,7 @@
 
 Rules for every task:
 
-- Change tests and fixtures. Production deadlines, refusals, messages, orders and public interfaces stay. The only production edits are those that the design names: the cfg(test) override and module declaration in the read gate, the private split of one AutoPrompt function, the cfg(test) module declaration in the approver program, and the security-model sentence.
+- Change tests and fixtures. Production deadlines, refusals, messages, orders and public interfaces stay. The only production edits are those that the design names: the cfg(test) override and module declaration in the read gate with its call in reconcile.rs, the private splits of the ledger's lock wait, of one AutoPrompt function, of the clock of a single command and of the wait for the connect worker, the cfg(test) note of a seen admission in tmux_submission.rs, the cfg(test) module declaration in the approver program, and the security-model sentence.
 - Never add a retry, accept more, ignore or serialize a test, remove an assertion or lengthen a timeout as the cure.
 - A test that fails for a product reason stays unchanged and is reported with its evidence. A defect that can approve, charge, lose or hide something it must not stops the work with security-hold.
 - An item whose controlled schedule does not reproduce its failure is left unchanged and reported as open. Its tasks are complete when the record says so with the evidence.

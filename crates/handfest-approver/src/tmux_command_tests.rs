@@ -32,7 +32,7 @@ use super::tmux_protocol::{
     NATIVE_CLIENT_FORMAT,
 };
 use super::tmux_reservation::ServerPool;
-use super::tmux_submission::seams::{SendStep, ROUND, SENDER, STAMPS, WAITER};
+use super::tmux_submission::seams::{SendStep, ADMITTED, ROUND, SENDER, STAMPS, WAITER};
 use crate::prompt::{ApprovalOutcome, PromptError};
 
 /// Progress files that every new fixture starts without.
@@ -160,8 +160,8 @@ gate exit
 "#;
 
 /// Decides when the runner observes the final wait of its client. Production termination stays
-/// unaffected.
-struct WaitGate(Arc<AtomicU8>);
+/// unaffected. Also tells whether the runner has seen the admission.
+struct WaitGate(Arc<AtomicU8>, Arc<AtomicBool>);
 
 impl WaitGate {
     const OPEN: u8 = 0;
@@ -169,20 +169,30 @@ impl WaitGate {
     const BROKEN: u8 = 2;
     /// The runner received the error.
     const REPORTED: u8 = 3;
+    /// Held, and the runner has asked: it has its client and observes it.
+    const ASKED: u8 = 4;
 
     /// Installs an open gate for the calling thread.
     fn install() -> Self {
         let state = Arc::new(AtomicU8::new(Self::OPEN));
-        let seen = Arc::clone(&state);
-        WAITER.set(Some(Box::new(move || match seen.load(Ordering::SeqCst) {
-            Self::OPEN => Ok(true),
-            Self::HELD => Ok(false),
-            _ => {
-                seen.store(Self::REPORTED, Ordering::SeqCst);
-                Err(io::Error::other("fixture wait error"))
+        let (seen, order) = (Arc::clone(&state), Ordering::SeqCst);
+        let is_admitted = Arc::<AtomicBool>::default();
+        let admitted = Arc::clone(&is_admitted);
+        ADMITTED.set(false);
+        WAITER.set(Some(Box::new(move || {
+            admitted.store(ADMITTED.get(), order);
+            // The fixture may change the gate meanwhile. Then its state stays.
+            let _ = seen.compare_exchange(Self::HELD, Self::ASKED, order, order);
+            match seen.load(order) {
+                Self::OPEN => Ok(true),
+                Self::ASKED => Ok(false),
+                _ => {
+                    seen.store(Self::REPORTED, order);
+                    Err(io::Error::other("fixture wait error"))
+                }
             }
         })));
-        Self(state)
+        Self(state, is_admitted)
     }
 
     fn set(&self, state: u8) {
@@ -571,11 +581,13 @@ fn decoded_words(program: &str) -> Vec<String> {
     program.split('"').filter_map(decode).collect()
 }
 
-/// Finishes the job of the submitted program with `decision` once its admission is open.
+/// Finishes the job of the submitted program with `decision` once its admission is open and the
+/// runner knows it. A client that ends earlier is refused, however short that time is.
 fn finish_job(fake: &Fake, decision: &[u8]) {
     eventually("complete program", || !fake.read("program").is_empty());
     let mut job = fake.job().expect("one attempt");
     eventually("admission", || job.is_state(ServerState::Admitted));
+    eventually("seen admission", || fake.wait.1.load(Ordering::SeqCst));
     job.finish(decision);
     fake.release("job");
 }
@@ -797,6 +809,7 @@ impl Failure {
         }
         fake.await_unreaped_exit();
         if self.fault == Fault::Unconnected {
+            eventually("observed client", || fake.wait.is(WaitGate::ASKED));
             timeline.at(self.fails_at);
             if self.fails_at < self.limit {
                 fake.wait.set(WaitGate::OPEN);
@@ -1896,8 +1909,9 @@ fn tmux_success_needs_its_program_status_and_time() {
         let fake = Fake::new(fixture, HEALTHY);
         // The last observation of a complete success is taken exactly at the deadline.
         let last = Arc::new(OnceLock::<Clock>::new());
-        let due = Arc::clone(&last);
+        let (due, admitted) = (Arc::clone(&last), Arc::clone(&fake.wait.1));
         WAITER.set(Some(Box::new(move || {
+            admitted.store(ADMITTED.get(), Ordering::SeqCst);
             if let Some(clock) = due.get() {
                 clock.advance_to((ORIGIN + 10_000) * MS);
             }

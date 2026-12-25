@@ -966,8 +966,9 @@ fn popup_shared_buffer_in_use_leaves_the_terminal_untouched() {
             let _ = held.recv();
         });
         is_locked.recv().unwrap();
-        // The clock starts when the owner opens the streams. From there to the held buffer the
-        // owner does not look at it.
+        // From the opened streams to the held buffer the owner does not look at the clock. It
+        // starts once the owner had the real time of the whole budget for that way, so an owner
+        // that does not wait for the buffer is seen although it is slow.
         let paced = Paced::at(START_MS, |_, _| {});
         let is_held = paced.starter();
         let ready = streams(terminal.duplicate(), terminal.duplicate());
@@ -975,7 +976,10 @@ fn popup_shared_buffer_in_use_leaves_the_terminal_untouched() {
             reserved: slot.acquire().unwrap(),
             adapter: Arc::new(SystemDescriptors),
             open: Box::new(move || {
-                is_held();
+                std::thread::spawn(move || {
+                    std::thread::sleep(BUDGET + CLEANUP_GRACE);
+                    is_held();
+                });
                 ready()
             }),
             policy: HostPolicy {
