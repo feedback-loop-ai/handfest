@@ -100,9 +100,10 @@ def rpm_contents(context, package, place):
     return files, *query, run(context, ["rpm", "-qp", "--requires", str(package)], place)
 
 
-def packaged(version):
-    """Both formats write the mark of a pre-release as a tilde, so that it sorts before the release."""
-    return version.replace("-", "~", 1)
+def packaged(form, version):
+    """Both formats mark a pre-release with a tilde, so that it sorts before the release. RPM allows no hyphen after it."""
+    version = version.replace("-", "~", 1)
+    return version.replace("-", "_") if form == "rpm" else version
 
 
 def check_contents(form, found, stage, version):
@@ -117,7 +118,7 @@ def check_contents(form, found, stage, version):
         require(owner == ROOT_OWNER, f"{form} {name}: owner {'/'.join(owner)}")
     require(architecture == ARCHITECTURE[form], f"{form} architecture {architecture!r}")
     held = held.rsplit("-", 1)[0] if form == "deb" else held  # without the package revision
-    require(held == packaged(version), f"{form} version {held!r}")
+    require(held == packaged(form, version), f"{form} version {held!r}")
     needed = re.search(GLIBC[form], depends, re.M)
     require(needed and (int(needed[1]), int(needed[2])) >= (2, 39), f"{form} C library dependency: {depends.strip()!r}")
 
@@ -131,7 +132,7 @@ def deb_index(context, package, place, version):
         fields = dict(re.findall(r"^([A-Za-z0-9-]+): (.+)$", body, re.M))
         wanted = {"Filename": f"./{package.name}", "Size": str(len(data)), "Architecture": "amd64", "SHA256": sha256(data)}
         held = {name: fields.get(name) for name in wanted}
-        require(held == wanted and fields.get("Version", "").rsplit("-", 1)[0] == packaged(version), f"APT index entry differs: {held}")
+        require(held == wanted and fields.get("Version", "").rsplit("-", 1)[0] == packaged("deb", version), f"APT index entry differs: {held}")
 
 
 def rpm_index(context, package, place, version):
@@ -150,7 +151,7 @@ def rpm_index(context, package, place, version):
     held = (nodes[0].find("c:location", SPACES).get("href").removeprefix("./"), nodes[0].find("c:size", SPACES).get("package"),
             nodes[0].find("c:arch", SPACES).text, nodes[0].find("c:version", SPACES).get("ver"),
             nodes[0].find("c:checksum", SPACES).text)
-    require(held == (package.name, str(len(data)), "x86_64", packaged(version), sha256(data)), f"RPM index entry differs: {held}")
+    require(held == (package.name, str(len(data)), "x86_64", packaged("rpm", version), sha256(data)), f"RPM index entry differs: {held}")
 
 
 def part(name, function, passed, failed):

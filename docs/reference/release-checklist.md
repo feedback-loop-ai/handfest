@@ -46,7 +46,7 @@ Runs only when the key is set. It builds and signs the APT and DNF repositories 
 
 - Published: without the key, nothing: the job is skipped. With the key, the site is replaced at its last step.
 - Half done: with a key that cannot be imported or cannot sign, with Pages switched off, or with an environment `github-pages` that admits no tags, this job and the run are red **although the release is already public**. Nothing unsigned is published, and an earlier site stays as it was.
-- To do: the release needs no repair. Correct the key or the Pages setting and start only this job again. Or remove the key and start `signing-key` again, and `pages` is left out.
+- To do: the release needs no repair. Correct the key, the Pages setting or the environment and start only this job again. Or remove the key and start `signing-key` again, and `pages` is left out.
 
 ### `tap`
 

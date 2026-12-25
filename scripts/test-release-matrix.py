@@ -37,6 +37,7 @@ def nfpm():
     form, target = args[args.index("--packager") + 1], args[args.index("--target") + 1]
     text, epoch = pathlib.Path("rendered.yaml").read_text(), os.environ.get("SOURCE_DATE_EPOCH")
     version = re.search(r'^version: "(.+)"', text, re.M)[1].replace("-", "~", 1) if change != "version" else "9.9.9"
+    if form == "rpm": version = version.replace("-", "_")
     files = [(s, d, int(m, 8)) for s, d, m in re.findall(r'src: "(.+)"\n\s+dst: "(.+)"\n\s+file_info:\n\s+mode: (\d+)', text)]
     if change == "missing": files.pop()
     if change == "extra": files.append(("LICENSE-MIT", "/usr/share/doc/handfest/other", 0o644))
@@ -326,7 +327,7 @@ class Packages(Temporary):
 
     def test_a_pre_release_and_a_later_version_pass(self):
         manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
-        for version in ("9.8.7", "9.8.7-rc.1"):
+        for version in ("9.8.7", "9.8.7-rc.1", "9.8.7-rc-1"):
             with self.subTest(version=version):
                 clone = Path(self.enterContext(tempfile.TemporaryDirectory())) / "clone"
                 git(ROOT, "clone", "-q", "--shared", str(ROOT), str(clone))
@@ -351,7 +352,8 @@ class Packages(Temporary):
         for change, message in (
             ("unstable", "two builds with SOURCE_DATE_EPOCH differ"), ("missing", "files differ"), ("extra", "files differ"),
             ("altered", "other bytes"), ("mode", "mode 0700"), ("owner", "owner "), ("architecture", "architecture 'arm64'"),
-            ("dependency", "C library dependency"), ("version", "deb version '9.9.9'"), ("version", "rpm version '9.9.9'"), ("index", "RPM index entry differs"), ("repomd", "repomd.xml checksum")):
+            ("dependency", "C library dependency"), ("version", "deb version '9.9.9'"), ("version", "rpm version '9.9.9'"),
+            ("version", "APT index entry differs"), ("version", "RPM index entry differs"), ("index", "RPM index entry differs"), ("repomd", "repomd.xml checksum")):
             with self.subTest(change=change):
                 result = self.check(change)
                 self.assertEqual(result.outcome, "failed", result)

@@ -139,14 +139,12 @@ class Policy(Copies):
 
 
 def rules(text):
-    """The whole policy but the reasons and the layers of this workspace, which name what must not depend on what."""
+    """The whole policy without the reasons."""
     def plain(value):
         if isinstance(value, dict):
             return {key: plain(entry) for key, entry in value.items() if key != "reason"}
         return [plain(entry) for entry in value] if isinstance(value, list) else value
-    policy = plain(tomllib.loads(text))
-    policy["bans"].pop("deny")
-    return policy
+    return plain(tomllib.loads(text))
 
 
 class PolicyText(unittest.TestCase):
@@ -158,7 +156,15 @@ class PolicyText(unittest.TestCase):
             "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib",
             "Unicode-3.0", "MIT-0"]},
         "sources": {"unknown-registry": "deny", "unknown-git": "deny"},
-        "bans": {"multiple-versions": "deny", "skip": [{"crate": "syn@2.0.119"}]},
+        "bans": {"multiple-versions": "deny", "skip": [{"crate": "syn@2.0.119"}], "deny": [
+            {"crate": "handfest-core", "wrappers": [
+                "handfest-anchors", "handfest-ledger", "handfest-pep", "handfest-mcp", "handfest-exec",
+                "handfest-http", "handfest-approver", "handfest-cli"]},
+            {"crate": "handfest-anchors", "wrappers": [
+                "handfest-pep", "handfest-mcp", "handfest-exec", "handfest-http", "handfest-approver",
+                "handfest-cli"]},
+            {"crate": "handfest-ledger", "wrappers": ["handfest-pep", "handfest-mcp", "handfest-exec", "handfest-http", "handfest-cli"]},
+        ]},
         "advisories": {"yanked": "warn", "unmaintained": "all", "unsound": "all", "ignore": [{"id": "RUSTSEC-2026-0620"}]},
     }
 
@@ -173,6 +179,7 @@ class PolicyText(unittest.TestCase):
             ("ignore = [\n", 'ignore = [\n  "RUSTSEC-2024-0344",\n'), ("ignore = [\n", 'ignore = [\n  { crate = "itoa@1.0.0" },\n'),
             ("[graph]\n", '[graph]\nexclude = ["rusqlite"]\n'), ('  "MIT",\n', '  "MIT",\n  "GPL-3.0",\n'),
             ('unknown-git = "deny"', 'unknown-git = "allow"'), ('yanked = "warn"', 'yanked = "allow"'),
+            ('wrappers = ["handfest-anchors", ', 'wrappers = ["other", "handfest-anchors", '),
             ("[sources]\n", '[sources]\nallow-git = ["https://example.invalid/x"]\n'),
         ):
             with self.subTest(new=new):
