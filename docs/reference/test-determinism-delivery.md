@@ -35,7 +35,7 @@ Each schedule and each guard removal ran in a disposable copy, in most cases onc
 
 | Items | Old test under its schedule | New test under it | Guard removed |
 | --- | --- | --- | --- |
-| I-01 to I-07, I-09, I-10, S-03 to S-11, S-17, S-21, S-24, S-25 | Fails | Passes | Fails. S-09's silent case and S-24 were blind in their old form |
+| I-01 to I-07, I-09, I-10, S-03 to S-11, S-17, S-21, S-24, S-25. The held-buffer case of S-04 only since [the seventh review](#seventh-review) | Fails | Passes | Fails. S-09's silent case and S-24 were blind in their old form |
 | S-26 | Passes with delays of 300 ms and 2,000 ms at the place that the plan names. Fails with 30 ms between the reap of the client and its stamp | Passes with 30 ms and with 300 ms there | Changed after [the fourth review](#fourth-review-second-reviewer), which found the place |
 | I-08 | Fails on the parent of `0451828` | No change needed | Fails |
 | I-11, I-12, I-13 | Fails | Passes | Fails, also for each removed part of the shared helper |
@@ -391,7 +391,7 @@ A sixth review found no fault in the product. One of the new real-time limits fa
 
 | Item | Cause | Repair | Fault that the check finds |
 | --- | --- | --- | --- |
-| `tmux_direct_request_returns_by_cutoff_with_held_streams`, held image | The new limit in real time failed in 14 of 15 runs beside 32 busy loops on 16 processors, and `main` in none. The fixture knows that the pipe is full only after 50 real polls of the owner, about 120 ms on an idle host, and the 200 ms held them too | The 200 ms begin when the clock starts to run | A pause of 300 ms behind the expired streams |
+| `tmux_direct_request_returns_by_cutoff_with_held_streams`, step `render` | The new limit in real time failed in 14 of 15 runs beside 32 busy loops on 16 processors, and `main` in none. The fixture knows that the pipe is full only after the owner has looked at the clock 50 times, about 120 ms on an idle host, and the 200 ms held them too | The 200 ms begin when the clock starts to run | A pause of 300 ms behind the expired streams |
 | `popup_direct_waiting_yes_with_under_25ms_left_times_out` | With a quiet interval of 20 ms the case never ended | The clock goes to the limit after 10 s whatever the reply does | A quiet interval of 20 ms now fails the case |
 | `a_new_wait_for_the_lock_has_its_whole_time` | Only a test in real time held the 1 ms between two attempts of a writable handle, and load can hide a longer span from it | The span itself is asserted | A span of 100 ms |
 | `a_meeting_ends_only_when_every_thread_has_come` | The test of the meeting point passed 300 of 300 runs with one that holds nobody, so nothing would have shown the loss of the simultaneous starts | The early thread must still wait after 100 ms, when only the test can let it go on | A meeting point that returns at once |
@@ -399,6 +399,23 @@ A sixth review found no fault in the product. One of the new real-time limits fa
 After the repair the first test passed 30 of 30 runs beside the same 32 loops. The whole approver library passed 40 of 40 runs, four at a time on 16 processors, where the review saw 4 of 20 fail. The 200 runs of the fifth review were made with less crowding for each processor and did not show the fault, so they are no evidence for this test.
 
 The review also saw `hardlink_open_read_only_preserves_writer_lock_and_limit_one_across_processes` fail in 1 of 25 runs of the ledger library under load: a child reported a locked database after its whole wait of 5 s. This story did not change that test, and HF-111 receives the observation.
+
+### Seventh review
+
+A seventh review found no fault in the product. One test that the plan calls repaired had never been changed, and this record counted it as proven.
+
+| Item | Cause | Repair | Fault that the check finds |
+| --- | --- | --- | --- |
+| `popup_shared_buffer_in_use_leaves_the_terminal_untouched` (S-04) | Its 150 ms ran on the clock of the system from before the display was read. A stall of 200 ms there failed the test every time, and it failed in 2 of 20 runs beside seven other copies of the library | The clock starts when the owner opens the streams. From there to the held buffer the owner does not look at it. A stall of 400 ms before the request, or while the streams open, passes | An owner that does not take the shared buffer, and one that writes to the terminal after the expiry |
+| `readers_beside_an_upgrade_wait_and_see_one_whole_format` (I-21), and the cases of S-13 | Once the writer was done, the readers' clock ran with the system, so a reader that was held up for 4.7 s failed although its read was right. One of 14 runs of the library failed so | Then only the reader's own pauses move its clock. A stall of 4.7 s for each reader passes | A reader that no longer sees the free lock after 400 ms fails five tests |
+| `tmux_wrapped_system_runner_keeps_its_possible_jobs`, `tmux_success_needs_its_program_status_and_time` | Each controlled millisecond waited for the caller, although only the outcome is judged | The time moves on by 10 ms at once. The first test takes 0.3 s in place of 1.2 s | As before |
+| `tmux_terminal_send_failures_keep_their_own_cause` | One process still held 17 runs under its 60 s | Each of the three checks of a row has its own process, which holds 13 runs at most | As before |
+| Attempts in `tmux_outcome_tests` and `tmux_attempt_tests` that a test drives itself | They had 10 s on the clock of the system, though time is not their subject | Their clock stands still. After 20 s it moves, so a case that waits for its deadline still ends. Three tests that wait for an interval of the product keep the clock of the system | As before |
+| `tmux_denial_waits_for_exclusion_and_for_the_registered_process`, second half | Found by the operator while trying faults. It took the present time after it had waited for the thread that kills the process, so its comparison was always true, on `main` as well. Two other tests hold the rule | The time at which the denial returned is compared with the time before the kill | An approver that takes every registered process for gone |
+
+Every other item that the plan calls repaired was compared with `main` afterwards. In each of them the test or its shared fixture differs.
+
+Far above the declared load the approver library can still fail. The review ran four copies of it beside four copies of `main` on 16 processors, and every run of both failed, mostly because a case process reached its bound of 60 s. That bound ends a test that hangs, and it is not raised. The repairs above lower the work under it. Whether they lower the number of such failures is not shown: three copies beside 32 busy loops passed 9 of 9 runs before the repair and 9 of 9 with the shorter steps and the split checks.
 
 ## For the release rehearsal
 

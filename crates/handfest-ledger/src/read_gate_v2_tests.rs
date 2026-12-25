@@ -5,7 +5,8 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -50,10 +51,11 @@ fn open_reader(ledger: &Path) -> Result<SqliteLedger<UnverifiedStandIn>, LedgerE
 }
 
 /// The clock of readers beside a writer that the fixture holds. It stands at `start` until a reader
-/// makes its first pause, then at `start + HOLD`, and goes on from there once the writer is done.
+/// makes its first pause, then at `start + HOLD`. Once the writer is done, each reader's own pauses
+/// move it on, so a reader that stalls loses no time and one that never looks again reaches the bound.
 struct HeldClock {
     start: Instant,
-    released: OnceLock<Instant>,
+    is_released: AtomicBool,
 }
 
 /// One reader's view of that clock.
@@ -61,6 +63,8 @@ struct HeldReader {
     clock: Arc<HeldClock>,
     second_pause: Cell<Option<mpsc::Sender<()>>>,
     has_paused: Cell<bool>,
+    /// The pauses since the writer was done.
+    waited_since: Cell<Duration>,
 }
 
 impl Watch for HeldReader {
@@ -68,8 +72,7 @@ impl Watch for HeldReader {
         if !self.has_paused.get() {
             return self.clock.start;
         }
-        let since = self.clock.released.get().map(Instant::elapsed);
-        self.clock.start + HOLD + since.unwrap_or_default()
+        self.clock.start + HOLD + self.waited_since.get()
     }
 
     fn pause(&self, span: Duration) {
@@ -77,6 +80,9 @@ impl Watch for HeldReader {
             if let Some(observer) = self.second_pause.take() {
                 let _ = observer.send(());
             }
+        }
+        if self.clock.is_released.load(Ordering::SeqCst) {
+            self.waited_since.set(self.waited_since.get() + span);
         }
         std::thread::sleep(span);
     }
@@ -134,7 +140,7 @@ impl Readers {
     fn waiting(ledger: &Path, open: Option<SqliteLedger<UnverifiedStandIn>>) -> Self {
         let clock = Arc::new(HeldClock {
             start: Instant::now(),
-            released: OnceLock::new(),
+            is_released: AtomicBool::new(false),
         });
         let (mut threads, mut pauses) = (Vec::new(), Vec::new());
         for read in reads(ledger, open) {
@@ -147,6 +153,7 @@ impl Readers {
                     clock,
                     second_pause: Cell::new(Some(second_pause)),
                     has_paused: Cell::new(false),
+                    waited_since: Cell::default(),
                 });
                 let _installed = install(Rc::clone(&watch) as Rc<dyn Watch>);
                 let reading = read();
@@ -169,7 +176,7 @@ impl Readers {
     /// The writer is done, or the test has failed: the readers' time goes on.
     fn release(&self) {
         if let Some(clock) = &self.clock {
-            clock.released.get_or_init(Instant::now);
+            clock.is_released.store(true, Ordering::SeqCst);
         }
     }
 

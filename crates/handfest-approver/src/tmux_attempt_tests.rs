@@ -57,7 +57,7 @@ struct Trial {
 
 /// Prepares an attempt with ten seconds left.
 fn trial(initial: ServerState) -> Trial {
-    trial_within(Duration::from_secs(10), initial)
+    trial_on(Paced::standing(), Duration::from_secs(10), initial)
 }
 
 fn trial_within(budget: Duration, initial: ServerState) -> Trial {
@@ -545,7 +545,8 @@ fn tmux_handed_off_attempt_stays_charged() {
 
 #[test]
 fn tmux_disposal_removes_only_listed_entries() {
-    let trial = trial(ServerState::Waiting);
+    // The disposal waits for its interval, so this case needs the clock of the system.
+    let trial = trial_within(Duration::from_secs(10), ServerState::Waiting);
     let root = trial.display.ancestors().nth(2).unwrap().to_path_buf();
     let foreign = root.join("foreign.txt");
     fs::write(&foreign, "keep").unwrap();

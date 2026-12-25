@@ -472,13 +472,13 @@ impl Timeline<'_> {
     }
 
     /// Lets the controlled time pass from `from` on until the caller is back. The caller sees each
-    /// step, so a caller that is held up loses no time.
+    /// step, so a caller that is held up loses no time. Only the outcome is judged, not its time.
     fn pass_from(&self, from: u64) {
         let mut offset = from;
         while !self.returned.load(Ordering::SeqCst) {
             assert!(offset < from + 9_000, "never returned");
             self.at(offset);
-            offset += 1;
+            offset += 10;
             self.await_stamp();
         }
     }
@@ -1420,17 +1420,18 @@ fn tmux_submission_checks_live_authority_at_each_operation() {
 #[test]
 fn tmux_terminal_send_failures_keep_their_own_cause() {
     let test = "tmux_terminal_send_failures_keep_their_own_cause";
-    // Every row has its own process, so the bound of a process covers the runs of one row only.
+    // The bound of a process covers one check of one row only.
+    let checks = [require_command_detail, require_fallback, require_expiry];
     let matrix = |label: &str, fault| {
         for (prefix, limit) in [(0, 150), (0, 1_000), (8, 150), (8, 1_000)] {
-            let label = format!("{label}_{prefix}_{limit}");
-            on_both_routes(test, &label, |route, fixture| {
-                let mut failure = Failure::new(fault, limit, at_steps(ORDERS[0], STEPS));
-                failure.prefix = prefix;
-                require_command_detail(route, &fixture, &failure);
-                require_fallback(route, &fixture, &failure);
-                require_expiry(route, &fixture, &failure);
-            });
+            for (at, check) in checks.iter().enumerate() {
+                let label = format!("{label}_{prefix}_{limit}_{at}");
+                on_both_routes(test, &label, |route, fixture| {
+                    let mut failure = Failure::new(fault, limit, at_steps(ORDERS[0], STEPS));
+                    failure.prefix = prefix;
+                    check(route, &fixture, &failure);
+                });
+            }
         }
     };
     // Every cause has its own processes, so they can run side by side.

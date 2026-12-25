@@ -349,7 +349,7 @@ fn attempt_in(
 fn tmux_timely_denial_reaches_outer_result() {
     let test = "tmux::outcome_tests::tmux_timely_denial_reaches_outer_result";
     isolated_in(test, "managed", |_| {
-        let (base, attempt, mut job) = submitted_attempt(&Clock::default(), AMPLE);
+        let (base, attempt, mut job) = submitted_attempt(&Paced::standing(), AMPLE);
         job.finish(b"denied\n");
         let outer = job.root.join("result.txt");
         let (seen, observed) = mpsc::channel();
@@ -495,7 +495,7 @@ fn tmux_lost_terminal_denial_publishes_without_credit() {
     isolated_in(test, "denials", |_| {
         let mut attempts = Vec::new();
         for cleaned in [false, true] {
-            let (base, attempt, mut job) = submitted_attempt(&Clock::default(), AMPLE);
+            let (base, attempt, mut job) = submitted_attempt(&Paced::standing(), AMPLE);
             claim(&mut job, cleaned);
             job.propose(b"denied\n");
             job.exit();
@@ -533,7 +533,7 @@ fn tmux_lost_terminal_denial_publishes_without_credit() {
             "approval_at_B"
         };
         isolated_in(test, label, |_| {
-            let (_base, attempt, mut job) = submitted_attempt(&Clock::default(), AMPLE);
+            let (_base, attempt, mut job) = submitted_attempt(&Paced::standing(), AMPLE);
             claim(&mut job, cleaned);
             job.propose(b"approved\n");
             job.confirm();
@@ -868,10 +868,11 @@ fn tmux_prompt_expiry_wins_at_every_observation() {
     }
 }
 
-/// Finished job of a fresh attempt with its own pool.
-fn finished_attempt(decision: &[u8]) -> (tempfile::TempDir, Rc<Attempt>, Job) {
+/// Finished job of a fresh attempt with its own pool. A case that waits for an interval of the product
+/// needs the clock of the system.
+fn finished_attempt(clock: &Clock, decision: &[u8]) -> (tempfile::TempDir, Rc<Attempt>, Job) {
     let pool = Box::leak(Box::new(ServerPool::new()));
-    let (base, attempt, mut job) = attempt_in(pool, &Clock::default(), AMPLE);
+    let (base, attempt, mut job) = attempt_in(pool, clock, AMPLE);
     job.finish(decision);
     (base, attempt, job)
 }
@@ -894,12 +895,12 @@ fn tmux_disposal_fault_refuses_only_an_approval() {
         ),
         (b"denied\n", denied(DENIED)),
     ] {
-        let (base, attempt, job) = finished_attempt(decision);
+        let (base, attempt, job) = finished_attempt(&Clock::default(), decision);
         replace_control(&base, &job);
         assert_eq!(resolve(&attempt, output("")), expected);
     }
     // A record that can never prove its release does not take a published denial back.
-    let (_base, attempt, job) = finished_attempt(b"denied\n");
+    let (_base, attempt, job) = finished_attempt(&Clock::default(), b"denied\n");
     let record = job.open(STATE_FILE);
     attempt.observe(Box::new(move |event| {
         if event == "published" {
@@ -911,7 +912,7 @@ fn tmux_disposal_fault_refuses_only_an_approval() {
 
 #[test]
 fn tmux_denial_waits_for_exclusion_and_for_the_registered_process() {
-    let (base, attempt, mut job) = finished_attempt(b"denied\n");
+    let (base, attempt, mut job) = finished_attempt(&Paced::standing(), b"denied\n");
     job.register(finished_process());
     let has_exited = Arc::new(AtomicBool::new(false));
     let (exiting, exited) = (Arc::clone(&has_exited), Arc::new(OnceLock::new()));
@@ -935,27 +936,29 @@ fn tmux_denial_waits_for_exclusion_and_for_the_registered_process() {
 
     let mut process = std::process::Command::new("sleep").arg("30").spawn();
     let process = process.as_mut().unwrap();
-    let (base, attempt, mut job) = finished_attempt(b"denied\n");
+    let (base, attempt, mut job) = finished_attempt(&Paced::standing(), b"denied\n");
     job.register(i32::try_from(process.id()).unwrap());
     job.exit();
-    let killer = std::thread::scope(|scope| {
+    let (killed_at, returned_at) = std::thread::scope(|scope| {
         let killer = scope.spawn(|| {
             std::thread::sleep(Duration::from_millis(60));
+            let killed_at = Instant::now();
             process.kill().unwrap();
             process.wait().unwrap();
-            Instant::now()
+            killed_at
         });
         assert_eq!(resolve(&attempt, output("")), denied(DENIED));
-        killer.join().unwrap()
+        let returned_at = Instant::now();
+        (killer.join().unwrap(), returned_at)
     });
-    assert!(killer <= Instant::now());
+    assert!(killed_at <= returned_at, "returned beside a live process");
     assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
 }
 
 #[test]
 fn tmux_approval_needs_the_finished_record_at_its_release() {
     // The record turns into a finished one only after another state proved the release.
-    let (_base, attempt, job) = finished_attempt(b"approved\n");
+    let (_base, attempt, job) = finished_attempt(&Paced::standing(), b"approved\n");
     let record = job.open(STATE_FILE);
     record.write_all_at(b"Z", 0).unwrap();
     attempt.observe(Box::new(move |event| {
@@ -1028,14 +1031,14 @@ fn tmux_approval_needs_time_behind_its_disposal() {
 #[test]
 fn tmux_result_needs_an_unused_name_in_the_live_tree() {
     for decision in [b"approved\n".as_slice(), b"denied\n"] {
-        let (_base, attempt, job) = finished_attempt(decision);
+        let (_base, attempt, job) = finished_attempt(&Clock::default(), decision);
         let outer = job.root.join("result.txt");
         write_private(&outer, b"approved\n");
         let detail = "failed to install private popup entry: the name is already in use";
         let refused = Err(PromptError::Io(detail.to_string()));
         assert_eq!(resolve(&attempt, output("")), refused);
 
-        let (_base, attempt, job) = finished_attempt(decision);
+        let (_base, attempt, job) = finished_attempt(&Clock::default(), decision);
         fs::rename(&job.root, job.root.with_file_name("moved")).unwrap();
         assert_eq!(resolve(&attempt, output("")), timed_out());
     }

@@ -494,6 +494,12 @@ impl Paced {
         }
     }
 
+    /// Clock of a case that is not about time. It stands still, and moves only after
+    /// [`Paced::PATIENCE`], so that a case which waits for its deadline still ends.
+    pub(super) fn standing() -> Clock {
+        Self::at(1_000, |_, _| {}).clock
+    }
+
     /// Reports the held step and starts the clock.
     pub(super) fn starter(&self) -> impl Fn() + Send + Sync + 'static {
         let starts = Arc::clone(&self.starts);
