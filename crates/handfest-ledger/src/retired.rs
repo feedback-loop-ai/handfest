@@ -12,6 +12,7 @@
 //! Until one of the two comes, the connection of a dropped handle is retired: it stays open in the
 //! registry and holds no lock.
 
+#[cfg(unix)]
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -139,6 +140,7 @@ impl ActiveHandleGuard {
 
 /// Ends a transaction and the exclusive mode that outlast a failed or interrupted write. A retired
 /// connection that kept its lock would shut every writer out.
+#[cfg(unix)]
 fn release_locks(conn: &Connection) -> rusqlite::Result<()> {
     conn.busy_timeout(Duration::ZERO)?;
     if !conn.is_autocommit() {
