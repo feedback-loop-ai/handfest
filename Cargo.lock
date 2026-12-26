@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "handfest-anchors"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "getrandom",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "handfest-approver"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "getrandom",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "handfest-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "handfest-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "handfest-exec"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "handfest-anchors",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "handfest-http"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "handfest-anchors",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "handfest-ledger"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "handfest-core",
  "rusqlite",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "handfest-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "handfest-anchors",
@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "handfest-pep"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "handfest-anchors",
  "handfest-core",

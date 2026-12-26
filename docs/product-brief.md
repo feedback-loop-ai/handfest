@@ -77,7 +77,7 @@ These are open at the evidence revision.
 | A checkpoint log that lacks a saved record is refused | Witnessed writes, audits, replays and checks for fresh authority stop until someone investigates. No command restores the record. | None |
 | The saved copies protect only while they are kept | Whoever can write the ledger's directory can delete the copies or restore the whole directory. A pin kept elsewhere can show that. | [What stays unprotected](security-model.md#ledger-history-and-checkpoints) |
 | No shipped program enforces a profiled grant | Domain profiles, lists, waits and identified operations are library features. `check`, the approver and the three programs refuse profiled grants. | None |
-| `v0.1.0` is published and no channel is verified | APT and DNF are not offered in `v0.1.0`. | [Release checklist](reference/release-checklist.md) |
+| `v0.1.0` is published and no channel is verified | APT and DNF are not offered in the v0.1 releases. | [Release checklist](reference/release-checklist.md) |
 
 ## Non-goals
 
@@ -302,13 +302,13 @@ One row for each of the nine workspace crates. "Supported" is what the cited sou
 
 ### Distribution
 
-You can build from source: the checkout holds the locked workspace and the [instructions](guides/quickstart.md#1-install-binaries). The six channels below have checked-in definitions. Neither publication nor an installation from a published channel has been verified for any of them, so all six are **unverified**. APT and DNF are not offered in `v0.1.0`.
+You can build from source: the checkout holds the locked workspace and the [instructions](guides/quickstart.md#1-install-binaries). The six channels below have checked-in definitions. Neither publication nor an installation from a published channel has been verified for any of them, so all six are **unverified**. APT and DNF are not offered in the v0.1 releases.
 
 | Channel | Publication evidence needed | Installation evidence needed | Definition |
 | --- | --- | --- | --- |
 | Tarballs | A published asset for the platform and its `SHA256SUMS` entry | Checksum verified and five programs installed on a compatible target | [Release workflow](../.github/workflows/release.yml) |
-| APT (not offered in `v0.1.0`) | Deployed packages and signed Release metadata | Authenticated install on a compatible Debian or Ubuntu target | [Builder](../packaging/apt/build-repo.sh) |
-| DNF (not offered in `v0.1.0`) | Deployed packages and a signed `repomd.xml` | Authenticated install on a compatible RPM target | [Builder](../packaging/rpm/build-repo.sh) |
+| APT (not offered in v0.1) | Deployed packages and signed Release metadata | Authenticated install on a compatible Debian or Ubuntu target | [Builder](../packaging/apt/build-repo.sh) |
+| DNF (not offered in v0.1) | Deployed packages and a signed `repomd.xml` | Authenticated install on a compatible RPM target | [Builder](../packaging/rpm/build-repo.sh) |
 | Nix | A published flake revision with the real digests of the published assets | Install from that revision on a supported target | [Flake](../flake.nix) |
 | Homebrew | A published tap formula with real asset digests | Install from that tap on a supported target | [Formula](../packaging/homebrew/handfest.rb) |
 | AUR | A published `handfest-bin` package with real asset digests | Build and install on a compatible Arch target | [Package](../packaging/aur/PKGBUILD) |

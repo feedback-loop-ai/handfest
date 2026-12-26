@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check what the v0.1.0 documents offer, the operator checklist, the release notes and the record.
+"""Check what the v0.1.1 documents offer, the operator checklist, the release notes and the record.
 
 Exit 1 names each violation. --record adds the rules for the rehearsal record.
 """
@@ -18,7 +18,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import workflow  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 NOTES = f"docs/releases/v{VERSION}.md"
 CHECKLIST = "docs/reference/release-checklist.md"
 RECORD = "docs/reference/release-rehearsal.md"
@@ -33,7 +33,7 @@ TREE = f"https://github.com/feedback-loop-ai/handfest/blob/v{VERSION}/"
 LIMIT = re.compile(r"^- \*\*(.+?)\*\* .*Source: \[[^\]]+\]\(([^)]+)\): \"([^\"]+)\"$")
 LIMITS = (
     "Clock before the lock", "Slow file locks beside waiting readers", "Mail suite", "New resource gates",
-    "Unreviewed P-256 verifier", "Deferred advisory", "No verified channel", "No APT or DNF",
+    "Unreviewed P-256 verifier", "No verified channel", "No APT or DNF",
 )
 GROUPS = ("Tested by a machine here", "Shown only by the real run", "Done by a person")
 

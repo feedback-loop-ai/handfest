@@ -1,8 +1,8 @@
 # Release checklist
 
-For the operator who tags `v0.1.0`. It says what the release run does by itself, what a machine tested before, and what only a person can do. The [rehearsal record](release-rehearsal.md) holds the results and the verdict. The [release notes](../releases/v0.1.0.md) hold the known limits.
+For the operator who tags a v0.1 release. It says what the release run does by itself, what a machine tested before, and what only a person can do. The [rehearsal record](release-rehearsal.md) holds the results and the verdict. It is about `v0.1.0`; [what was repeated for `v0.1.1`](#checks-for-v011) is below. The [release notes](../releases/v0.1.1.md) hold the known limits.
 
-**Do not set `HANDFEST_APT_SIGNING_KEY` for `v0.1.0`.** The key is the switch: with it, the run publishes APT and DNF repositories, and this release ships without them.
+**Do not set `HANDFEST_APT_SIGNING_KEY` for a v0.1 release.** The key is the switch: with it, the run publishes APT and DNF repositories, and these releases ship without them.
 
 ## What a pushed tag does
 
@@ -38,7 +38,7 @@ For a stable tag it looks whether the repository secret `HANDFEST_APT_SIGNING_KE
 
 - Published: nothing.
 - Half done: nothing. The release is public and complete.
-- To do: for `v0.1.0` expect the notice that the signed APT and DNF repositories are left out. The run still ends green.
+- To do: for a v0.1 release expect the notice that the signed APT and DNF repositories are left out. The run still ends green.
 
 ### `pages`
 
@@ -60,7 +60,7 @@ For a stable tag it writes the checksums of the release into the Homebrew formul
 
 | Case | Run | What is missing | What to do |
 | --- | --- | --- | --- |
-| No signing key (planned for `v0.1.0`) | green, with a notice | APT and DNF, as decided | nothing |
+| No signing key (planned for v0.1) | green, with a notice | APT and DNF, as decided | nothing |
 | Signing key set, but unusable | red at `pages` | the repositories | remove or correct the key, start again |
 | Signing key only in the `github-pages` environment | green, with the notice | the repositories | make it a repository secret |
 | No tap token | green, with a warning | the Homebrew pull request | open it by hand |
@@ -130,7 +130,7 @@ About `repro-packages`: the real `build` job builds the packages, but it does no
 | Provenance attestation | `gh attestation verify <file> -R feedback-loop-ai/handfest` for each archive and package. `SHA256SUMS` has no attestation |
 | Public release with its notes | The release page shows the known limits |
 | Notice about the missing key | `signing-key` shows it, and `pages` is skipped |
-| GitHub Pages | Not for `v0.1.0`. Later, the deployed site |
+| GitHub Pages | Not for v0.1. Later, the deployed site |
 | Homebrew pull request | `tap` opened it, or warned |
 | Installation of the CI dependency tool | The `Dependency policy` job of `main` is green |
 
@@ -144,12 +144,24 @@ About `repro-packages`: the real `build` job builds the packages, but it does no
 | Repeat `cargo-deny --locked --all-features check licenses bans sources advisories` with fresh advisory data | before the tag |
 | Confirm that `HANDFEST_APT_SIGNING_KEY` is not set: not as a repository secret, not as an organization secret shared with this repository, and not in the `github-pages` environment | before the tag |
 | Try the terminal prompt once, as described below | before the tag |
-| Create and push the tag `v0.1.0` | the release |
+| Create and push the tag | the release |
 | Run `packaging/bump-from-sums.sh` with the published `SHA256SUMS` and merge the new checksums | after the release |
 | Publish the package definition in the AUR | after the checksums |
 | Merge the Homebrew pull request | after `tap` |
 | Install from each channel on a real machine of each platform, and record both kinds of evidence | after publication |
-| Decide on an independent review of the P-256 verifier and on the deferred advisory | after v0.1 |
+| Decide on an independent review of the P-256 verifier | after v0.1 |
+
+## Checks for v0.1.1
+
+Performed on 26 December 2026 at `b945fb7f3fc4db8a1b993caed312f60302d00463` on one Linux x86-64 machine. After it only documents changed.
+
+| Check | Result |
+| --- | --- |
+| Complete release matrix | 37 of 39 items passed at once. `hooks-mounts` was not run, because this machine refuses real mounts |
+| `repro-packages` | Failed first: the RPM tool had no database directory and wrote that into its output, as in the [first rehearsal](release-rehearsal.md). It passed with one, at the same commit |
+| Terminal prompt | An agent ran the steps below in tmux, and every expected result came |
+
+The duties under [Done by a person](#done-by-a-person) that come before the tag have to be repeated for each release.
 
 ## Trying the terminal prompt
 
@@ -199,4 +211,4 @@ Any other result means that the release is not ready. Write down what each termi
 
 ## Switching APT and DNF on
 
-For a release after `v0.1.0`, follow [the steps of the packaging page](../../packaging/README.md#switching-apt-and-dnf-on). The key has to be a repository secret.
+For a release after v0.1, follow [the steps of the packaging page](../../packaging/README.md#switching-apt-and-dnf-on). The key has to be a repository secret.
