@@ -260,10 +260,11 @@ impl<A> SqliteLedger<A> {
         ) -> Result<(T, Option<PendingWrite<G>>), LedgerError>,
         after_commit: impl FnOnce(G, CommitOutcome) -> Result<(), LedgerError>,
     ) -> Result<T, LedgerError> {
-        let (conn, path, authenticator) = self.write_parts()?;
+        let (conn, path, authenticator, registration) = self.write_parts()?;
         #[cfg(test)]
         faults::check(Step::Begin)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        registration.close_retired();
         verify_schema_integrity(&tx)?.require_writable(path)?;
         // Declared after `tx`: an early return settles the guard before the lock is released.
         let (output, pending) = body(&tx, &|| load_chain_hashes(&tx, path), authenticator)?;

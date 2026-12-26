@@ -173,10 +173,9 @@ fn open_configures_delete_journal_full_sync_and_read_only_rejects_writes() {
 fn init_rejects_unexpected_journal_mode_and_corrupt_latest_hash() {
     let mem = Connection::open_in_memory().unwrap();
     let ledger = SqliteLedger {
-        conn: Some(mem),
+        conn: LedgerConnection::new(mem, None),
         path: PathBuf::from(IN_MEMORY_PATH),
         read_gate: None,
-        handle_guard: None,
         authenticator: NoRevocationAuthenticator,
     };
     let err = ledger.init("delete", true).unwrap_err();
