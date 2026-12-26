@@ -1750,7 +1750,7 @@ printf 'pwd() { if [[ "${1:-}" == "-P" && "$PWD" == *-scratch/* ]]; then echo "s
 )
 pass "install-release.sh leading-dash TMPDIR (-scratch), pwd -P failure cleanup, and early EXIT trap verified"
 
-# 9. The release workflow's own step scripts, and what the v0.1.0 documents offer
+# 9. The release workflow's own step scripts, and what the release documents offer
 python3 -I "$REPO_ROOT/scripts/test-release-workflow.py"
 pass "release workflow: tags, equal archives, checksums, release notes, signing key and tap token"
 python3 -I "$REPO_ROOT/scripts/check-release-documents.py"

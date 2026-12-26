@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -47,8 +47,8 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
-handfest-core = { path = "crates/handfest-core", version = "0.1.0" }
-handfest-anchors = { path = "crates/handfest-anchors", version = "0.1.0" }
-handfest-ledger = { path = "crates/handfest-ledger", version = "0.1.0" }
-handfest-pep = { path = "crates/handfest-pep", version = "0.1.0" }
-handfest-approver = { path = "crates/handfest-approver", version = "0.1.0" }
+handfest-core = { path = "crates/handfest-core", version = "0.1.1" }
+handfest-anchors = { path = "crates/handfest-anchors", version = "0.1.1" }
+handfest-ledger = { path = "crates/handfest-ledger", version = "0.1.1" }
+handfest-pep = { path = "crates/handfest-pep", version = "0.1.1" }
+handfest-approver = { path = "crates/handfest-approver", version = "0.1.1" }

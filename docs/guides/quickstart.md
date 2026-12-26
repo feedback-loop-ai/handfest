@@ -22,7 +22,7 @@ cargo install --path crates/handfest-http --locked
 Choose one trusted absolute `handfest` path per host, for example `~/.cargo/bin/handfest` written out in full, a custom release directory, or `<checkout>/target/release/handfest`. It must have the `preview-revocation` subcommand. You confirm this exact file once in Section 2, and every later step uses only that file.
 
 > [!NOTE]
-> Build from source. The repository also holds definitions for release tarballs, Homebrew, APT, DNF, Nix, and AUR, but neither publication nor an installation from a published channel has been verified for any of them. APT and DNF are not offered in `v0.1.0`. See the [evidence needed for each channel](../../packaging/README.md#channel-status). [`scripts/bootstrap-bench.sh`](../../scripts/bootstrap-bench.sh) runs a disposable local setup from this checkout.
+> Build from source. The repository also holds definitions for release tarballs, Homebrew, APT, DNF, Nix, and AUR, but neither publication nor an installation from a published channel has been verified for any of them. APT and DNF are not offered in the v0.1 releases. See the [evidence needed for each channel](../../packaging/README.md#channel-status). [`scripts/bootstrap-bench.sh`](../../scripts/bootstrap-bench.sh) runs a disposable local setup from this checkout.
 
 ---
 
@@ -805,7 +805,7 @@ Run Handfest's Linux binaries inside WSL2. Build them from source and install th
 | Tarball | The Linux asset for your platform and its `SHA256SUMS` entry | Checksum verified and all five binaries installed |
 | Nix | A flake revision with the real digests of the published assets | Installed from that revision |
 
-APT and DNF are not offered in `v0.1.0`.
+APT and DNF are not offered in the v0.1 releases.
 
 The `tmux` popup approves only on one clear answer and denies ambiguous input.
 

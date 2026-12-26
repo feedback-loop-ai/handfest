@@ -36,13 +36,13 @@ Native `.deb` and `.rpm` packages declare explicit minimum dependencies in [`pac
 
 ## Channel Status
 
-The definitions below are checked in, and the offline packaging suite checks them with synthetic artifacts. A channel is available only when both kinds of evidence are recorded for it. Neither has been recorded for any channel, so all six are **unverified**. APT and DNF are also **not offered for `v0.1.0`**: that release ships without them.
+The definitions below are checked in, and the offline packaging suite checks them with synthetic artifacts. A channel is available only when both kinds of evidence are recorded for it. Neither has been recorded for any channel, so all six are **unverified**. APT and DNF are also **not offered for the v0.1 releases**: they ship without them.
 
 | Channel | Target Platforms | Manifest / Builder | Status |
 |---|---|---|---|
 | GitHub Releases tarballs + `SHA256SUMS` | Linux (`x86_64`, `aarch64`, glibc `>= 2.39`), macOS (`arm64`, `x86_64`) | `.github/workflows/release.yml` | Checked in; availability unverified |
-| Debian / Ubuntu signed APT repo (GitHub Pages) | Linux (`amd64`, `arm64`, `libc6 >= 2.39`) | `packaging/nfpm.yaml`, `packaging/apt/build-repo.sh` | Not offered for `v0.1.0`; definition checked in |
-| Fedora / RHEL / openSUSE signed DNF repo (GitHub Pages) | Linux (`x86_64`, `aarch64`, `glibc >= 2.39`) | `packaging/nfpm.yaml`, `packaging/rpm/build-repo.sh` | Not offered for `v0.1.0`; definition checked in |
+| Debian / Ubuntu signed APT repo (GitHub Pages) | Linux (`amd64`, `arm64`, `libc6 >= 2.39`) | `packaging/nfpm.yaml`, `packaging/apt/build-repo.sh` | Not offered for the v0.1 releases; definition checked in |
+| Fedora / RHEL / openSUSE signed DNF repo (GitHub Pages) | Linux (`x86_64`, `aarch64`, `glibc >= 2.39`) | `packaging/nfpm.yaml`, `packaging/rpm/build-repo.sh` | Not offered for the v0.1 releases; definition checked in |
 | Homebrew tap (`feedback-loop-ai/tap/handfest`) | macOS (`arm64`, `x86_64`), Linux (`x86_64`, `aarch64`, glibc `>= 2.39`) | `packaging/homebrew/handfest.rb`, `packaging/open-channel-pr.sh` | Checked in; availability unverified |
 | Arch Linux AUR (`handfest-bin`) | Linux (`x86_64`, `aarch64`, glibc `>= 2.39`) | `packaging/aur/PKGBUILD` | Checked in; availability unverified |
 | Nix Flake (`github:feedback-loop-ai/handfest`) | Linux & macOS (`x86_64`, `aarch64`) | `flake.nix` | Checked in; availability unverified |
@@ -66,10 +66,10 @@ A tag, a rendered manifest or a passing local installer test alone leaves a chan
 
 Configure the following repository settings and secrets in `feedback-loop-ai/handfest` (never commit private keys or tokens to git):
 
-1. **GitHub Pages (only for signed APT & DNF repositories, not for `v0.1.0`):**
+1. **GitHub Pages (only for signed APT & DNF repositories, not for the v0.1 releases):**
    - Go to **Settings -> Pages -> Build and deployment** and set **Source** to **GitHub Actions**.
    - Go to **Settings -> Environments -> github-pages** and allow tags that match `v*`. GitHub makes this environment for the default branch alone, and it then refuses the `pages` job of a tag.
-2. **APT / DNF GPG Signing Key Secrets (optional; leave them unset for `v0.1.0`):**
+2. **APT / DNF GPG Signing Key Secrets (optional; leave them unset for the v0.1 releases):**
    - Generate a dedicated release signing keypair (Ed25519 or RSA-4096) and export the ASCII-armored private key.
    - Store the armored private key in repository secret **`HANDFEST_APT_SIGNING_KEY`**.
    - If the key is passphrase-protected, store the passphrase in repository secret **`HANDFEST_APT_SIGNING_KEY_PASSPHRASE`**. Both `packaging/apt/build-repo.sh` and `packaging/rpm/build-repo.sh` pass passphrases strictly via stdin (`--passphrase-fd 0`), never on `argv`.
@@ -87,7 +87,7 @@ Configure the following repository settings and secrets in `feedback-loop-ai/han
 
 ### Switching APT and DNF on
 
-This is one reviewed change and one setting, for a release after `v0.1.0`:
+This is one reviewed change and one setting, for a release after v0.1:
 
 1. Copy the two recipes of [apt-dnf-install.md](apt-dnf-install.md) back into this page and `pages/index-apt-dnf.html` over `pages/index.html`, each without its notice.
 2. In the same change adapt `scripts/check-release-documents.py`, which refuses APT and DNF instructions, the statements of the release documents and the paths that the packaging suite reads.
@@ -124,7 +124,7 @@ nix profile install github:feedback-loop-ai/handfest
 ./packaging/install-release.sh --check-only
 
 # Download and verify a tagged release (or `latest`)
-./packaging/install-release.sh --version v0.1.0
+./packaging/install-release.sh --version v0.1.1
 
 # Offline verified install from pre-downloaded release tarball + SHA256SUMS
 ./packaging/install-release.sh \
@@ -140,7 +140,7 @@ Verification and extraction are chained with `&&` so extraction never runs if ch
 
 #### Linux (`x86_64` or `aarch64`, glibc `>= 2.39`)
 ```bash
-VERSION=v0.1.0
+VERSION=v0.1.1
 PLATFORM=linux-x86_64   # or: linux-aarch64
 curl -fsSLO "https://github.com/feedback-loop-ai/handfest/releases/download/${VERSION}/handfest-${PLATFORM}.tar.gz" \
   && curl -fsSLO "https://github.com/feedback-loop-ai/handfest/releases/download/${VERSION}/SHA256SUMS" \
@@ -152,7 +152,7 @@ curl -fsSLO "https://github.com/feedback-loop-ai/handfest/releases/download/${VE
 
 #### macOS (`arm64` or `x86_64`)
 ```bash
-VERSION=v0.1.0
+VERSION=v0.1.1
 PLATFORM=macos-arm64    # or: macos-x86_64
 curl -fsSLO "https://github.com/feedback-loop-ai/handfest/releases/download/${VERSION}/handfest-${PLATFORM}.tar.gz" \
   && curl -fsSLO "https://github.com/feedback-loop-ai/handfest/releases/download/${VERSION}/SHA256SUMS" \

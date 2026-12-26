@@ -102,7 +102,7 @@ These are configuration for the shared gate. The operator supplies the signed ch
 | Build from source (`cargo build` / `cargo install --path`) | **Working today** | Rust 1.89+, Linux & macOS. [`scripts/bootstrap-bench.sh`](../scripts/bootstrap-bench.sh) runs a disposable local setup |
 | Release tarballs + `SHA256SUMS` | *Published for [v0.1.0](https://github.com/feedback-loop-ai/handfest/releases/tag/v0.1.0). Installation unverified* | [Release workflow](../.github/workflows/release.yml) & [evidence needed](../packaging/README.md#channel-status) |
 | Homebrew, Nix, AUR | *Checked-in definition. Publication and installation unverified, for each of the three* | [Evidence needed for each channel](../packaging/README.md#channel-status) |
-| APT, DNF | *Not offered in `v0.1.0`. Checked-in definition, unverified.* The `.deb` and `.rpm` files attached to a release come from no signed repository | [How they are switched on](../packaging/README.md#switching-apt-and-dnf-on) |
+| APT, DNF | *Not offered in the v0.1 releases. Checked-in definition, unverified.* The `.deb` and `.rpm` files attached to a release come from no signed repository | [How they are switched on](../packaging/README.md#switching-apt-and-dnf-on) |
 
 A channel counts as available once its publication and an installation from it on a compatible target are both recorded. The [release checklist](reference/release-checklist.md) says who shows what, and the [release rehearsal record](reference/release-rehearsal.md) says what was shown locally.
 
