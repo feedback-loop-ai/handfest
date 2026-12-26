@@ -845,8 +845,8 @@ fn a_writer_that_dies_a_grace_before_the_bound_still_requires_recovery() {
         let asked = ask_scripted(&fx, caller, &dies, &no_writer, &|_| WriterLock::NoReadLock);
         assert_requires_recovery(asked.rows, &fx.journal());
         assert_eq!(asked.ended, 4_990);
-        // A writer seen again and again keeps the table waiting no longer than its own journal does.
-        let returns = |now| Some(now < 4_490 && now != 700);
+        // The table was last read at 4,479 ms and would wait 32 ms, but another writer came and went.
+        let returns = |now| Some(now < 4_000 || (4_480..4_490).contains(&now));
         let asked = ask_scripted(&fx, caller, &returns, &no_writer, &|_| {
             WriterLock::NoReadLock
         });
