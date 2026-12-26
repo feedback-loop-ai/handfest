@@ -45,6 +45,7 @@ impl Fixture {
         let source = LockSource {
             pid_namespace: missing.clone(),
             lock_table: missing,
+            own_descriptors: None,
         };
         ReadGate::new(&self.db, None, source)
     }
@@ -67,6 +68,35 @@ impl Fixture {
         let gate = self.gate();
         let tx = gate.begin_with(&self.conn, caller, timing, lookup)?;
         Ok(tx.query_row("SELECT count(*) FROM t", [], |row| row.get(0))?)
+    }
+}
+
+/// The lock table alone, as where no direct question can be answered.
+struct TableOnly<F>(F);
+
+impl<F: FnMut(bool) -> Result<WriterLock, LedgerError>> Evidence for TableOnly<F> {
+    fn other_process_writes(&mut self) -> Option<bool> {
+        None
+    }
+
+    fn own_process_writes(&mut self, _shared_held: bool) -> Option<bool> {
+        None
+    }
+
+    fn table(&mut self, shared_held: bool) -> Result<WriterLock, LedgerError> {
+        (self.0)(shared_held)
+    }
+}
+
+impl ReadGate {
+    fn begin_with<'c>(
+        &self,
+        conn: &'c Connection,
+        caller: ReadCaller,
+        timing: &Timing<'_>,
+        lookup: impl FnMut(bool) -> Result<WriterLock, LedgerError>,
+    ) -> Result<Transaction<'c>, LedgerError> {
+        self.begin_asking(conn, caller, timing, &mut TableOnly(lookup))
     }
 }
 
@@ -652,6 +682,235 @@ fn a_pass_follows_a_lookup_after_the_poll_interval_and_not_when_the_next_lookup_
     assert!((SYSTEM_TIMING.now)() >= before + LOOKUP_SPACING);
 }
 
+/// Evidence that a test gives for each millisecond of one call, on a clock that moves by a quarter of
+/// one at each pause. It records when each question was asked.
+struct Scripted<'a> {
+    clock: &'a Stepped,
+    others: Direct<'a>,
+    own: Direct<'a>,
+    table: &'a dyn Fn(u128) -> WriterLock,
+    others_asked: Vec<u128>,
+    own_asked: Vec<u128>,
+    table_read: Vec<u128>,
+}
+
+impl Evidence for Scripted<'_> {
+    fn other_process_writes(&mut self) -> Option<bool> {
+        let now = self.clock.elapsed().as_millis();
+        self.others_asked.push(now);
+        (self.others)(now)
+    }
+
+    fn own_process_writes(&mut self, _shared_held: bool) -> Option<bool> {
+        let now = self.clock.elapsed().as_millis();
+        self.own_asked.push(now);
+        (self.own)(now)
+    }
+
+    fn table(&mut self, _shared_held: bool) -> Result<WriterLock, LedgerError> {
+        let now = self.clock.elapsed().as_millis();
+        self.table_read.push(now);
+        Ok((self.table)(now))
+    }
+}
+
+/// The answer of a direct question at each millisecond of a call.
+type Direct<'a> = &'a dyn Fn(u128) -> Option<bool>;
+
+/// What one call on scripted evidence gave, when it ended and when it asked.
+struct Asked {
+    rows: Result<i64, LedgerError>,
+    ended: u128,
+    others: Vec<u128>,
+    own: Vec<u128>,
+    table: Vec<u128>,
+}
+
+fn ask_scripted(
+    fx: &Fixture,
+    caller: ReadCaller,
+    others: Direct<'_>,
+    own: Direct<'_>,
+    table: &dyn Fn(u128) -> WriterLock,
+) -> Asked {
+    let clock = Stepped::by(Duration::from_micros(250));
+    let timing = Timing {
+        now: &|| clock.now(),
+        pause: &|span| clock.pause(span),
+    };
+    let mut evidence = Scripted {
+        clock: &clock,
+        others,
+        own,
+        table,
+        others_asked: Vec::new(),
+        own_asked: Vec::new(),
+        table_read: Vec::new(),
+    };
+    let gate = fx.gate();
+    let rows = gate
+        .begin_asking(&fx.conn, caller, &timing, &mut evidence)
+        .and_then(|tx| Ok(tx.query_row("SELECT count(*) FROM t", [], |row| row.get(0))?));
+    Asked {
+        rows,
+        ended: clock.elapsed().as_millis(),
+        others: evidence.others_asked,
+        own: evidence.own_asked,
+        table: evidence.table_read,
+    }
+}
+
+const CALLERS: [ReadCaller; 2] = [ReadCaller::Open, ReadCaller::Reader];
+
+fn no_writer(_: u128) -> Option<bool> {
+    Some(false)
+}
+
+/// Each read of the lock table holds up every file lock of the host.
+#[test]
+fn the_table_is_read_ever_more_rarely_while_the_direct_questions_are_answered() {
+    let fx = Fixture::new();
+    let mut spread = vec![0, 1, 3, 7, 15, 31];
+    spread.extend((63..=479).step_by(32));
+    // The read that can confirm the grace is not put off.
+    spread.push(500);
+    for journal in [&unsynced_journal(7), SYNCED_JOURNAL] {
+        fx.write_journal(journal);
+        for caller in CALLERS {
+            let asked = ask_scripted(&fx, caller, &no_writer, &no_writer, &|_| WriterLock::Absent);
+            assert_requires_recovery(asked.rows, &fx.journal());
+            assert_eq!(asked.table, spread);
+            assert_eq!(asked.own, spread);
+            assert_eq!(asked.others, (0..=500).collect::<Vec<_>>());
+            assert_eq!(asked.ended, 500);
+        }
+    }
+}
+
+/// One read of the table can omit any entry. So few reads are enough only where a writer would be
+/// found without them, and never where their misses admit a reader.
+#[test]
+fn the_table_is_read_at_every_lookup_where_its_misses_could_decide() {
+    let fx = Fixture::new();
+    fx.write_journal(&unsynced_journal(7));
+    let every_lookup: Vec<_> = (0..=500).collect();
+    let unknown = |_| None;
+    let unanswered: [(Direct<'_>, Direct<'_>); 2] =
+        [(&unknown, &no_writer), (&no_writer, &unknown)];
+    for (others, own) in unanswered {
+        for caller in CALLERS {
+            let asked = ask_scripted(&fx, caller, others, own, &|_| WriterLock::Absent);
+            assert_requires_recovery(asked.rows, &fx.journal());
+            assert_eq!(asked.table, every_lookup);
+        }
+    }
+
+    // The kernel stops answering, as when the path of the ledger names another file.
+    let until_100 = |now| (now < 100).then_some(false);
+    let asked = ask_scripted(&fx, ReadCaller::Reader, &until_100, &no_writer, &|_| {
+        WriterLock::Absent
+    });
+    assert_requires_recovery(asked.rows, &fx.journal());
+    let mut read = vec![0, 1, 3, 7, 15, 31, 63, 95];
+    read.extend(100..=500);
+    assert_eq!(asked.table, read);
+
+    // This process describes each of its descriptors for an answer, so it is asked only where the
+    // answer lets the table wait.
+    let missed = |_| WriterLock::OwnLockMissed;
+    let asked = ask_scripted(&fx, ReadCaller::Reader, &no_writer, &no_writer, &missed);
+    assert_eq!(asked.rows.unwrap(), 1);
+    assert_eq!(asked.table, every_lookup);
+    assert_eq!(asked.own, []);
+    let asked = ask_scripted(&fx, ReadCaller::Open, &unknown, &no_writer, &|_| {
+        WriterLock::Absent
+    });
+    assert_eq!((asked.table, asked.own), (every_lookup, vec![]));
+    let asked = ask_scripted(&fx, ReadCaller::Open, &no_writer, &no_writer, &|_| {
+        WriterLock::Held
+    });
+    assert_eq!(
+        (asked.rows.unwrap(), asked.table, asked.own),
+        (1, vec![0], vec![])
+    );
+}
+
+/// A writer that dies in the last moments of the wait still leaves room for the whole grace.
+#[test]
+fn a_writer_that_dies_a_grace_before_the_bound_still_requires_recovery() {
+    let fx = Fixture::new();
+    fx.write_journal(SYNCED_JOURNAL);
+    for caller in CALLERS {
+        let dies = |now| Some(now < 4_490);
+        let asked = ask_scripted(&fx, caller, &dies, &no_writer, &|_| WriterLock::NoReadLock);
+        assert_requires_recovery(asked.rows, &fx.journal());
+        assert_eq!(asked.ended, 4_990);
+        // The table was last read at 4,479 ms and would wait 32 ms, but another writer came and went.
+        let returns = |now| Some(now < 4_000 || (4_480..4_490).contains(&now));
+        let asked = ask_scripted(&fx, caller, &returns, &no_writer, &|_| {
+            WriterLock::NoReadLock
+        });
+        assert_requires_recovery(asked.rows, &fx.journal());
+        assert_eq!(asked.ended, 4_990);
+    }
+}
+
+#[test]
+fn a_writer_that_a_direct_question_finds_excuses_its_journal_whatever_the_table_omits() {
+    let fx = Fixture::new();
+    let omitted = |_| WriterLock::Absent;
+    let from = |start: u128| move |now: u128| Some(now >= start);
+    for caller in CALLERS {
+        fx.write_journal(&unsynced_journal(7));
+        let asked = ask_scripted(&fx, caller, &from(0), &no_writer, &omitted);
+        assert_eq!((asked.rows.unwrap(), asked.ended), (1, 0));
+        assert_eq!(asked.table, [], "a found writer needs no read of the table");
+        // Another process is asked about at every lookup, this process with every read of the table.
+        let asked = ask_scripted(&fx, caller, &from(490), &no_writer, &omitted);
+        assert_eq!((asked.rows.unwrap(), asked.ended), (1, 490));
+        let asked = ask_scripted(&fx, caller, &no_writer, &from(490), &omitted);
+        assert_eq!((asked.rows.unwrap(), asked.ended), (1, 500));
+
+        // SQLite asks for a rollback, so the writer is waited for. Its journal is never refused.
+        let clears = |now: u128| {
+            if now >= 2_000 && fx.journal().exists() {
+                fs::remove_file(fx.journal()).unwrap();
+            }
+            Some(true)
+        };
+        // The question to this process comes with a read of the table: 63 ms and 61 times 32 ms.
+        for (others, own, ended) in [
+            (&clears as Direct<'_>, &no_writer as Direct<'_>, 2_000),
+            (&no_writer, &clears, 2_015),
+        ] {
+            fx.write_journal(SYNCED_JOURNAL);
+            let asked = ask_scripted(&fx, caller, others, own, &omitted);
+            assert_eq!((asked.rows.unwrap(), asked.ended), (1, ended));
+        }
+    }
+}
+
+/// Another journal can belong to a writer that no lookup has seen yet.
+#[test]
+fn another_journal_ends_the_spacing_that_the_first_one_had_reached() {
+    let fx = Fixture::new();
+    let longer = [unsynced_journal(7), vec![0; 512]].concat();
+    for other in [unsynced_journal(8), longer] {
+        fx.write_journal(&unsynced_journal(7));
+        let table = |now| {
+            match now {
+                31 => fx.write_journal(&other),
+                35 => fs::remove_file(fx.journal()).unwrap(),
+                _ => {}
+            }
+            WriterLock::Unprovable
+        };
+        let asked = ask_scripted(&fx, ReadCaller::Open, &no_writer, &no_writer, &table);
+        assert_eq!(asked.rows.unwrap(), 1);
+        assert_eq!(asked.table, [0, 1, 3, 7, 15, 31, 32, 33, 35]);
+    }
+}
+
 /// One wait ends when the journal goes, and another connection's exclusive lock starts the next one
 /// before the reader can get in between.
 #[test]
@@ -958,7 +1217,7 @@ pub(super) mod linux {
     use crate::SqliteLedger;
 
     const WRITER_DB_ENV: &str = "HANDFEST_GATE_WRITER_DB";
-    const FULL_CAP_ENV: &str = "HANDFEST_GATE_FULL_CAP";
+    const ALONE_ENV: &str = "HANDFEST_GATE_ALONE";
     const READY: &str = "HANDFEST_GATE_WRITER_READY";
     const UNSYNCED_WRITE: &str =
         "BEGIN IMMEDIATE; INSERT INTO quota_calls VALUES ('uncommitted', 1);";
@@ -966,6 +1225,27 @@ pub(super) mod linux {
     const SPILLED_WRITE: &str = "PRAGMA cache_size = 5; BEGIN IMMEDIATE; \
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) \
         INSERT INTO quota_calls SELECT printf('uncommitted-%0100d', i), 1 FROM n;";
+
+    /// Runs `test` in a child process, where no other test uses the descriptor registry. False in that
+    /// child.
+    fn ran_alone(test: &str) -> bool {
+        if std::env::var_os(ALONE_ENV).is_some() {
+            return false;
+        }
+        let output = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(format!("read_gate::tests::linux::{test}"))
+            .env(ALONE_ENV, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "child failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        true
+    }
 
     /// Another process with its own connection. Every batch has completed when a call returns.
     struct Peer {
@@ -1054,6 +1334,7 @@ pub(super) mod linux {
         LockSource {
             pid_namespace,
             lock_table: lock_table.to_path_buf(),
+            own_descriptors: None,
         }
     }
 
@@ -1074,6 +1355,14 @@ pub(super) mod linux {
         let copy = dir.path().join("locks");
         fs::write(&copy, table).unwrap();
         source(dir, "proven", "pid:[4026531836]", &copy)
+    }
+
+    /// The same evidence, with the direct questions of a real handle before it.
+    fn asking(source: &LockSource) -> LockSource {
+        LockSource {
+            own_descriptors: LockSource::system().own_descriptors,
+            ..source.clone()
+        }
     }
 
     fn no_table(dir: &TempDir) -> LockSource {
@@ -1138,6 +1427,7 @@ pub(super) mod linux {
             if magic != 0 {
                 sources.push(no_table(&dir));
             }
+            sources.extend(sources.clone().iter().map(asking));
             let readers: Vec<_> = sources.iter().map(|s| open(&db, s).unwrap()).collect();
             Peer::start(&db, sql).kill();
             let before = stored_bytes(&db);
@@ -1187,7 +1477,8 @@ pub(super) mod linux {
             source(&dir, "other-device-link", initial, &other_device),
             source(&dir, "empty-link", initial, &empty),
         ];
-        let readers = sources.each_ref().map(|s| open(&db, s).unwrap());
+        let sources = [sources.each_ref().map(asking), sources].concat();
+        let readers: Vec<_> = sources.iter().map(|s| open(&db, s).unwrap()).collect();
         Peer::start(&db, UNSYNCED_WRITE).kill();
         let before = stored_bytes(&db);
 
@@ -1221,7 +1512,32 @@ pub(super) mod linux {
         file: Option<(u64, u64)>,
     }
 
+    /// The chosen tables, after the direct questions of the gate if its source asks them.
+    struct Supplied<'g, F> {
+        gate: &'g ReadGate,
+        table: F,
+    }
+
+    impl<F: FnMut(bool) -> Result<WriterLock, LedgerError>> Evidence for Supplied<'_, F> {
+        fn other_process_writes(&mut self) -> Option<bool> {
+            self.gate.other_process_writes()
+        }
+
+        fn own_process_writes(&mut self, shared_held: bool) -> Option<bool> {
+            self.gate.own_process_writes(shared_held)
+        }
+
+        fn table(&mut self, shared_held: bool) -> Result<WriterLock, LedgerError> {
+            (self.table)(shared_held)
+        }
+    }
+
     impl SuppliedTable {
+        fn asking(mut self) -> Self {
+            self.gate.source = asking(&self.gate.source);
+            self
+        }
+
         fn new(dir: &TempDir, db: &Path, name: &str, tables: &[&str]) -> Self {
             let written = tables.iter().enumerate().map(|(i, content)| {
                 let table = dir.path().join(format!("{name}-table-{i}"));
@@ -1259,18 +1575,19 @@ pub(super) mod linux {
             timing: &Timing<'_>,
             mut next_table: impl FnMut() -> &'t str,
         ) -> Result<i64, LedgerError> {
-            let tx = self
-                .gate
-                .begin_with(&self.conn, caller, timing, |shared_held| {
-                    let next = next_table();
-                    let (_, source) = self.tables.iter().find(|(table, _)| table == next).unwrap();
-                    source.writer_of(self.file, shared_held)
-                })?;
+            let table = |shared_held| {
+                let next = next_table();
+                let (_, source) = self.tables.iter().find(|(table, _)| table == next).unwrap();
+                source.writer_of(self.file, shared_held)
+            };
+            let gate = &self.gate;
+            let mut evidence = Supplied { gate, table };
+            let tx = gate.begin_asking(&self.conn, caller, timing, &mut evidence)?;
             Ok(tx.query_row("SELECT count(*) FROM quota_calls", [], |row| row.get(0))?)
         }
     }
 
-    const CALLERS: [(ReadCaller, &str); 2] = [
+    const NAMED_CALLERS: [(ReadCaller, &str); 2] = [
         (ReadCaller::Open, "new-open"),
         (ReadCaller::Reader, "open-reader"),
     ];
@@ -1280,14 +1597,19 @@ pub(super) mod linux {
         let dir = TempDir::new().unwrap();
         let db = ledger(&dir);
         let own_lock = fs::read_to_string(proven(&dir, &db).lock_table).unwrap();
+        // The registry counts the file, as it does for every handle that asks the kernel about it.
+        let _counted = SqliteLedger::open_read_only(&db).unwrap();
         Peer::start(&db, UNSYNCED_WRITE).kill();
         let before = stored_bytes(&db);
         assert_eq!(before.1[..8], [0; 8]);
-        for (caller, name) in CALLERS {
-            for miss_first in [true, false] {
+        for (caller, name) in NAMED_CALLERS {
+            for (miss_first, asks) in [(true, false), (false, false), (true, true), (false, true)] {
                 let tables = [&own_lock, ""];
-                let name = format!("{name}-{miss_first}");
-                let supplied = SuppliedTable::new(&dir, &db, &name, &tables);
+                let name = format!("{name}-{miss_first}-{asks}");
+                let mut supplied = SuppliedTable::new(&dir, &db, &name, &tables);
+                if asks {
+                    supplied = supplied.asking();
+                }
                 let mut tables = tables.iter().cycle().skip(usize::from(miss_first));
                 let mut lookups = 0;
                 let started = Instant::now();
@@ -1319,7 +1641,7 @@ pub(super) mod linux {
             .find(|table| table.contains(&reserved))
             .expect("the table must list a lock that is held throughout");
         let before = stored_bytes(&db);
-        for (caller, name) in CALLERS {
+        for (caller, name) in NAMED_CALLERS {
             let supplied = SuppliedTable::new(&dir, &db, name, &[&own_lock, "", &listed]);
             // The first two tables omit the writer: one lists the reader and one lists nothing.
             let mut tables = [&own_lock[..], "", "", &listed].into_iter();
@@ -1328,6 +1650,38 @@ pub(super) mod linux {
             assert_eq!(tables.next(), None);
         }
         assert_eq!(stored_bytes(&db), before);
+    }
+
+    /// The table lists the reader and never the writer, as when every read of a grace omits it. The
+    /// kernel itself is asked about the ledger, and about this process.
+    #[test]
+    fn live_writer_that_no_table_lists_is_read_and_a_killed_one_still_requires_recovery() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let source = LockSource {
+            own_descriptors: LockSource::system().own_descriptors,
+            ..proven(&dir, &db)
+        };
+        let reader = open(&db, &source).unwrap();
+        let assert_read = |writer: &str| {
+            let hot = probe_rollback_journal(&append_suffix(&db, "-journal"), ReadCaller::Reader);
+            assert!(matches!(hot, Ok(JournalProbe::Hot(_))), "{writer}");
+            let opened = open(&db, &source).and_then(|ledger| ledger.verify_integrity());
+            assert_eq!(opened.unwrap(), 0, "{writer}, new open");
+            assert_eq!(reader.verify_integrity().unwrap(), 0, "{writer}, reader");
+        };
+
+        let own = Connection::open(&db).unwrap();
+        own.execute_batch(UNSYNCED_WRITE).unwrap();
+        assert_read("a writer in this process");
+        own.execute_batch("ROLLBACK;").unwrap();
+
+        let writer = Peer::start(&db, UNSYNCED_WRITE);
+        assert_read("a writer in another process");
+        writer.kill();
+        let journal = append_suffix(&db, "-journal");
+        assert_requires_recovery(open(&db, &source), &journal);
+        assert_requires_recovery(reader.verify_integrity(), &journal);
     }
 
     #[test]
@@ -1353,11 +1707,15 @@ pub(super) mod linux {
         let dir = TempDir::new().unwrap();
         let db = ledger(&dir);
         let own_lock = fs::read_to_string(proven(&dir, &db).lock_table).unwrap();
+        // As above.
+        let _counted = SqliteLedger::open_read_only(&db).unwrap();
         Peer::start(&db, UNSYNCED_WRITE).kill();
         let before = stored_bytes(&db);
-        let supplied = |name| SuppliedTable::new(&dir, &db, name, &[&own_lock, ""]);
-        let late = supplied("late");
-        let once = CALLERS.map(|(caller, name)| (caller, supplied(name)));
+        let supplied = |name: &str| SuppliedTable::new(&dir, &db, name, &[&own_lock, ""]);
+        let late = [supplied("late"), supplied("late-asking").asking()];
+        let once = NAMED_CALLERS.map(|(caller, name)| (caller, supplied(name)));
+        let once_asking = NAMED_CALLERS
+            .map(|(caller, name)| (caller, supplied(&format!("{name}-asking")).asking()));
         // One proof, and then only misses.
         let read_with_one_proof = |(caller, supplied): (ReadCaller, SuppliedTable)| {
             let mut proof = Some(&own_lock[..]);
@@ -1369,16 +1727,18 @@ pub(super) mod linux {
         // Misses until much less than the grace remains, and then only proofs.
         let late_proof = WRITER_WAIT - RECOVERY_GRACE / 5;
         std::thread::scope(|scope| {
-            for call in once {
+            for call in once.into_iter().chain(once_asking) {
                 scope.spawn(move || read_with_one_proof(call));
             }
-            let read = |timing: &Timing<'_>| {
-                let started = (timing.now)();
-                let table_now =
-                    || [&own_lock, ""][usize::from((timing.now)() - started < late_proof)];
-                late.read_timed(ReadCaller::Open, timing, table_now)
-            };
-            assert_storage_at_bound(read, "writer not established: ");
+            for late in &late {
+                let read = |timing: &Timing<'_>| {
+                    let started = (timing.now)();
+                    let table_now =
+                        || [&own_lock, ""][usize::from((timing.now)() - started < late_proof)];
+                    late.read_timed(ReadCaller::Open, timing, table_now)
+                };
+                assert_storage_at_bound(read, "writer not established: ");
+            }
         });
         assert_eq!(stored_bytes(&db), before);
     }
@@ -1388,12 +1748,15 @@ pub(super) mod linux {
         let dir = TempDir::new().unwrap();
         let db = ledger(&dir);
         let proven = proven(&dir, &db);
-        let reader = open(&db, &proven).unwrap();
+        let sources = [asking(&proven), proven];
+        let readers = sources.each_ref().map(|s| open(&db, s).unwrap());
         let journal = append_suffix(&db, "-journal");
         fs::write(&journal, [0; 10]).unwrap();
         let before = stored_bytes(&db);
-        assert_requires_recovery(open(&db, &proven), &journal);
-        assert_requires_recovery(reader.verify_integrity(), &journal);
+        for (source, reader) in sources.iter().zip(&readers) {
+            assert_requires_recovery(open(&db, source), &journal);
+            assert_requires_recovery(reader.verify_integrity(), &journal);
+        }
         assert_eq!(stored_bytes(&db), before);
     }
 
@@ -1403,6 +1766,7 @@ pub(super) mod linux {
         let db = ledger(&dir);
         let evidence = source(&dir, "directory", "pid:[4026531836]", dir.path());
         let reader = open(&db, &evidence).unwrap();
+        let asking_reader = open(&db, &asking(&evidence)).unwrap();
         assert_eq!(
             reader.verify_integrity().unwrap(),
             0,
@@ -1414,6 +1778,8 @@ pub(super) mod linux {
         let results = [
             reader.verify_integrity().map(drop),
             open(&db, &evidence).map(drop),
+            asking_reader.verify_integrity().map(drop),
+            open(&db, &asking(&evidence)).map(drop),
         ];
         assert!(started.elapsed() < WRITER_WAIT);
         let expected = format!("cannot read lock evidence '{}': ", dir.path().display());
@@ -1433,8 +1799,10 @@ pub(super) mod linux {
         let dir = TempDir::new().unwrap();
         let db = ledger(&dir);
         let journal = append_suffix(&db, "-journal");
-        let provable = open(&db, &proven(&dir, &db)).unwrap();
-        let unprovable = open(&db, &no_table(&dir)).unwrap();
+        let sources = [proven(&dir, &db), no_table(&dir)];
+        let [provable, unprovable] = sources.each_ref().map(|s| open(&db, s).unwrap());
+        let [asking_provable, asking_unprovable] =
+            sources.each_ref().map(|s| open(&db, &asking(s)).unwrap());
 
         let other = dir.path().join("other.sqlite");
         let key = handfest_core::ast::KeyId::parse(&format!("ed25519:{}", "b".repeat(64)));
@@ -1456,10 +1824,12 @@ pub(super) mod linux {
         assert_requires_recovery(provable.verify_integrity(), &journal);
         assert!(started.elapsed() >= RECOVERY_GRACE);
         assert_eq!(unprovable.verify_integrity().unwrap(), 0);
+        assert_requires_recovery(asking_provable.verify_integrity(), &journal);
+        assert_eq!(asking_unprovable.verify_integrity().unwrap(), 0);
         assert_eq!(stored_bytes(&db), before);
 
         fs::remove_file(&journal).unwrap();
-        for reader in [&provable, &unprovable] {
+        for reader in [&provable, &unprovable, &asking_provable, &asking_unprovable] {
             assert_eq!(reader.verify_integrity().unwrap(), 0, "the held file");
         }
         assert_eq!(
@@ -1469,6 +1839,50 @@ pub(super) mod linux {
                 .unwrap(),
             1
         );
+    }
+
+    /// Each question of a reader whose path names another file could leave a descriptor of that file.
+    #[test]
+    fn reader_whose_file_was_replaced_opens_the_new_file_for_no_question() {
+        if ran_alone("reader_whose_file_was_replaced_opens_the_new_file_for_no_question") {
+            return;
+        }
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let source = asking(&no_table(&dir));
+        let reader = open(&db, &source).unwrap();
+        let meta = fs::metadata(&db).unwrap();
+        let file = Some((meta.dev(), meta.ino()));
+        let gate = ReadGate::new(&db, file, source.clone());
+        let other = dir.path().join("other.sqlite");
+        drop(SqliteLedger::open(&other).unwrap());
+        let held = dir.path().join("held.sqlite");
+        fs::rename(&db, &held).unwrap();
+        fs::rename(&other, &db).unwrap();
+        // A handle of the new file keeps the registry from closing any descriptor of it.
+        let _other_reader = SqliteLedger::open_read_only(&db).unwrap();
+        fs::write(append_suffix(&db, "-journal"), unsynced_journal(7)).unwrap();
+
+        let new_file = fs::metadata(&db).unwrap().ino();
+        let descriptors = || {
+            let open = fs::read_dir("/proc/self/fd").unwrap();
+            let named = open.filter_map(|fd| fs::metadata(fd.unwrap().path()).ok());
+            named.filter(|meta| meta.ino() == new_file).count()
+        };
+        let before = descriptors();
+        assert!(before > 0);
+        for _ in 0..5 {
+            assert_eq!(reader.verify_integrity().unwrap(), 0);
+            assert_eq!(descriptors(), before);
+        }
+
+        // One replacement ends the questions for good, so that a lost race cannot be repeated.
+        assert_eq!((&gate).other_process_writes(), None);
+        fs::rename(&db, &other).unwrap();
+        fs::rename(&held, &db).unwrap();
+        assert_eq!((&gate).other_process_writes(), None);
+        let fresh = ReadGate::new(&db, file, source);
+        assert_eq!((&fresh).other_process_writes(), Some(false));
     }
 
     #[test]
@@ -1524,19 +1938,7 @@ pub(super) mod linux {
     /// The test fills the process-wide descriptor registry, so its body runs in a child process.
     #[test]
     fn full_descriptor_cap_refuses_a_new_open_but_not_an_open_reader() {
-        if std::env::var_os(FULL_CAP_ENV).is_none() {
-            let output = Command::new(std::env::current_exe().unwrap())
-                .arg("--exact")
-                .arg("read_gate::tests::linux::full_descriptor_cap_refuses_a_new_open_but_not_an_open_reader")
-                .env(FULL_CAP_ENV, "1")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "child failed:\n{stdout}\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+        if ran_alone("full_descriptor_cap_refuses_a_new_open_but_not_an_open_reader") {
             return;
         }
 

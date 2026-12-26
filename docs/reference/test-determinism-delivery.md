@@ -163,7 +163,61 @@ The cause is outside the tests. A reader that waits beside a journal reads `/pro
 | One | 0.003 to 0.005 ms | 2.5 to 18 ms |
 | Four | 0.5 to 0.9 ms | 6 to 15 ms |
 
-Both tests stay as they are. The first got the refusal that HF-910 defines for a reader that cannot collect its evidence within 5 s, and no read was accepted. The second measures the real delay of a lock, which was really late. The effect on the host is a property of the ledger since HF-910 and is reported to the operator as follow-up work, not changed here. The series was repeated with three ledger programs at once, as the programs on disk already ran.
+Both tests stay as they are. The first got the refusal that HF-910 defines for a reader that cannot collect its evidence within 5 s, and no read was accepted. The second measures the real delay of a lock, which was really late. The effect on the host was a property of the ledger since HF-910. HF-103 reported it and did not change it. The series was repeated with three ledger programs at once, as the programs on disk already ran.
+
+### The repair of this limit
+
+Added on 2026-12-26, after v0.1.1. A waiting reader still looks for a writer 1 ms after the last look began, but first asks the kernel about its own ledger file (`F_GETLK`). After a read of `/proc/locks` that names no writer it also asks `/proc/self/fdinfo` for writers in its own process. Neither question holds up other files. Only `/proc/locks` can prove that no writer exists, so it is still read, first after 1 ms and then after twice as long each time, up to 32 ms. The [plan of HF-910](../../specs/133-hf-910/plan.md#later-change-the-table-is-read-more-rarely) gives the rules.
+
+One lock and unlock of an unrelated file, beside readers that each wait at an abandoned journal, one call after another. Two rounds of 15 s for each figure, before and after in turn, in memory, on 32 CPUs of a host with a load average of 49 to 66:
+
+| Waiting readers | Median before | Median after | Longest before | Longest after |
+| --- | --- | --- | --- | --- |
+| None | 0.003 ms | 0.003 ms | 0.05 and 0.14 ms | 0.04 and 0.23 ms |
+| One | 0.003 and 0.004 ms | 0.003 ms | 3.9 and 5.9 ms | 2.0 and 1.0 ms |
+| Four | 0.12 and 0.19 ms | 0.003 ms | 7.7 and 5.7 ms | 4.7 and 14.1 ms |
+| Ten | 0.44 and 0.56 ms | 0.003 and 0.004 ms | 18.0 and 5.6 ms | 4.4 and 4.0 ms |
+
+The median no longer grows with the readers. The longest time shows no clear change: a single read of the table still holds up the host.
+
+| Time of a reader | Before | After |
+| --- | --- | --- |
+| Refusal of an abandoned journal, median and longest | 501 to 509 ms, 521 ms | 501 to 503 ms, 518 ms (one round, at a load average of 20 to 31) |
+| New open after the journal has gone, median, 95% and longest | 0.13, 0.4 and 0.6 ms | 0.12 to 0.16, 14 to 18 and 30 ms |
+| New open after a writer in another process took its lock beside a leftover journal, the same | 0.7 to 0.8, 1.2 and 1.3 ms | 0.7, 16 and 48 ms |
+| The same for a writer in the reader's own process | 0.7 to 0.8, 1.2 and 1.3 ms | 9 to 11, 29 to 31 and 39 ms |
+
+The slower tail is the price. A likely cause is that the kernel makes a rare read of the table wait longer than one that follows another closely; this was not traced.
+
+The other effect is on healthy readers. 40 programs opened a ledger again and again beside its live writer, while 200 programs changed locks without pause:
+
+| Version | Opens | Refused wrongly as needing recovery |
+| --- | --- | --- |
+| Before, beside a writer in another process | 32,136 in five runs | 1 |
+| Longer interval alone, without the direct questions | 9,693 in two runs | 7 |
+| After, beside a writer in another process | 1,453,877 in three runs | 0 |
+| Before, beside a writer in the same process | 11,879 in two runs | 0 |
+| After, beside a writer in the same process | 846,165 in two runs | 0 |
+
+So the longer interval alone would have weakened the gate, and was not used. Beside a writer in another process, one open took 122 to 175 ms at the median before and about 0.25 ms after, because a writer that the kernel names needs no read of the table.
+
+A review then moved the question to the own process behind the read of the table. The figures of the two tables above are from before that, except for the refusal of an abandoned journal. Repeated with 10 readers beside 20 programs that changed locks, for 12 s each:
+
+| Version | Opens beside another process, median | Opens beside the own process, median | Refused wrongly |
+| --- | --- | --- | --- |
+| Before | 24,068, 4.8 ms | 24,814, 4.5 ms | 0 |
+| Own process asked first | 501,895, 0.23 ms | 430,035, 0.27 ms | 0 |
+| Table asked first, as delivered | 513,452, 0.24 ms | 25,523, 4.4 ms | 0 |
+
+Beside a writer in its own process a reader is thus as fast as before the change, and no longer pays for its open descriptors. That cost remains at an abandoned journal, where every read of the table that names no writer is followed by the question:
+
+| Open descriptors | Refusal of an abandoned journal: before, delivered | Beside a writer in the own process: before, own process first, delivered |
+| --- | --- | --- |
+| 10 | 501, 502 ms | 0.33, 0.33, 0.31 ms |
+| 1,000 | 501, 519 ms | 0.33, 9.35, 0.31 ms |
+| 20,000 | 501, 776 ms | 0.30, 167, 0.29 ms |
+
+In a PID namespace of its own, where the table hides the writer, a new open beside a live writer failed after 5 s before and succeeds now.
 
 ## Repetition series
 
