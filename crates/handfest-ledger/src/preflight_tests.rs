@@ -1323,6 +1323,51 @@ fn assert_preflight_exclusive_lock(db_path: &std::path::Path, expect_locked: boo
     );
 }
 
+/// Closing the descriptor that a question was asked on would drop the lock of `writer`.
+#[cfg(target_os = "linux")]
+#[test]
+fn asking_the_kernel_about_a_ledger_drops_no_lock_of_this_process_and_opens_it_once() {
+    use std::os::unix::fs::MetadataExt;
+    static REG: OnceLock<Mutex<ActiveHandleRegistry>> = OnceLock::new();
+    let reg = REG.get_or_init(|| Mutex::new(ActiveHandleRegistry::default()));
+
+    let dir = TempDir::new().unwrap();
+    let db = init_real_sqlite_db(&dir.path().join("asked.sqlite"));
+    let other = init_real_sqlite_db(&dir.path().join("other.sqlite"));
+    let file = |path: &Path| {
+        let meta = fs::metadata(path).unwrap();
+        (meta.dev(), meta.ino())
+    };
+    let ((), reader) = open_read_only_guarded_in(reg, &db, |_| Ok(())).unwrap();
+    let writer = rusqlite::Connection::open(&db).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    assert_preflight_exclusive_lock(&db, true);
+
+    let calls_before = raw_open_calls();
+    for _ in 0..3 {
+        let answer = other_process_writes_in(reg, &db, file(&db));
+        assert_eq!(
+            answer,
+            Some(false),
+            "a lock of this process is not reported"
+        );
+    }
+    assert_eq!(raw_open_calls(), calls_before + 1);
+    assert_preflight_exclusive_lock(&db, true);
+
+    // A path that names another file now says nothing about the ledger that the caller holds.
+    assert_eq!(other_process_writes_in(reg, &db, file(&other)), None);
+    fs::remove_file(&other).unwrap();
+    assert_eq!(other_process_writes_in(reg, &other, (0, 0)), None);
+    assert_preflight_exclusive_lock(&db, true);
+
+    writer.execute_batch("ROLLBACK;").unwrap();
+    drop(writer);
+    drop(reader);
+    let state = reg.lock().unwrap();
+    assert!(state.reader_journal_fds.is_empty() && state.deferred_fds.is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn inode_swap_at_deferred_fd_cap_retains_fd_and_preserves_posix_lock() {

@@ -45,6 +45,7 @@ impl Fixture {
         let source = LockSource {
             pid_namespace: missing.clone(),
             lock_table: missing,
+            own_descriptors: None,
         };
         ReadGate::new(&self.db, None, source)
     }
@@ -67,6 +68,35 @@ impl Fixture {
         let gate = self.gate();
         let tx = gate.begin_with(&self.conn, caller, timing, lookup)?;
         Ok(tx.query_row("SELECT count(*) FROM t", [], |row| row.get(0))?)
+    }
+}
+
+/// The lock table alone, as where no direct question can be answered.
+struct TableOnly<F>(F);
+
+impl<F: FnMut(bool) -> Result<WriterLock, LedgerError>> Evidence for TableOnly<F> {
+    fn other_process_writes(&mut self) -> Option<bool> {
+        None
+    }
+
+    fn own_process_writes(&mut self, _shared_held: bool) -> Option<bool> {
+        None
+    }
+
+    fn table(&mut self, shared_held: bool) -> Result<WriterLock, LedgerError> {
+        (self.0)(shared_held)
+    }
+}
+
+impl ReadGate {
+    fn begin_with<'c>(
+        &self,
+        conn: &'c Connection,
+        caller: ReadCaller,
+        timing: &Timing<'_>,
+        lookup: impl FnMut(bool) -> Result<WriterLock, LedgerError>,
+    ) -> Result<Transaction<'c>, LedgerError> {
+        self.begin_asking(conn, caller, timing, &mut TableOnly(lookup))
     }
 }
 
@@ -652,6 +682,194 @@ fn a_pass_follows_a_lookup_after_the_poll_interval_and_not_when_the_next_lookup_
     assert!((SYSTEM_TIMING.now)() >= before + LOOKUP_SPACING);
 }
 
+/// Evidence that a test gives for each millisecond of one call, on a clock that moves by a quarter of
+/// one at each pause. It records when each question was asked.
+struct Scripted<'a> {
+    clock: &'a Stepped,
+    others: Direct<'a>,
+    own: Direct<'a>,
+    table: &'a dyn Fn(u128) -> WriterLock,
+    others_asked: Vec<u128>,
+    table_read: Vec<u128>,
+}
+
+impl Evidence for Scripted<'_> {
+    fn other_process_writes(&mut self) -> Option<bool> {
+        let now = self.clock.elapsed().as_millis();
+        self.others_asked.push(now);
+        (self.others)(now)
+    }
+
+    fn own_process_writes(&mut self, _shared_held: bool) -> Option<bool> {
+        (self.own)(self.clock.elapsed().as_millis())
+    }
+
+    fn table(&mut self, _shared_held: bool) -> Result<WriterLock, LedgerError> {
+        let now = self.clock.elapsed().as_millis();
+        self.table_read.push(now);
+        Ok((self.table)(now))
+    }
+}
+
+/// The answer of a direct question at each millisecond of a call.
+type Direct<'a> = &'a dyn Fn(u128) -> Option<bool>;
+
+/// What one call on scripted evidence gave, when it ended and when it asked.
+struct Asked {
+    rows: Result<i64, LedgerError>,
+    ended: u128,
+    others: Vec<u128>,
+    table: Vec<u128>,
+}
+
+fn ask_scripted(
+    fx: &Fixture,
+    caller: ReadCaller,
+    others: Direct<'_>,
+    own: Direct<'_>,
+    table: &dyn Fn(u128) -> WriterLock,
+) -> Asked {
+    let clock = Stepped::by(Duration::from_micros(250));
+    let timing = Timing {
+        now: &|| clock.now(),
+        pause: &|span| clock.pause(span),
+    };
+    let mut evidence = Scripted {
+        clock: &clock,
+        others,
+        own,
+        table,
+        others_asked: Vec::new(),
+        table_read: Vec::new(),
+    };
+    let gate = fx.gate();
+    let rows = gate
+        .begin_asking(&fx.conn, caller, &timing, &mut evidence)
+        .and_then(|tx| Ok(tx.query_row("SELECT count(*) FROM t", [], |row| row.get(0))?));
+    Asked {
+        rows,
+        ended: clock.elapsed().as_millis(),
+        others: evidence.others_asked,
+        table: evidence.table_read,
+    }
+}
+
+const CALLERS: [ReadCaller; 2] = [ReadCaller::Open, ReadCaller::Reader];
+
+fn no_writer(_: u128) -> Option<bool> {
+    Some(false)
+}
+
+/// Each read of the lock table holds up every file lock of the host.
+#[test]
+fn the_table_is_read_ever_more_rarely_while_the_direct_questions_are_answered() {
+    let fx = Fixture::new();
+    let mut spread = vec![0, 1, 3, 7, 15, 31];
+    spread.extend((63..=511).step_by(32));
+    for journal in [&unsynced_journal(7), SYNCED_JOURNAL] {
+        fx.write_journal(journal);
+        for caller in CALLERS {
+            let asked = ask_scripted(&fx, caller, &no_writer, &no_writer, &|_| WriterLock::Absent);
+            assert_requires_recovery(asked.rows, &fx.journal());
+            assert_eq!(asked.table, spread);
+            assert_eq!(asked.others, (0..=511).collect::<Vec<_>>());
+            assert_eq!(asked.ended, 511);
+        }
+    }
+}
+
+/// One read of the table can omit any entry. So few reads are enough only where a writer would be
+/// found without them, and never where their misses admit a reader.
+#[test]
+fn the_table_is_read_at_every_lookup_where_its_misses_could_decide() {
+    let fx = Fixture::new();
+    fx.write_journal(&unsynced_journal(7));
+    let every_lookup: Vec<_> = (0..=500).collect();
+    let unknown = |_| None;
+    let unanswered: [(Direct<'_>, Direct<'_>); 2] =
+        [(&unknown, &no_writer), (&no_writer, &unknown)];
+    for (others, own) in unanswered {
+        for caller in CALLERS {
+            let asked = ask_scripted(&fx, caller, others, own, &|_| WriterLock::Absent);
+            assert_requires_recovery(asked.rows, &fx.journal());
+            assert_eq!(asked.table, every_lookup);
+        }
+    }
+
+    // The kernel stops answering, as when the path of the ledger names another file.
+    let until_100 = |now| (now < 100).then_some(false);
+    let asked = ask_scripted(&fx, ReadCaller::Reader, &until_100, &no_writer, &|_| {
+        WriterLock::Absent
+    });
+    assert_requires_recovery(asked.rows, &fx.journal());
+    let mut read = vec![0, 1, 3, 7, 15, 31, 63, 95];
+    read.extend(100..=500);
+    assert_eq!(asked.table, read);
+
+    let missed = |_| WriterLock::OwnLockMissed;
+    let asked = ask_scripted(&fx, ReadCaller::Reader, &no_writer, &no_writer, &missed);
+    assert_eq!(asked.rows.unwrap(), 1);
+    assert_eq!(asked.table, every_lookup);
+}
+
+#[test]
+fn a_writer_that_a_direct_question_finds_excuses_its_journal_whatever_the_table_omits() {
+    let fx = Fixture::new();
+    let omitted = |_| WriterLock::Absent;
+    let from = |start: u128| move |now: u128| Some(now >= start);
+    for caller in CALLERS {
+        fx.write_journal(&unsynced_journal(7));
+        let asked = ask_scripted(&fx, caller, &from(0), &no_writer, &omitted);
+        assert_eq!((asked.rows.unwrap(), asked.ended), (1, 0));
+        assert_eq!(asked.table, [], "a found writer needs no read of the table");
+        // Another process is asked about at every lookup, this process with every read of the table.
+        let asked = ask_scripted(&fx, caller, &from(490), &no_writer, &omitted);
+        assert_eq!((asked.rows.unwrap(), asked.ended), (1, 490));
+        let asked = ask_scripted(&fx, caller, &no_writer, &from(490), &omitted);
+        assert_eq!((asked.rows.unwrap(), asked.ended), (1, 511));
+
+        // SQLite asks for a rollback, so the writer is waited for. Its journal is never refused.
+        let clears = |now: u128| {
+            if now == 2_000 {
+                fs::remove_file(fx.journal()).unwrap();
+            }
+            Some(true)
+        };
+        for (others, own) in [
+            (
+                &clears as &dyn Fn(u128) -> _,
+                &no_writer as &dyn Fn(u128) -> _,
+            ),
+            (&no_writer, &clears),
+        ] {
+            fx.write_journal(SYNCED_JOURNAL);
+            let asked = ask_scripted(&fx, caller, others, own, &omitted);
+            assert_eq!((asked.rows.unwrap(), asked.ended), (1, 2_000));
+        }
+    }
+}
+
+/// Another journal can belong to a writer that no lookup has seen yet.
+#[test]
+fn another_journal_ends_the_spacing_that_the_first_one_had_reached() {
+    let fx = Fixture::new();
+    let longer = [unsynced_journal(7), vec![0; 512]].concat();
+    for other in [unsynced_journal(8), longer] {
+        fx.write_journal(&unsynced_journal(7));
+        let table = |now| {
+            match now {
+                31 => fx.write_journal(&other),
+                35 => fs::remove_file(fx.journal()).unwrap(),
+                _ => {}
+            }
+            WriterLock::Unprovable
+        };
+        let asked = ask_scripted(&fx, ReadCaller::Open, &no_writer, &no_writer, &table);
+        assert_eq!(asked.rows.unwrap(), 1);
+        assert_eq!(asked.table, [0, 1, 3, 7, 15, 31, 32, 33, 35]);
+    }
+}
+
 /// One wait ends when the journal goes, and another connection's exclusive lock starts the next one
 /// before the reader can get in between.
 #[test]
@@ -1054,6 +1272,7 @@ pub(super) mod linux {
         LockSource {
             pid_namespace,
             lock_table: lock_table.to_path_buf(),
+            own_descriptors: None,
         }
     }
 
@@ -1270,7 +1489,7 @@ pub(super) mod linux {
         }
     }
 
-    const CALLERS: [(ReadCaller, &str); 2] = [
+    const NAMED_CALLERS: [(ReadCaller, &str); 2] = [
         (ReadCaller::Open, "new-open"),
         (ReadCaller::Reader, "open-reader"),
     ];
@@ -1283,7 +1502,7 @@ pub(super) mod linux {
         Peer::start(&db, UNSYNCED_WRITE).kill();
         let before = stored_bytes(&db);
         assert_eq!(before.1[..8], [0; 8]);
-        for (caller, name) in CALLERS {
+        for (caller, name) in NAMED_CALLERS {
             for miss_first in [true, false] {
                 let tables = [&own_lock, ""];
                 let name = format!("{name}-{miss_first}");
@@ -1319,7 +1538,7 @@ pub(super) mod linux {
             .find(|table| table.contains(&reserved))
             .expect("the table must list a lock that is held throughout");
         let before = stored_bytes(&db);
-        for (caller, name) in CALLERS {
+        for (caller, name) in NAMED_CALLERS {
             let supplied = SuppliedTable::new(&dir, &db, name, &[&own_lock, "", &listed]);
             // The first two tables omit the writer: one lists the reader and one lists nothing.
             let mut tables = [&own_lock[..], "", "", &listed].into_iter();
@@ -1328,6 +1547,38 @@ pub(super) mod linux {
             assert_eq!(tables.next(), None);
         }
         assert_eq!(stored_bytes(&db), before);
+    }
+
+    /// The table lists the reader and never the writer, as when every read of a grace omits it. The
+    /// kernel itself is asked about the ledger, and about this process.
+    #[test]
+    fn live_writer_that_no_table_lists_is_read_and_a_killed_one_still_requires_recovery() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let source = LockSource {
+            own_descriptors: LockSource::system().own_descriptors,
+            ..proven(&dir, &db)
+        };
+        let reader = open(&db, &source).unwrap();
+        let assert_read = |writer: &str| {
+            let hot = probe_rollback_journal(&append_suffix(&db, "-journal"), ReadCaller::Reader);
+            assert!(matches!(hot, Ok(JournalProbe::Hot(_))), "{writer}");
+            let opened = open(&db, &source).and_then(|ledger| ledger.verify_integrity());
+            assert_eq!(opened.unwrap(), 0, "{writer}, new open");
+            assert_eq!(reader.verify_integrity().unwrap(), 0, "{writer}, reader");
+        };
+
+        let own = Connection::open(&db).unwrap();
+        own.execute_batch(UNSYNCED_WRITE).unwrap();
+        assert_read("a writer in this process");
+        own.execute_batch("ROLLBACK;").unwrap();
+
+        let writer = Peer::start(&db, UNSYNCED_WRITE);
+        assert_read("a writer in another process");
+        writer.kill();
+        let journal = append_suffix(&db, "-journal");
+        assert_requires_recovery(open(&db, &source), &journal);
+        assert_requires_recovery(reader.verify_integrity(), &journal);
     }
 
     #[test]
@@ -1357,7 +1608,7 @@ pub(super) mod linux {
         let before = stored_bytes(&db);
         let supplied = |name| SuppliedTable::new(&dir, &db, name, &[&own_lock, ""]);
         let late = supplied("late");
-        let once = CALLERS.map(|(caller, name)| (caller, supplied(name)));
+        let once = NAMED_CALLERS.map(|(caller, name)| (caller, supplied(name)));
         // One proof, and then only misses.
         let read_with_one_proof = |(caller, supplied): (ReadCaller, SuppliedTable)| {
             let mut proof = Some(&own_lock[..]);

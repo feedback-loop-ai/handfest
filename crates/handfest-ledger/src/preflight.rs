@@ -398,6 +398,42 @@ pub(crate) fn probe_rollback_journal(
     probe_rollback_journal_once(active_handles(), journal_path, caller)
 }
 
+/// Asks the kernel whether another process holds a writer's lock on `ledger`, which must still name
+/// `file`. `None` where it cannot be asked.
+///
+/// The question needs a descriptor of the ledger, and closing one would drop the locks that SQLite
+/// holds in this process. So the registry keeps it, one for each ledger, and gives it to the next
+/// question. It is outside the cap, which must not fail a read on an open handle.
+#[cfg(target_os = "linux")]
+pub(crate) fn other_process_writes(ledger: &Path, file: (u64, u64)) -> Option<bool> {
+    other_process_writes_in(active_handles(), ledger, file)
+}
+
+#[cfg(target_os = "linux")]
+fn other_process_writes_in(
+    registry: &Mutex<ActiveHandleRegistry>,
+    ledger: &Path,
+    file: (u64, u64),
+) -> Option<bool> {
+    let asked = with_raw_file(
+        registry,
+        Some(file),
+        ReadCaller::Reader,
+        || open_no_follow_read_only(ledger).map_err(|_| Ok(None)),
+        |open| {
+            open.metadata()
+                .map_err(|err| LedgerError::Storage(err.to_string()))
+        },
+        |open, meta| {
+            let named = regular_file_inode(meta) == Some(file);
+            Ok(named
+                .then(|| crate::writer_lock::other_process_writes(open))
+                .flatten())
+        },
+    );
+    asked.ok().flatten()
+}
+
 fn reject_symlink_without_o_nofollow(
     has_o_nofollow: bool,
     is_symlink: bool,

@@ -4,7 +4,14 @@
 //! only on Linux, in the initial PID namespace, and when the same table lists the reader's own
 //! SHARED lock on the same file. The kernel hides locks of processes that the `/proc` mount cannot
 //! see, and some filesystems list another device than `stat` returns.
+//!
+//! Reading that table holds up every file lock of the host, and one read can omit any entry. Two direct
+//! questions about the one file do neither: [`other_process_writes`] and [`LockSource::own_writer`].
+//! They find a writer. They never prove absence, because nothing in their answer shows that the
+//! filesystem keeps its locks where they look.
 
+#[cfg(target_os = "linux")]
+use std::fs::File;
 use std::path::PathBuf;
 
 use crate::LedgerError;
@@ -42,6 +49,9 @@ pub(crate) enum WriterLock {
 pub(crate) struct LockSource {
     pub(crate) pid_namespace: PathBuf,
     pub(crate) lock_table: PathBuf,
+    /// Where this process's descriptors are described. `None` asks no direct question, so that the
+    /// table is the only evidence.
+    pub(crate) own_descriptors: Option<PathBuf>,
 }
 
 impl LockSource {
@@ -49,7 +59,18 @@ impl LockSource {
         Self {
             pid_namespace: PathBuf::from("/proc/self/ns/pid"),
             lock_table: PathBuf::from("/proc/locks"),
+            own_descriptors: Some(PathBuf::from("/proc/self/fdinfo")),
         }
+    }
+
+    /// Whether this process itself holds a writer's lock on the file, which `F_GETLK` never reports.
+    ///
+    /// The kernel lists the locks of one descriptor at once, so a lock held throughout is not missed.
+    /// `None` where that cannot be read, or where it does not list the SHARED lock that the caller
+    /// holds: the file then has another identity there.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn own_writer(&self, file: (u64, u64), shared_held: bool) -> Option<bool> {
+        table::own_writer(self.own_descriptors.as_deref()?, file, shared_held)
     }
 
     /// Looks up the writer of the file with this device and inode. `shared_held` says whether the
@@ -81,6 +102,26 @@ impl LockSource {
     }
 }
 
+/// Whether another process holds a writer's lock on this open file, in any PID namespace. `None` where
+/// the kernel or the filesystem gives no answer.
+///
+/// It asks for a read lock on SQLite's lock bytes, which only a write lock can block. Locks of this
+/// process are not reported ([`LockSource::own_writer`] finds them). The caller must not close `file`
+/// while SQLite has the same file open: that would drop this process's locks.
+#[cfg(target_os = "linux")]
+pub(crate) fn other_process_writes(file: &File) -> Option<bool> {
+    use rustix::process::{fcntl_getlk, Flock, FlockOffsetType, FlockType};
+
+    let wanted = Flock {
+        start: *table::LOCK_BYTES.start(),
+        length: table::LOCK_BYTES.end() - table::LOCK_BYTES.start() + 1,
+        pid: None,
+        typ: FlockType::ReadLock,
+        offset_type: FlockOffsetType::Set,
+    };
+    Some(fcntl_getlk(file, &wanted).ok()?.is_some())
+}
+
 #[cfg(target_os = "linux")]
 mod table {
     use std::fs;
@@ -95,7 +136,7 @@ mod table {
     /// `linux/nsfs.h`. Only that namespace sees the locks of every local process.
     const INITIAL_PID_NAMESPACE: &str = "pid:[4026531836]";
     /// SQLite's pending, reserved and shared lock bytes.
-    const LOCK_BYTES: RangeInclusive<u64> = 0x4000_0000..=0x4000_01FF;
+    pub(super) const LOCK_BYTES: RangeInclusive<u64> = 0x4000_0000..=0x4000_01FF;
     const SHARED_BYTES: RangeInclusive<u64> = 0x4000_0002..=0x4000_01FF;
     /// One read returns about a page of the table, so a changing table can hide an entry.
     const MAX_READS: usize = 3;
@@ -132,6 +173,32 @@ mod table {
         }
     }
 
+    pub(super) fn own_writer(
+        descriptors: &Path,
+        file: (u64, u64),
+        shared_held: bool,
+    ) -> Option<bool> {
+        let mut own_lock_listed = false;
+        for entry in fs::read_dir(descriptors).ok()? {
+            let described = match fs::read_to_string(entry.ok()?.path()) {
+                Ok(described) => described,
+                // Closed since it was listed, so it holds no lock.
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => return None,
+            };
+            let lines = described
+                .lines()
+                .filter_map(|line| line.strip_prefix("lock:"));
+            for lock in lines.filter_map(parse_lock) {
+                if lock.is_writer_of(file) {
+                    return Some(true);
+                }
+                own_lock_listed |= lock.is_reader_of(file);
+            }
+        }
+        (own_lock_listed || !shared_held).then_some(false)
+    }
+
     pub(super) fn classify_reads(
         file: (u64, u64),
         sees_every_process: bool,
@@ -143,23 +210,17 @@ mod table {
             let Some(table) = read_table()? else {
                 return Ok(WriterLock::Unprovable);
             };
-            let locks: Vec<Lock> = table
-                .lines()
-                .filter_map(parse_lock)
-                .filter(|lock| lock.file == file)
-                .collect();
-            if locks
-                .iter()
-                .any(|lock| lock.write && lock.intersects(&LOCK_BYTES))
-            {
+            let locks: Vec<Lock> = table.lines().filter_map(parse_lock).collect();
+            if locks.iter().any(|lock| lock.is_writer_of(file)) {
                 return Ok(WriterLock::Held);
             }
             if !sees_every_process {
                 return Ok(WriterLock::Unprovable);
             }
-            if locks.iter().any(|lock| {
-                lock.posix_pid == Some(own_pid) && !lock.write && lock.intersects(&SHARED_BYTES)
-            }) {
+            if locks
+                .iter()
+                .any(|lock| lock.posix_pid == Some(own_pid) && lock.is_reader_of(file))
+            {
                 return Ok(WriterLock::Absent);
             }
             if !shared_held {
@@ -180,6 +241,14 @@ mod table {
     }
 
     impl Lock {
+        fn is_writer_of(&self, file: (u64, u64)) -> bool {
+            self.write && self.file == file && self.intersects(&LOCK_BYTES)
+        }
+
+        fn is_reader_of(&self, file: (u64, u64)) -> bool {
+            !self.write && self.file == file && self.intersects(&SHARED_BYTES)
+        }
+
         fn intersects(&self, bytes: &RangeInclusive<u64>) -> bool {
             self.first <= *bytes.end() && self.last >= *bytes.start()
         }
@@ -338,10 +407,54 @@ mod tests {
         let source = LockSource {
             pid_namespace: dir.path().join("pid"),
             lock_table: dir.path().join("locks"),
+            own_descriptors: None,
         };
         symlink("pid:[4026531836]", &source.pid_namespace).unwrap();
         std::fs::write(&source.lock_table, own_lock()).unwrap();
         source
+    }
+
+    #[test]
+    fn own_descriptors_name_a_writer_and_rule_one_out_only_beside_the_own_shared_lock() {
+        let dir = TempDir::new().unwrap();
+        let describe = |name: &str, locks: &str| {
+            let text = format!("pos:\t0\nflags:\t02100002\n{locks}");
+            std::fs::write(dir.path().join(name), text).unwrap();
+        };
+        let source = LockSource {
+            own_descriptors: Some(dir.path().to_path_buf()),
+            ..LockSource::system()
+        };
+        let read = "lock:\t1: POSIX  ADVISORY  READ 9 fd:103:77 1073741826 1073742335\n";
+        let write = "lock:\t1: POSIX  ADVISORY  WRITE 9 fd:103:77 1073741825 1073741825\n";
+        let answers = || [true, false].map(|shared_held| source.own_writer(FILE, shared_held));
+
+        // Without the own lock the file may have another identity here, as on btrfs.
+        for unrelated in [
+            String::new(),
+            read.replace(":77 ", ":78 "),
+            write.replace(":77 ", ":78 "),
+            write.replace("lock:", "note:"),
+        ] {
+            describe("3", &unrelated);
+            assert_eq!(answers(), [None, Some(false)], "{unrelated}");
+        }
+        describe("3", read);
+        assert_eq!(answers(), [Some(false); 2]);
+        describe("4", &format!("{read}{write}"));
+        assert_eq!(answers(), [Some(true); 2]);
+
+        // A descriptor that was closed since it was listed holds no lock. Other errors say nothing.
+        std::fs::remove_file(dir.path().join("4")).unwrap();
+        symlink(dir.path().join("closed"), dir.path().join("4")).unwrap();
+        assert_eq!(answers(), [Some(false); 2]);
+        std::fs::create_dir(dir.path().join("5")).unwrap();
+        assert_eq!(answers(), [None; 2]);
+        let nowhere = LockSource {
+            own_descriptors: Some(dir.path().join("closed")),
+            ..source.clone()
+        };
+        assert_eq!(nowhere.own_writer(FILE, false), None);
     }
 
     #[test]

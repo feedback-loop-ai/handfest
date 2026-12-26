@@ -101,6 +101,18 @@ An `Unasked` pass observes no writer. It carries no transaction, so it cannot ac
 
 A longer interval than 1 ms was not chosen, because fewer lookups widen what remains above. Sleeping until the next lookup is due (the design of `ff48fed`) was not chosen: it makes a reader that SQLite refuses with a required rollback, and a new open waiting on a journal with unprovable evidence, ask for the lock every 1 ms ([research](research.md#alternatives)).
 
+### Later change: the table is read more rarely
+
+Each read of `/proc/locks` holds up every file lock of the host. A waiting call still makes a lookup every 1 ms, but the lookup now asks two direct questions about the one file, and reads the table only when that is due.
+
+1. **Does another process write?** `F_GETLK` for a read lock on SQLite's lock bytes, at every lookup. Only a write lock blocks it. The answer covers every PID namespace and cannot omit a lock that is held. The registry keeps the one descriptor of the ledger that this needs, because closing it would drop SQLite's locks.
+2. **Does this process write?** `F_GETLK` does not report locks of its own process. `/proc/self/fdinfo` lists them for each descriptor. This is asked with each read of the table.
+3. **The table**, as before. It alone can prove absence, so both direct answers only ever establish a writer.
+
+The time between two reads of the table doubles from 1 ms to at most 32 ms while the journal stays the same. It stays at 1 ms where a direct question has no answer, and after `OwnLockMissed`, because an open reader is admitted when every read of a grace misses its own lock. Recovery still needs two reads of the table 500 ms apart, and is reported up to about 32 ms later than before, plus the time of that read.
+
+The longer interval alone was measured and rejected, for the reason given above: beside a live writer and under heavy lock traffic it refused more healthy reads than the 1 ms did ([figures](../../docs/reference/test-determinism-delivery.md#the-repair-of-this-limit)).
+
 ### The report at the bound
 
 At or after the deadline a pass that neither returns a transaction nor reports recovery is named by what SQLite answered on it (FR-005).

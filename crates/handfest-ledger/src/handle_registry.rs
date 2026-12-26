@@ -46,7 +46,8 @@ pub(super) struct ActiveHandleRegistry {
     /// Retained descriptors per inode, counted by the cap.
     #[cfg(unix)]
     pub(super) deferred_fds: HashMap<InodeKey, usize>,
-    /// Retained descriptors of journals probed by an open reader, not counted by the cap.
+    /// Retained descriptors of journals probed by an open reader, and of ledgers that a reader asked
+    /// the kernel about. Not counted by the cap.
     #[cfg(unix)]
     pub(super) reader_journal_fds: HashMap<InodeKey, usize>,
     /// Places under the cap taken by raw opens that have not decided yet.
@@ -616,7 +617,8 @@ impl Drop for PendingWriterGuard {
 /// retained is retained also past `MAX_DEFERRED_FDS`; that access then fails, and uncached raw opens
 /// that the cap applies to are refused before they open. With no writer, uncounted probes close
 /// immediately, so a long-lived reader never exhausts the cap. Journals probed by an already open
-/// reader follow the same rule in a second set, which the cap does not count.
+/// reader, and a ledger whose writer a reader asks the kernel about, follow the same rule in a second
+/// set, which the cap does not count.
 ///
 /// Both sets are closed only when BOTH `active_writers == 0` and `counts.is_empty()`. Until then an
 /// inode is released only before a journal probe, and only once its file has no links left and no

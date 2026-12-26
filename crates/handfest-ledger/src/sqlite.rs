@@ -75,8 +75,9 @@ pub(crate) const EXISTING_LEDGER_OPEN_FLAGS: OpenFlags =
 /// | a journal left by an interrupted writer | [`LedgerError::Integrity`]: requires recovery |
 /// | a journal whose writer is not established | see below |
 ///
-/// SQLite reads past a journal whose header was never synced, so only the Linux lock table tells
-/// whether such a journal still has a writer. A listed writer always counts. That there is none is
+/// SQLite reads past a journal whose header was never synced, so only the locks of the file tell
+/// whether such a journal still has a writer. On Linux the kernel is asked about the file and its lock
+/// table is read. A writer that either of them names always counts. That there is none is
 /// trusted only in the initial PID namespace, and only when the table lists this reader's own lock.
 /// Without a lock table (every platform but Linux), in another PID namespace (most containers), or
 /// without the own lock in the table, the writer is not established. Then
