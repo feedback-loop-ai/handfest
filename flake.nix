@@ -7,25 +7,25 @@
 
   outputs = { self, nixpkgs }:
     let
-      version = "0.1.0";
+      version = "0.1.1";
       # Updated deterministically from release SHA256SUMS by `packaging/bump-from-sums.sh`
       # (wired at the bench — ready for first tagged release).
       sources = {
         x86_64-linux = {
           url = "https://github.com/feedback-loop-ai/handfest/releases/download/v${version}/handfest-linux-x86_64.tar.gz";
-          sha256 = "c9a55323ad66e04152f2408879d5e62bbc917ac64aed74465d34fb3b7ef1a158";
+          sha256 = "de2b0ccf333f0c74f4106f613f3dc809350c4a7d56769771e49dae4c8aef04fd";
         };
         aarch64-linux = {
           url = "https://github.com/feedback-loop-ai/handfest/releases/download/v${version}/handfest-linux-aarch64.tar.gz";
-          sha256 = "48b889d4bad5f6d738c73f54f02454b42354fc58b408354a3264f23e3e3cb568";
+          sha256 = "0bac388d604bb63f8c9f2f335000140894a946a7e359cca2d47d355586481930";
         };
         x86_64-darwin = {
           url = "https://github.com/feedback-loop-ai/handfest/releases/download/v${version}/handfest-macos-x86_64.tar.gz";
-          sha256 = "b96d1ac755f46c476c0652c9fc7c203ca89f5223061cf7bae023c97bdbbb2303";
+          sha256 = "5f8e8c3d639ed92bf2890b2e5a4ec27932001811487140c1fdd8760a897a84a7";
         };
         aarch64-darwin = {
           url = "https://github.com/feedback-loop-ai/handfest/releases/download/v${version}/handfest-macos-arm64.tar.gz";
-          sha256 = "0641c81305cd11fcfbb94c70357782600e7d6ecb2dd109673a40dd20ef8bf3f1";
+          sha256 = "6201a298d0b491ac74ed78f5057c802d0d505b9feb52991853c6afebca525da9";
         };
       };
       supportedSystems = builtins.attrNames sources;
