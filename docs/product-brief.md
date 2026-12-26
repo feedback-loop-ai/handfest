@@ -77,7 +77,7 @@ These are open at the evidence revision.
 | A checkpoint log that lacks a saved record is refused | Witnessed writes, audits, replays and checks for fresh authority stop until someone investigates. No command restores the record. | None |
 | The saved copies protect only while they are kept | Whoever can write the ledger's directory can delete the copies or restore the whole directory. A pin kept elsewhere can show that. | [What stays unprotected](security-model.md#ledger-history-and-checkpoints) |
 | No shipped program enforces a profiled grant | Domain profiles, lists, waits and identified operations are library features. `check`, the approver and the three programs refuse profiled grants. | None |
-| `v0.1.0` is published and no channel is verified | APT and DNF are not offered in the v0.1 releases. | [Release checklist](reference/release-checklist.md) |
+| `v0.1.1` is published and no channel is verified | APT and DNF are not offered in the v0.1 releases. | [Release checklist](reference/release-checklist.md) |
 
 ## Non-goals
 

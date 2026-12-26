@@ -4,7 +4,7 @@
 # (wired at the bench — ready for first tagged release).
 
 pkgname=handfest-bin
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Executable Ricardian mandates for humans, organizations, and AI agents"
 arch=('x86_64' 'aarch64')
@@ -18,8 +18,8 @@ options=('!strip' '!debug')
 source_x86_64=("${pkgname}-${pkgver}-x86_64.tar.gz::https://github.com/feedback-loop-ai/handfest/releases/download/v${pkgver}/handfest-linux-x86_64.tar.gz")
 source_aarch64=("${pkgname}-${pkgver}-aarch64.tar.gz::https://github.com/feedback-loop-ai/handfest/releases/download/v${pkgver}/handfest-linux-aarch64.tar.gz")
 
-sha256sums_x86_64=('c9a55323ad66e04152f2408879d5e62bbc917ac64aed74465d34fb3b7ef1a158')
-sha256sums_aarch64=('48b889d4bad5f6d738c73f54f02454b42354fc58b408354a3264f23e3e3cb568')
+sha256sums_x86_64=('de2b0ccf333f0c74f4106f613f3dc809350c4a7d56769771e49dae4c8aef04fd')
+sha256sums_aarch64=('0bac388d604bb63f8c9f2f335000140894a946a7e359cca2d47d355586481930')
 
 package() {
   install -Dm755 "${srcdir}/handfest" "${pkgdir}/usr/bin/handfest"
