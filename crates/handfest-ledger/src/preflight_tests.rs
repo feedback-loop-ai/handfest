@@ -1323,6 +1323,28 @@ fn assert_preflight_exclusive_lock(db_path: &std::path::Path, expect_locked: boo
     );
 }
 
+/// The cap must not fail a read on an open handle, and a question without an answer costs reads of
+/// the lock table.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_kernel_is_asked_about_a_ledger_at_the_full_descriptor_cap() {
+    static REG: OnceLock<Mutex<ActiveHandleRegistry>> = OnceLock::new();
+    let reg = REG.get_or_init(|| Mutex::new(ActiveHandleRegistry::default()));
+
+    let dir = TempDir::new().unwrap();
+    let db = init_real_sqlite_db(&dir.path().join("asked.sqlite"));
+    let filler = write_valid_header_file(&dir.path().join("filler.sqlite"));
+    let _reader = saturate_registry_for_reader_only_state(reg, dir.path(), &db, &filler);
+    let file = regular_file_inode(&fs::metadata(&db).unwrap()).unwrap();
+    for _ in 0..2 {
+        let answer = other_process_writes_in(reg, &db, file, open_no_follow_read_only);
+        assert_eq!(answer, Ok(Some(false)));
+    }
+    let state = reg.lock().unwrap();
+    assert_eq!(state.total_deferred_fds(), MAX_DEFERRED_FDS);
+    assert_eq!(state.reader_journal_fds.values().sum::<usize>(), 1);
+}
+
 /// Closing the descriptor that a question was asked on would drop the lock of `writer`.
 #[cfg(target_os = "linux")]
 #[test]
@@ -1345,20 +1367,35 @@ fn asking_the_kernel_about_a_ledger_drops_no_lock_of_this_process_and_opens_it_o
 
     let calls_before = raw_open_calls();
     for _ in 0..3 {
-        let answer = other_process_writes_in(reg, &db, file(&db));
+        let answer = other_process_writes_in(reg, &db, file(&db), open_no_follow_read_only);
         assert_eq!(
             answer,
-            Some(false),
+            Ok(Some(false)),
             "a lock of this process is not reported"
         );
     }
     assert_eq!(raw_open_calls(), calls_before + 1);
     assert_preflight_exclusive_lock(&db, true);
 
-    // A path that names another file now says nothing about the ledger that the caller holds.
-    assert_eq!(other_process_writes_in(reg, &db, file(&other)), None);
-    fs::remove_file(&other).unwrap();
-    assert_eq!(other_process_writes_in(reg, &other, (0, 0)), None);
+    // A path without a file says nothing. One that names another file ends the questions.
+    let gone = dir.path().join("gone.sqlite");
+    let unopened = |_: &Path| -> io::Result<File> { panic!("nothing to open") };
+    assert_eq!(
+        other_process_writes_in(reg, &gone, (0, 0), unopened),
+        Ok(None)
+    );
+    assert_eq!(
+        other_process_writes_in(reg, &other, (0, 0), unopened),
+        Err(PathReplaced)
+    );
+    // Replaced after the check, by a file that is in use: closing it would drop the lock.
+    let named = file(&other);
+    let replaced = other_process_writes_in(reg, &other, named, |path| {
+        fs::remove_file(path)?;
+        fs::hard_link(&db, path)?;
+        open_no_follow_read_only(path)
+    });
+    assert_eq!(replaced, Err(PathReplaced));
     assert_preflight_exclusive_lock(&db, true);
 
     writer.execute_batch("ROLLBACK;").unwrap();

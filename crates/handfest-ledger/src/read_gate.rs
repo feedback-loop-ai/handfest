@@ -4,6 +4,7 @@
 //! whether the database can be read. The rollback journal and the lock evidence decide whether a
 //! journal belongs to a live writer or was left by an interrupted one.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,8 @@ pub(crate) struct ReadGate {
     journal: PathBuf,
     file: Option<(u64, u64)>,
     source: LockSource,
+    /// The path once named another file, so the kernel is not asked about it any more.
+    path_replaced: Cell<bool>,
 }
 
 /// How a call reads the time and pauses between two passes. Only tests replace the system's.
@@ -63,7 +66,13 @@ impl Evidence for &ReadGate {
     #[cfg(target_os = "linux")]
     fn other_process_writes(&mut self) -> Option<bool> {
         self.source.own_descriptors.as_ref()?;
-        crate::preflight::other_process_writes(&self.ledger, self.file?)
+        if self.path_replaced.get() {
+            return None;
+        }
+        crate::preflight::other_process_writes(&self.ledger, self.file?).unwrap_or_else(|_| {
+            self.path_replaced.set(true);
+            None
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -108,13 +117,18 @@ impl Lookups {
     /// The time between two reads of the table doubles while the journal stays the same. That is safe
     /// only because the direct questions miss no writer: where one of them has no answer, the table is
     /// read at every lookup. So it is after a read that missed the caller's own lock, because an open
-    /// reader is admitted when all of them do.
+    /// reader is admitted when all of them do. `grace_over` says that this journal has looked abandoned
+    /// for the whole grace: only a read of the table can confirm it, so that read is not put off.
+    ///
+    /// This process is asked last, because the answer costs time for each of its descriptors. It is
+    /// needed only where the table names no writer and may then be left alone.
     fn ask(
         &mut self,
         evidence: &mut impl Evidence,
         stamp: JournalStamp,
         shared_held: bool,
         now: Instant,
+        grace_over: bool,
     ) -> Result<Option<WriterLock>, LedgerError> {
         let since = |earlier| now.duration_since(earlier);
         if self.last.is_some_and(|last| since(last) < LOOKUP_SPACING) {
@@ -123,24 +137,29 @@ impl Lookups {
         self.last = Some(now);
         let others = evidence.other_process_writes();
         if others == Some(true) {
+            // If this writer dies, its journal is asked about at once.
+            self.table = None;
             return Ok(Some(WriterLock::Held));
         }
         let same_journal = self.table.filter(|(asked, _)| *asked == stamp);
-        if others.is_some() && same_journal.is_some_and(|(_, at)| since(at) < self.table_spacing) {
+        let too_early = same_journal.is_some_and(|(_, at)| since(at) < self.table_spacing);
+        if others.is_some() && too_early && !grace_over {
             return Ok(None);
         }
-        let own = evidence.own_process_writes(shared_held);
-        if own == Some(true) {
-            return Ok(Some(WriterLock::Held));
+        let mut answer = evidence.table(shared_held)?;
+        let mut may_wait = others.is_some() && answer != WriterLock::OwnLockMissed;
+        if may_wait && answer != WriterLock::Held {
+            match evidence.own_process_writes(shared_held) {
+                Some(true) => answer = WriterLock::Held,
+                Some(false) => {}
+                None => may_wait = false,
+            }
         }
-        let answer = evidence.table(shared_held)?;
-        let no_writer_missed = others.is_some() && own.is_some();
-        self.table_spacing =
-            if same_journal.is_some() && no_writer_missed && answer != WriterLock::OwnLockMissed {
-                (self.table_spacing * 2).min(MAX_TABLE_SPACING)
-            } else {
-                LOOKUP_SPACING
-            };
+        self.table_spacing = if may_wait && same_journal.is_some() {
+            (self.table_spacing * 2).min(MAX_TABLE_SPACING)
+        } else {
+            LOOKUP_SPACING
+        };
         self.table = Some((stamp, now));
         Ok(Some(answer))
     }
@@ -288,6 +307,7 @@ impl ReadGate {
             journal: append_suffix(ledger, "-journal"),
             file,
             source,
+            path_replaced: Cell::new(false),
         }
     }
 
@@ -322,7 +342,7 @@ impl ReadGate {
         let mut progress = Progress::START;
         let mut lookups = Lookups::NONE;
         loop {
-            let pass = self.observe(conn, caller, timing, &mut lookups, evidence)?;
+            let pass = self.observe(conn, caller, timing, &progress, &mut lookups, evidence)?;
             match decide(pass, caller, progress, (timing.now)(), deadline) {
                 Decision::Accept(tx) => return Ok(tx),
                 Decision::Refuse(refusal) => return Err(self.refusal_error(refusal)),
@@ -337,6 +357,7 @@ impl ReadGate {
         conn: &'c Connection,
         caller: ReadCaller,
         timing: &Timing<'_>,
+        progress: &Progress,
         lookups: &mut Lookups,
         evidence: &mut impl Evidence,
     ) -> Result<Pass<Transaction<'c>>, LedgerError> {
@@ -350,7 +371,11 @@ impl ReadGate {
             (JournalProbe::Hot(before), SharedLock::RollbackRequired) => (before, None),
         };
         let granted = tx.is_some();
-        let Some(answer) = lookups.ask(evidence, before, granted, (timing.now)())? else {
+        let now = (timing.now)();
+        let grace_over = progress
+            .record_of(before)
+            .is_some_and(|known| now.duration_since(known.since) >= RECOVERY_GRACE);
+        let Some(answer) = lookups.ask(evidence, before, granted, now, grace_over)? else {
             return Ok(Pass::Unasked {
                 stamp: before,
                 granted,

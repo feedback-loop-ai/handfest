@@ -110,16 +110,30 @@ impl LockSource {
 /// while SQLite has the same file open: that would drop this process's locks.
 #[cfg(target_os = "linux")]
 pub(crate) fn other_process_writes(file: &File) -> Option<bool> {
-    use rustix::process::{fcntl_getlk, Flock, FlockOffsetType, FlockType};
+    let blocking = answered(|| rustix::process::fcntl_getlk(file, &any_writer_blocks()))?;
+    Some(blocking.ok()?.is_some())
+}
 
-    let wanted = Flock {
+/// The read lock whose place only a writer's lock can take.
+#[cfg(target_os = "linux")]
+fn any_writer_blocks() -> rustix::process::Flock {
+    rustix::process::Flock {
         start: *table::LOCK_BYTES.start(),
         length: table::LOCK_BYTES.end() - table::LOCK_BYTES.start() + 1,
         pid: None,
-        typ: FlockType::ReadLock,
-        offset_type: FlockOffsetType::Set,
-    };
-    Some(fcntl_getlk(file, &wanted).ok()?.is_some())
+        typ: rustix::process::FlockType::ReadLock,
+        offset_type: rustix::process::FlockOffsetType::Set,
+    }
+}
+
+/// `None` where `ask` panics. With debug assertions rustix 1.1.6 panics on a lock whose owner has a
+/// negative process ID, as the kernel reports an open-file-description lock and can report a lock of
+/// another host. Unwinding further would close the descriptor and drop SQLite's locks. The lock table
+/// answers instead. The panic message still goes to the panic hook. A release build has no such
+/// assertion, and the lock then counts as a writer's.
+#[cfg(target_os = "linux")]
+fn answered<T>(ask: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask)).ok()
 }
 
 #[cfg(target_os = "linux")]
@@ -455,6 +469,24 @@ mod tests {
             ..source.clone()
         };
         assert_eq!(nowhere.own_writer(FILE, false), None);
+    }
+
+    /// SQLite's pending byte, reserved byte and 510 shared bytes, from its file format.
+    #[test]
+    fn the_kernel_is_asked_about_every_lock_byte_with_a_lock_that_readers_do_not_block() {
+        let asked = any_writer_blocks();
+        assert_eq!((asked.start, asked.length), (0x4000_0000, 512));
+        assert_eq!(asked.typ, rustix::process::FlockType::ReadLock);
+        assert_eq!(asked.offset_type, rustix::process::FlockOffsetType::Set);
+    }
+
+    #[test]
+    fn a_question_that_panics_has_no_answer_and_leaves_its_descriptor_open() {
+        assert_eq!(answered(|| 1), Some(1));
+        let file = tempfile::tempfile().unwrap();
+        let panicked = answered(|| -> bool { panic!("negative owner of {file:?}") });
+        assert_eq!(panicked, None);
+        assert_eq!(other_process_writes(&file), Some(false));
     }
 
     #[test]
