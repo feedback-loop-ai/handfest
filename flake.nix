@@ -19,10 +19,6 @@
           url = "https://github.com/feedback-loop-ai/handfest/releases/download/v${version}/handfest-linux-aarch64.tar.gz";
           sha256 = "0bac388d604bb63f8c9f2f335000140894a946a7e359cca2d47d355586481930";
         };
-        x86_64-darwin = {
-          url = "https://github.com/feedback-loop-ai/handfest/releases/download/v${version}/handfest-macos-x86_64.tar.gz";
-          sha256 = "5f8e8c3d639ed92bf2890b2e5a4ec27932001811487140c1fdd8760a897a84a7";
-        };
         aarch64-darwin = {
           url = "https://github.com/feedback-loop-ai/handfest/releases/download/v${version}/handfest-macos-arm64.tar.gz";
           sha256 = "6201a298d0b491ac74ed78f5057c802d0d505b9feb52991853c6afebca525da9";

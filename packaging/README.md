@@ -45,7 +45,7 @@ The definitions below are checked in, and the offline packaging suite checks the
 | Fedora / RHEL / openSUSE signed DNF repo (GitHub Pages) | Linux (`x86_64`, `aarch64`, `glibc >= 2.39`) | `packaging/nfpm.yaml`, `packaging/rpm/build-repo.sh` | Not offered for the v0.1 releases; definition checked in |
 | Homebrew tap (`feedback-loop-ai/tap/handfest`) | macOS (`arm64`, `x86_64`), Linux (`x86_64`, `aarch64`, glibc `>= 2.39`) | `packaging/homebrew/handfest.rb`, `packaging/open-channel-pr.sh` | Checked in; availability unverified |
 | Arch Linux AUR (`handfest-bin`) | Linux (`x86_64`, `aarch64`, glibc `>= 2.39`) | `packaging/aur/PKGBUILD` | Checked in; availability unverified |
-| Nix Flake (`github:feedback-loop-ai/handfest`) | Linux & macOS (`x86_64`, `aarch64`) | `flake.nix` | Checked in; availability unverified |
+| Nix Flake (`github:feedback-loop-ai/handfest`) | Linux (`x86_64`, `aarch64`), macOS (`arm64`) | `flake.nix` | Checked in; availability unverified |
 
 | Channel | Publication evidence needed | Installation evidence needed |
 |---|---|---|
@@ -60,7 +60,7 @@ A tag, a rendered manifest or a passing local installer test alone leaves a chan
 
 > **Accuracy note:** The Homebrew, AUR and Nix definitions carry the digests of the published `SHA256SUMS` of [v0.1.1](https://github.com/feedback-loop-ai/handfest/releases/tag/v0.1.1), written by `packaging/bump-from-sums.sh`. The tap and the AUR package are not published yet. On 26 December 2026 all eight archives and packages matched `SHA256SUMS` and their attestations, and the five programs of the Linux x86-64 archive started. On the same day the tarball, the attached `.deb` and `.rpm`, and these three definitions were installed in Linux x86-64 containers, from this repository and not from a published channel. No channel was installed from its published place yet, and macOS and ARM were not tried.
 >
-> **Nix on Intel Macs does not work:** the pinned nixpkgs no longer supports `x86_64-darwin`. Use the tarball there.
+> **Nix on Intel Macs (`x86_64-darwin`) is not supported:** current nixpkgs dropped `x86_64-darwin`. Use Homebrew or the release tarball on Intel Macs.
 
 ---
 
