@@ -77,7 +77,7 @@ These are open at the evidence revision.
 | A checkpoint log that lacks a saved record is refused | Witnessed writes, audits, replays and checks for fresh authority stop until someone investigates. No command restores the record. | None |
 | The saved copies protect only while they are kept | Whoever can write the ledger's directory can delete the copies or restore the whole directory. A pin kept elsewhere can show that. | [What stays unprotected](security-model.md#ledger-history-and-checkpoints) |
 | No shipped program enforces a profiled grant | Domain profiles, lists, waits and identified operations are library features. `check`, the approver and the three programs refuse profiled grants. | None |
-| No release is published and no channel is verified | APT and DNF are not offered in `v0.1.0`. | [Release checklist](reference/release-checklist.md) |
+| `v0.1.0` is published and no channel is verified | APT and DNF are not offered in `v0.1.0`. | [Release checklist](reference/release-checklist.md) |
 
 ## Non-goals
 
@@ -224,7 +224,7 @@ Four further items were recorded after those seven.
 | [HF-908](../backlog/stories/HF-908.md) | Runs the HF-104 wide-interval test together with the HF-107 evidence code, and fails if a mandate it submits carries authenticated evidence | Delivered. [Test](../crates/handfest-core/tests/gate_tests.rs#L1764) `gate_wide_integer_interval_attenuation` · [Spec](../specs/131-hf-908/spec.md). **Limit:** no product behavior changed. No case uses mandates that carry evidence, and the comparison of proof values ran on disposable copies. | HF-111 and HF-206 require it. |
 | [HF-909](../backlog/stories/HF-909.md) | Tests that a security-key signature with an altered counter is refused for grants and revocations, also through the anchor registry, together with HF-107 evidence | Delivered. Tests [`ssh_sk_revocation_propagates_strict_verification_errors`](../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1747) and [`ssh_sk_registry_propagates_strict_verification_errors`](../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1800) · [Record](research/hf-909-ssh-sk-strict-verification-evidence.md). **Limit:** no product behavior changed. The keys are synthetic, and a registry branch that no fixture uses would go unnoticed. | HF-111 requires it. |
 | HF-910 | Keeps ledger opening, writing and auditing correct beside other users of the file. It has no story file. | Delivered. [Spec](../specs/133-hf-910/spec.md). **Limit:** a lock wait still ends after about 5 seconds, which a stalled disk can exceed. | None on indexed stories |
-| HF-911 | Requires one unambiguous answer at the standalone terminal prompt. It belongs to v0.1 and has no story file. | Delivered. [Record](reference/terminal-prompt-delivery.md). **Limit:** the trial by a person at a real terminal is in the checklist and not performed. | HF-103 and HF-111 followed it. |
+| HF-911 | Requires one unambiguous answer at the standalone terminal prompt. It belongs to v0.1 and has no story file. | Delivered. [Record](reference/terminal-prompt-delivery.md). **Limit:** the trial at a real terminal passed in tmux with typed answers from an agent, and no person has done it. | HF-103 and HF-111 followed it. |
 
 ## Release rehearsal
 
