@@ -178,18 +178,27 @@ pub(crate) fn record_revocation_tx(
     let signer_key_str = verified.proof.signer_key.to_string();
 
     if let Some(existing) = load_existing_revocation_by_id(tx, &revocation_id_str)? {
-        let same_envelope = existing
-            == (
-                canonical_words.clone(),
-                verified.proof.anchor_id.clone(),
-                assurance_str.to_string(),
-                actor_kind_str.to_string(),
-                signer_key_str.clone(),
-                verified.proof.valid_from,
-                verified.proof.valid_until,
-                signature_hex.to_string(),
-            );
-        if same_envelope {
+        let same_metadata = (
+            &existing.0,
+            &existing.1,
+            &existing.2,
+            &existing.3,
+            &existing.4,
+            existing.5,
+            existing.6,
+        ) == (
+            &canonical_words,
+            &verified.proof.anchor_id,
+            &assurance_str.to_string(),
+            &actor_kind_str.to_string(),
+            &signer_key_str,
+            verified.proof.valid_from,
+            verified.proof.valid_until,
+        );
+        let same_signature = existing.7 == signature_hex
+            || (verified.proof.signer_key.scheme() == "ssh-sk-p256"
+                && same_ssh_sk_p256_up_to_s_negation(&existing.7, signature_hex));
+        if same_metadata && same_signature {
             return Ok((revocation_id, None));
         }
         return Err(LedgerError::Integrity(format!(
@@ -242,6 +251,157 @@ pub(crate) fn record_revocation_tx(
 }
 
 type ExistingEnvelopeTuple = (String, String, String, String, String, i64, i64, String);
+
+/// NIST P-256 group order `n` in big-endian bytes.
+const P256_ORDER_N: [u8; 32] = [
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+];
+
+/// Returns true iff `a_hex` and `b_hex` are canonical lowercase hex encodings of two
+/// `sk-ecdsa-sha2-nistp256@openssh.com` `SSHSIG` blobs that match in every field except ECDSA `s`,
+/// where `s_a + s_b == n` (high-S / low-S re-encoding of the same signature).
+fn decode_lower_hex(raw: &str) -> Option<Vec<u8>> {
+    envelope::validate_signature_hex(raw).ok()?;
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.as_chunks::<2>().0 {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Some(out)
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
+}
+
+fn same_ssh_sk_p256_up_to_s_negation(a_hex: &str, b_hex: &str) -> bool {
+    let (Some(a_bytes), Some(b_bytes)) = (decode_lower_hex(a_hex), decode_lower_hex(b_hex)) else {
+        return false;
+    };
+    let (Some(a), Some(b)) = (
+        parse_ssh_sk_p256_sshsig(&a_bytes),
+        parse_ssh_sk_p256_sshsig(&b_bytes),
+    ) else {
+        return false;
+    };
+    a.pubkey == b.pubkey
+        && a.namespace == b.namespace
+        && a.reserved == b.reserved
+        && a.hash_alg == b.hash_alg
+        && a.r == b.r
+        && a.flags == b.flags
+        && a.counter == b.counter
+        && scalars_sum_to_p256_n(&a.s, &b.s)
+}
+
+struct ParsedSshSkP256Sig<'a> {
+    pubkey: &'a [u8],
+    namespace: &'a [u8],
+    reserved: &'a [u8],
+    hash_alg: &'a [u8],
+    r: [u8; 32],
+    s: [u8; 32],
+    flags: u8,
+    counter: u32,
+}
+
+fn read_ssh_bytes<'a>(buf: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let len_bytes: [u8; 4] = buf.get(..4)?.try_into().ok()?;
+    let len = usize::try_from(u32::from_be_bytes(len_bytes)).ok()?;
+    *buf = &buf[4..];
+    let out = buf.get(..len)?;
+    *buf = &buf[len..];
+    Some(out)
+}
+
+fn decode_minimal_positive_mpint(raw: &[u8]) -> Option<[u8; 32]> {
+    if raw.is_empty() {
+        return None;
+    }
+    let magnitude = if raw[0] == 0x00 {
+        if raw.len() < 2 || (raw[1] & 0x80) == 0 {
+            return None;
+        }
+        &raw[1..]
+    } else {
+        if (raw[0] & 0x80) != 0 {
+            return None;
+        }
+        raw
+    };
+    if magnitude.is_empty() || magnitude.len() > 32 || magnitude.iter().all(|&b| b == 0) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    out[32 - magnitude.len()..].copy_from_slice(magnitude);
+    Some(out)
+}
+
+fn parse_ssh_sk_p256_sshsig(mut buf: &[u8]) -> Option<ParsedSshSkP256Sig<'_>> {
+    if buf.get(..6)? != b"SSHSIG" {
+        return None;
+    }
+    buf = &buf[6..];
+    let version = u32::from_be_bytes(buf.get(..4)?.try_into().ok()?);
+    if version != 1 {
+        return None;
+    }
+    buf = &buf[4..];
+    let pubkey = read_ssh_bytes(&mut buf)?;
+    let namespace = read_ssh_bytes(&mut buf)?;
+    let reserved = read_ssh_bytes(&mut buf)?;
+    let hash_alg = read_ssh_bytes(&mut buf)?;
+    let mut sig_blob = read_ssh_bytes(&mut buf)?;
+    if !buf.is_empty() {
+        return None;
+    }
+
+    let sig_type = read_ssh_bytes(&mut sig_blob)?;
+    if sig_type != b"sk-ecdsa-sha2-nistp256@openssh.com" {
+        return None;
+    }
+    let mut inner_sig = read_ssh_bytes(&mut sig_blob)?;
+    let flags = *sig_blob.first()?;
+    let counter = u32::from_be_bytes(sig_blob.get(1..5)?.try_into().ok()?);
+    if sig_blob.len() != 5 {
+        return None;
+    }
+
+    let r = decode_minimal_positive_mpint(read_ssh_bytes(&mut inner_sig)?)?;
+    let s = decode_minimal_positive_mpint(read_ssh_bytes(&mut inner_sig)?)?;
+    if !inner_sig.is_empty() {
+        return None;
+    }
+
+    Some(ParsedSshSkP256Sig {
+        pubkey,
+        namespace,
+        reserved,
+        hash_alg,
+        r,
+        s,
+        flags,
+        counter,
+    })
+}
+
+fn scalars_sum_to_p256_n(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut carry = 0u16;
+    let mut sum = [0u8; 32];
+    for i in (0..32).rev() {
+        let total = u16::from(a[i]) + u16::from(b[i]) + carry;
+        sum[i] = (total & 0xff) as u8;
+        carry = total >> 8;
+    }
+    carry == 0 && sum == P256_ORDER_N
+}
 
 fn load_existing_revocation_by_id(
     tx: &Transaction<'_>,
@@ -498,4 +658,127 @@ fn reconstruct_and_verify_revocation_row(
             signature_hex,
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use handfest_core::ast::{parse_rfc3339_utc, ActorDecl};
+    use handfest_core::revocation::{RevocationAst, RevocationTarget};
+
+    use super::*;
+    use crate::SqliteLedger;
+
+    fn push_ssh_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend_from_slice(&u32::try_from(bytes.len()).unwrap().to_be_bytes());
+        out.extend_from_slice(bytes);
+    }
+
+    fn encode_mpint(scalar: &[u8; 32]) -> Vec<u8> {
+        let first_nz = scalar.iter().position(|&b| b != 0).unwrap();
+        let mut out = Vec::new();
+        if (scalar[first_nz] & 0x80) != 0 {
+            out.push(0x00);
+        }
+        out.extend_from_slice(&scalar[first_nz..]);
+        out
+    }
+
+    fn negate_mod_n(s: &[u8; 32]) -> [u8; 32] {
+        let mut borrow = 0i16;
+        let mut out = [0u8; 32];
+        for i in (0..32).rev() {
+            let diff = i16::from(P256_ORDER_N[i]) - i16::from(s[i]) - borrow;
+            if diff < 0 {
+                out[i] = u8::try_from(diff + 256).unwrap();
+                borrow = 1;
+            } else {
+                out[i] = u8::try_from(diff).unwrap();
+                borrow = 0;
+            }
+        }
+        assert_eq!(borrow, 0);
+        out
+    }
+
+    fn build_sshsig_hex(r: &[u8; 32], s: &[u8; 32], flags: u8, counter: u32) -> String {
+        let mut inner = Vec::new();
+        push_ssh_bytes(&mut inner, &encode_mpint(r));
+        push_ssh_bytes(&mut inner, &encode_mpint(s));
+
+        let mut sig_blob = Vec::new();
+        push_ssh_bytes(&mut sig_blob, b"sk-ecdsa-sha2-nistp256@openssh.com");
+        push_ssh_bytes(&mut sig_blob, &inner);
+        sig_blob.push(flags);
+        sig_blob.extend_from_slice(&counter.to_be_bytes());
+
+        let mut outer = Vec::new();
+        outer.extend_from_slice(b"SSHSIG");
+        outer.extend_from_slice(&1u32.to_be_bytes());
+        push_ssh_bytes(&mut outer, b"dummy-pubkey");
+        push_ssh_bytes(&mut outer, b"handfest-v1-revoke");
+        push_ssh_bytes(&mut outer, b"");
+        push_ssh_bytes(&mut outer, b"sha256");
+        push_ssh_bytes(&mut outer, &sig_blob);
+        handfest_core::ast::encode_lower_hex(&outer)
+    }
+
+    #[test]
+    fn ssh_sk_p256_reencoded_s_twin_is_idempotent_and_other_changes_conflict() {
+        let key = KeyId::new("ssh-sk-p256", format!("04{}", "11".repeat(64))).unwrap();
+        let actor =
+            ActorDecl::new(ActorKind::Human, "Alice", key.clone(), BTreeMap::new()).unwrap();
+        let eff = parse_rfc3339_utc("2026-12-26T12:00:00Z").unwrap();
+        let vu = parse_rfc3339_utc("2026-12-26T23:59:59Z").unwrap();
+        let target = RevocationTarget::Mandate(MandateId::sha256(b"target-mandate"));
+        let ast = RevocationAst::new(actor, target, eff, Some("revoke".to_string())).unwrap();
+        let proof = VerifiedAnchorProof {
+            anchor_id: "ssh-sk-p256".to_string(),
+            assurance: AssuranceLevel::Passkey,
+            signer_key: key,
+            actor_kind: ActorKind::Human,
+            valid_from: eff,
+            valid_until: vu,
+        };
+        let rev = VerifiedRevocation::legacy(ast, proof);
+
+        let r = [0x22u8; 32];
+        let s_low = [0x33u8; 32];
+        let s_high = negate_mod_n(&s_low);
+        let low_hex = build_sshsig_hex(&r, &s_low, 0x01, 9);
+        let high_hex = build_sshsig_hex(&r, &s_high, 0x01, 9);
+        assert_ne!(low_hex, high_hex);
+
+        // Recording high-S first, then low-S original is idempotent and keeps the stored row.
+        let mut ledger = SqliteLedger::open_in_memory().unwrap();
+        let id = ledger.record_revocation(&rev, &high_hex).unwrap();
+        assert_eq!(ledger.record_revocation(&rev, &low_hex).unwrap(), id);
+        let stored = ledger.list_stored_revocations().unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].signature_hex, high_hex);
+
+        // Recording low-S first, then high-S twin is also idempotent.
+        let mut ledger2 = SqliteLedger::open_in_memory().unwrap();
+        assert_eq!(ledger2.record_revocation(&rev, &low_hex).unwrap(), id);
+        assert_eq!(ledger2.record_revocation(&rev, &high_hex).unwrap(), id);
+
+        // Different r, s, flags, or counter still fails closed as a conflict.
+        let mut other_r = r;
+        other_r[31] ^= 1;
+        let mut other_s = s_high;
+        other_s[31] ^= 1;
+        for conflicting in [
+            build_sshsig_hex(&other_r, &s_high, 0x01, 9),
+            build_sshsig_hex(&r, &other_s, 0x01, 9),
+            build_sshsig_hex(&r, &s_high, 0x05, 9),
+            build_sshsig_hex(&r, &s_high, 0x01, 10),
+        ] {
+            let err = ledger.record_revocation(&rev, &conflicting).unwrap_err();
+            assert!(
+                matches!(err, LedgerError::Integrity(ref m) if m.contains("conflicting envelope metadata")),
+                "expected conflict, got {err:?}"
+            );
+        }
+    }
 }

@@ -81,7 +81,7 @@ No independent party has answered these. A reviewer may add others.
 4. **Key and scalar validation.** Does `from_sec1_uncompressed` refuse every encoding except a 65-byte point on the curve? Are `r` and `s` outside `1..n` always refused?
 5. **Encoding strictness.** Do the SSH mpint and DER parsers accept exactly one encoding of each scalar and refuse trailing bytes, wrong lengths and negative values?
 6. **Two S forms.** SSH-SK accepts low-S and high-S signatures, so a signature can be re-encoded without the key. WebAuthn refuses high-S. Is either rule a risk for how Handfest stores and compares signed mandates?
-7. **Constant-time comment.** The module comment in `p256.rs` says "constant-time", yet `mul_add` branches on scalar bits (`checked` in the source). The inputs are public in verification. Is the comment misleading, and does anything secret reach this code?
+7. **Constant-time scope.** `p256.rs` notes that verification operates on public inputs only and `mul_add` branches on public scalar bits (`checked` in the source). Does anything secret reach this code?
 8. **Signed transcript.** Does each adapter bind the domain, the mandate or revocation text and all envelope metadata into the bytes it verifies? The mandate text may hold a `PROFILE` line with an ID and a digest, which the adapters treat like any other line. For SSH-SK, that includes the namespace, application, flags and counter. For WebAuthn, it includes the challenge, relying party, origin, type and flags.
 9. **Returned evidence.** Does each adapter record only what its signature check established? SSH-SK records user presence as verified, and user verification as claimed only when flag `0x04` is set. WebAuthn records both as verified (`checked` in the source). Does the SHA-256 binding digest tie this evidence to the exact envelope and assertion?
 
@@ -149,7 +149,7 @@ One `sha256sum` call checks the 42 files below, and each has its own `expect` li
 ```sh packet:reviewed-files tools:sha256sum,awk
 set -o pipefail
 sha256sum --check --strict 2>&1 <<'DIGESTS' | awk '/: OK$/ { print; next } { late[++n] = $0 } END { for (i = 1; i <= n; i++) print late[i] }'
-dc7f0eb44aadbc98cdb1ee5dcb906aeabdc8702894138357553386a5b5465036  crates/handfest-anchors/src/p256.rs
+37a38bf7a3ed0aaa9e8b1a8caeaf505f59b7b4de62f852ebc423f393e586a2cd  crates/handfest-anchors/src/p256.rs
 7efe4792dabb7cc4c410f5816400f9bcac75a73baa27152ebca62ca7af3daca7  crates/handfest-anchors/src/p256_tests.rs
 7ef3ef54b585d1e679ef9449b632192a1ba8f90524ae4636a58450294a6426d2  crates/handfest-anchors/src/ssh_sk_p256.rs
 67f5e01cdcbc4c0ea035a4d552f406adce42dda0dda14c2121389a3eafccdd71  crates/handfest-anchors/src/ssh_sk_p256_tests.rs
@@ -184,7 +184,7 @@ c60de693930e386c3a5472d08081623ef8504decc54b38ac01ec6b2a2575c986  crates/handfes
 3a45c545483a5c7f13b233664b4055ddcf23d7eb0ea3d3394d8a3905dd6e643f  crates/handfest-anchors/tests/fixtures/p256/.gitattributes
 86b60a3edc9a497e2fcb75440423828099c76466cf327aac9c2652ee18ba52e6  crates/handfest-mcp/tests/p256_revocation_conformance.rs
 5130f97cdd447d50ea5a5a6ba773abb6336621c4e0f6e16317e52771ad61cbec  crates/handfest-mcp/tests/fixtures/hf105-ssh-sk-p256-revocation.json
-32c1689ef40ef4b1a2e706632c91f587859b8c491b5ae232df4fa8f24af67c50  Cargo.toml
+0dc27cc96804a875a80922c8496c5ea0dc3e21fd39e9642e0706e8b2b0b0a716  Cargo.toml
 b83e2b04efa57bb960e5fbf544d2ffc4117420d44ed63d6184c43c1679ab97ed  Cargo.lock
 99b120f9f83d21c0cf550b72252676a366b866ce0ca5ee6309aed7d5dd0886a7  crates/handfest-anchors/Cargo.toml
 70c48d13e8fbc57265b4282dc52c3e74bf36424a92cda619202a836e5017c976  crates/handfest-core/Cargo.toml
