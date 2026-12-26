@@ -4,6 +4,7 @@
 //! whether the database can be read. The rollback journal and the lock evidence decide whether a
 //! journal belongs to a live writer or was left by an interrupted one.
 
+#[cfg(target_os = "linux")]
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -37,6 +38,7 @@ pub(crate) struct ReadGate {
     file: Option<(u64, u64)>,
     source: LockSource,
     /// The path once named another file, so the kernel is not asked about it any more.
+    #[cfg(target_os = "linux")]
     path_replaced: Cell<bool>,
 }
 
@@ -307,6 +309,7 @@ impl ReadGate {
             journal: append_suffix(ledger, "-journal"),
             file,
             source,
+            #[cfg(target_os = "linux")]
             path_replaced: Cell::new(false),
         }
     }
