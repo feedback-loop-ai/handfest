@@ -46,6 +46,7 @@
 
             dontUnpack = true;
             dontBuild = true;
+            dontStrip = true;
 
             # fetchurl verifies the exact attested tarball SHA-256 prior to unpacking.
             # On NixOS Linux, autoPatchelfHook then patches only the ELF dynamic linker
