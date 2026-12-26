@@ -151,6 +151,18 @@ About `repro-packages`: the real `build` job builds the packages, but it does no
 | Install from each channel on a real machine of each platform, and record both kinds of evidence | after publication |
 | Decide on an independent review of the P-256 verifier | after v0.1 |
 
+## Checks for v0.1.1
+
+Performed on 26 December 2026 at `b945fb7f3fc4db8a1b993caed312f60302d00463` on one Linux x86-64 machine. After it only documents changed.
+
+| Check | Result |
+| --- | --- |
+| Complete release matrix | 37 of 39 items passed at once. `hooks-mounts` was not run, because this machine refuses real mounts |
+| `repro-packages` | Failed first: the RPM tool had no database directory and wrote that into its output, as in the [first rehearsal](release-rehearsal.md). It passed with one, at the same commit |
+| Terminal prompt | An agent ran the steps below in tmux, and every expected result came |
+
+The duties under [Done by a person](#done-by-a-person) that come before the tag have to be repeated for each release.
+
 ## Trying the terminal prompt
 
 **State: performed for `v0.1.0` on 26 December 2026, by an agent and not by a person.** At the request of the operator, the agent ran the steps below in two tmux panes at `6217ff6b31a104f92788c91844d51e7c56ecb4d4`, and every expected result came. The trial uses synthetic keys only.

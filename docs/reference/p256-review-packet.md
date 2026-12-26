@@ -102,7 +102,7 @@ The public functions `authenticate_mandate_evidence` and `authenticate_revocatio
 | Toolchain | Rust 1.98.0, pinned in [rust-toolchain.toml](../../rust-toolchain.toml). The workspace declares Rust 1.89 as its minimum | `checked` |
 | Features | None selected. `handfest-anchors` declares none | `checked` in its [manifest](../../crates/handfest-anchors/Cargo.toml) |
 | Platform | Linux on x86_64 is the only platform with internal test results | `internal` |
-| Release build | `cargo test --release --offline --locked -p handfest-anchors` passed on that platform at the content revision, 226 tests, on 26 December 2026 | `internal` |
+| Release build | `cargo test --release --offline --locked -p handfest-anchors` passed on that platform at the content revision, 228 tests, on 26 December 2026 | `internal` |
 | Other platforms | No result | `unverified U3` |
 | Tools | `git`, `bash`, GNU coreutils, `awk`, `grep`, Python 3, Cargo and a C compiler and linker for the SQLite source that one check builds. The network blocks also need `curl` and `cmp` | `internal` |
 | Dependencies | Registry packages at the versions and checksums in [Cargo.lock](../../Cargo.lock) | `checked` |
