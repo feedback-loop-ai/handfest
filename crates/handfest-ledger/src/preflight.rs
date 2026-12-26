@@ -398,6 +398,62 @@ pub(crate) fn probe_rollback_journal(
     probe_rollback_journal_once(active_handles(), journal_path, caller)
 }
 
+/// Asks the kernel whether another process holds a writer's lock on `ledger`, which must still name
+/// `file`. `None` where it cannot be asked.
+///
+/// The question needs a descriptor of the ledger, and closing one would drop the locks that SQLite
+/// holds in this process. So the registry keeps it, one for each ledger, and gives it to the next
+/// question. It is outside the cap, which must not fail a read on an open handle.
+///
+/// A path that names another file is not opened: the registry would keep that descriptor for the
+/// other file, where the next question about `file` does not find it. A replacement between the check
+/// and the open can still leave one. The caller must not ask again after [`PathReplaced`], so that it
+/// is at most one for each handle.
+#[cfg(target_os = "linux")]
+pub(crate) fn other_process_writes(
+    ledger: &Path,
+    file: (u64, u64),
+) -> Result<Option<bool>, PathReplaced> {
+    other_process_writes_in(active_handles(), ledger, file, open_no_follow_read_only)
+}
+
+/// The path of a ledger names another file than the one that a handle opened.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PathReplaced;
+
+#[cfg(target_os = "linux")]
+fn other_process_writes_in(
+    registry: &Mutex<ActiveHandleRegistry>,
+    ledger: &Path,
+    file: (u64, u64),
+    open: impl FnOnce(&Path) -> io::Result<File>,
+) -> Result<Option<bool>, PathReplaced> {
+    let asked = with_raw_file(
+        registry,
+        Some(file),
+        ReadCaller::Reader,
+        || {
+            let named = fs::symlink_metadata(ledger).map_err(|_| Ok(Ok(None)))?;
+            if regular_file_inode(&named) != Some(file) {
+                return Err(Ok(Err(PathReplaced)));
+            }
+            open(ledger).map_err(|_| Ok(Ok(None)))
+        },
+        |open| {
+            open.metadata()
+                .map_err(|err| LedgerError::Storage(err.to_string()))
+        },
+        |open, meta| {
+            if regular_file_inode(meta) != Some(file) {
+                return Ok(Err(PathReplaced));
+            }
+            Ok(Ok(crate::writer_lock::other_process_writes(open)))
+        },
+    );
+    asked.unwrap_or(Ok(None))
+}
+
 fn reject_symlink_without_o_nofollow(
     has_o_nofollow: bool,
     is_symlink: bool,
