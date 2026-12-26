@@ -1,9 +1,11 @@
 //! Zero-dependency, pure-Rust NIST P-256 (`secp256r1`) ECDSA signature verifier.
 //!
-//! Implements constant-time 256-bit Montgomery arithmetic over the P-256 base field `F_p`
-//! and scalar field `F_n` using `[u64; 4]` little-endian limbs (`#![forbid(unsafe_code)]`),
-//! strict uncompressed SEC1 public-key validation, and ECDSA verification over 32-byte
-//! SHA-256 digests.
+//! Implements 256-bit Montgomery arithmetic over the P-256 base field `F_p` and scalar field
+//! `F_n` using `[u64; 4]` little-endian limbs (`#![forbid(unsafe_code)]`), strict uncompressed
+//! SEC1 public-key validation, and ECDSA verification over 32-byte SHA-256 digests.
+//!
+//! Verification operates on public inputs only (`mul_add` branches on public scalar bits); this
+//! module makes no constant-time guarantee.
 
 use std::fmt;
 
@@ -378,7 +380,7 @@ const fn u256_bit(v: U256, bit_index: usize) -> u8 {
 }
 
 // ============================================================================
-// Constant-time Montgomery arithmetic shared by `F_p` and `F_n`
+// Montgomery arithmetic shared by `F_p` and `F_n`
 // ============================================================================
 
 impl Modulus {

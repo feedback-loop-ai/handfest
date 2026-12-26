@@ -81,7 +81,7 @@ No independent party has answered these. A reviewer may add others.
 4. **Key and scalar validation.** Does `from_sec1_uncompressed` refuse every encoding except a 65-byte point on the curve? Are `r` and `s` outside `1..n` always refused?
 5. **Encoding strictness.** Do the SSH mpint and DER parsers accept exactly one encoding of each scalar and refuse trailing bytes, wrong lengths and negative values?
 6. **Two S forms.** SSH-SK accepts low-S and high-S signatures, so a signature can be re-encoded without the key. WebAuthn refuses high-S. Is either rule a risk for how Handfest stores and compares signed mandates?
-7. **Constant-time comment.** The module comment in `p256.rs` says "constant-time", yet `mul_add` branches on scalar bits (`checked` in the source). The inputs are public in verification. Is the comment misleading, and does anything secret reach this code?
+7. **Constant-time scope.** `p256.rs` notes that verification operates on public inputs only and `mul_add` branches on public scalar bits (`checked` in the source). Does anything secret reach this code?
 8. **Signed transcript.** Does each adapter bind the domain, the mandate or revocation text and all envelope metadata into the bytes it verifies? The mandate text may hold a `PROFILE` line with an ID and a digest, which the adapters treat like any other line. For SSH-SK, that includes the namespace, application, flags and counter. For WebAuthn, it includes the challenge, relying party, origin, type and flags.
 9. **Returned evidence.** Does each adapter record only what its signature check established? SSH-SK records user presence as verified, and user verification as claimed only when flag `0x04` is set. WebAuthn records both as verified (`checked` in the source). Does the SHA-256 binding digest tie this evidence to the exact envelope and assertion?
 
@@ -149,7 +149,7 @@ One `sha256sum` call checks the 42 files below, and each has its own `expect` li
 ```sh packet:reviewed-files tools:sha256sum,awk
 set -o pipefail
 sha256sum --check --strict 2>&1 <<'DIGESTS' | awk '/: OK$/ { print; next } { late[++n] = $0 } END { for (i = 1; i <= n; i++) print late[i] }'
-dc7f0eb44aadbc98cdb1ee5dcb906aeabdc8702894138357553386a5b5465036  crates/handfest-anchors/src/p256.rs
+37a38bf7a3ed0aaa9e8b1a8caeaf505f59b7b4de62f852ebc423f393e586a2cd  crates/handfest-anchors/src/p256.rs
 7efe4792dabb7cc4c410f5816400f9bcac75a73baa27152ebca62ca7af3daca7  crates/handfest-anchors/src/p256_tests.rs
 7ef3ef54b585d1e679ef9449b632192a1ba8f90524ae4636a58450294a6426d2  crates/handfest-anchors/src/ssh_sk_p256.rs
 67f5e01cdcbc4c0ea035a4d552f406adce42dda0dda14c2121389a3eafccdd71  crates/handfest-anchors/src/ssh_sk_p256_tests.rs
