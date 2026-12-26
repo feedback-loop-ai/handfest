@@ -153,7 +153,7 @@ About `repro-packages`: the real `build` job builds the packages, but it does no
 
 ## Trying the terminal prompt
 
-**State: not performed.** A person has to do this once in a real terminal. It uses synthetic keys only.
+**State: performed for `v0.1.0` on 26 December 2026, by an agent and not by a person.** At the request of the operator, the agent ran the steps below in two tmux panes at `6217ff6b31a104f92788c91844d51e7c56ecb4d4`, and every expected result came. The trial uses synthetic keys only.
 
 1. Build the programs in the checkout and open two terminals in it. In the first one run:
 

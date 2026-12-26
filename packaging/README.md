@@ -58,7 +58,7 @@ The definitions below are checked in, and the offline packaging suite checks the
 
 A tag, a rendered manifest or a passing local installer test alone leaves a channel unverified. The [release checklist](../docs/reference/release-checklist.md) says what each step shows and what a person still has to do.
 
-> **Accuracy note:** All channel manifests currently carry zeroed placeholder digests (`0000...0000`) until the first `v*` release tag is pushed and `packaging/bump-from-sums.sh` populates real `SHA256SUMS` digests.
+> **Accuracy note:** The Homebrew, AUR and Nix definitions carry the digests of the published `SHA256SUMS` of [v0.1.0](https://github.com/feedback-loop-ai/handfest/releases/tag/v0.1.0), written by `packaging/bump-from-sums.sh`. The tap and the AUR package are not published yet. On 26 December 2026 all eight archives and packages matched `SHA256SUMS` and their attestations, and the five programs of the Linux x86-64 archive started. No channel was installed from yet.
 
 ---
 
