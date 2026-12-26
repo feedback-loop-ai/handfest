@@ -8,25 +8,25 @@ class Handfest < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/feedback-loop-ai/handfest/releases/download/v0.1.1/handfest-macos-arm64.tar.gz"
-      sha256 "6201a298d0b491ac74ed78f5057c802d0d505b9feb52991853c6afebca525da9"
+      url "https://github.com/feedback-loop-ai/handfest/releases/download/v0.1.2/handfest-macos-arm64.tar.gz"
+      sha256 "92fe41cd98aaae69129376f937d4b0c4db5f0bb88be216dffe811c0ddde68db4"
     end
 
     on_intel do
-      url "https://github.com/feedback-loop-ai/handfest/releases/download/v0.1.1/handfest-macos-x86_64.tar.gz"
-      sha256 "5f8e8c3d639ed92bf2890b2e5a4ec27932001811487140c1fdd8760a897a84a7"
+      url "https://github.com/feedback-loop-ai/handfest/releases/download/v0.1.2/handfest-macos-x86_64.tar.gz"
+      sha256 "256e6f201982d69171a16acb4d29d8e447f8195756257316bb3c29b7fbb54079"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/feedback-loop-ai/handfest/releases/download/v0.1.1/handfest-linux-aarch64.tar.gz"
-      sha256 "0bac388d604bb63f8c9f2f335000140894a946a7e359cca2d47d355586481930"
+      url "https://github.com/feedback-loop-ai/handfest/releases/download/v0.1.2/handfest-linux-aarch64.tar.gz"
+      sha256 "2affe325676b15cbf40fa3ccbfef13092ade3e2a4c9e8644e356c805a6286cb8"
     end
 
     on_intel do
-      url "https://github.com/feedback-loop-ai/handfest/releases/download/v0.1.1/handfest-linux-x86_64.tar.gz"
-      sha256 "de2b0ccf333f0c74f4106f613f3dc809350c4a7d56769771e49dae4c8aef04fd"
+      url "https://github.com/feedback-loop-ai/handfest/releases/download/v0.1.2/handfest-linux-x86_64.tar.gz"
+      sha256 "e0a13a304dd3bd2ac199d9041b6b86ee35247b51282adaf08ca7ebe208bb2bb3"
     end
   end
 
