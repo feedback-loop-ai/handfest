@@ -4,6 +4,8 @@
 //! whether the database can be read. The rollback journal and the lock evidence decide whether a
 //! journal belongs to a live writer or was left by an interrupted one.
 
+#[cfg(target_os = "linux")]
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -25,6 +27,9 @@ const POLL_INTERVAL: Duration = Duration::from_micros(50);
 /// Shortest time between the starts of two lookups of one call. A lookup can stall under load, so the
 /// passes in between ask SQLite only.
 const LOOKUP_SPACING: Duration = Duration::from_millis(1);
+/// Longest time that must pass between two reads of the lock table about one journal. Each read holds
+/// up every file lock of the host. Well below [`RECOVERY_GRACE`], so that a grace still has many.
+const MAX_TABLE_SPACING: Duration = Duration::from_millis(32);
 
 /// Admits the reads of one read-only handle.
 pub(crate) struct ReadGate {
@@ -32,6 +37,9 @@ pub(crate) struct ReadGate {
     journal: PathBuf,
     file: Option<(u64, u64)>,
     source: LockSource,
+    /// The path once named another file, so the kernel is not asked about it any more.
+    #[cfg(target_os = "linux")]
+    path_replaced: Cell<bool>,
 }
 
 /// How a call reads the time and pauses between two passes. Only tests replace the system's.
@@ -44,6 +52,120 @@ const SYSTEM_TIMING: Timing<'static> = Timing {
     now: &Instant::now,
     pause: &std::thread::sleep,
 };
+
+/// The questions of a lookup. The first two name a writer, or answer `None` where they cannot be
+/// asked. Only the last one can prove that no writer exists.
+trait Evidence {
+    /// Whether another process holds a writer's lock on the ledger.
+    fn other_process_writes(&mut self) -> Option<bool>;
+    /// Whether this process holds one. `shared_held` says whether the caller holds SHARED.
+    fn own_process_writes(&mut self, shared_held: bool) -> Option<bool>;
+    /// Reads the lock table.
+    fn table(&mut self, shared_held: bool) -> Result<WriterLock, LedgerError>;
+}
+
+impl Evidence for &ReadGate {
+    #[cfg(target_os = "linux")]
+    fn other_process_writes(&mut self) -> Option<bool> {
+        self.source.own_descriptors.as_ref()?;
+        if self.path_replaced.get() {
+            return None;
+        }
+        crate::preflight::other_process_writes(&self.ledger, self.file?).unwrap_or_else(|_| {
+            self.path_replaced.set(true);
+            None
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn own_process_writes(&mut self, shared_held: bool) -> Option<bool> {
+        self.source.own_writer(self.file?, shared_held)
+    }
+
+    /// No table is read on these targets, so nothing is saved by asking.
+    #[cfg(not(target_os = "linux"))]
+    fn other_process_writes(&mut self) -> Option<bool> {
+        None
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn own_process_writes(&mut self, _shared_held: bool) -> Option<bool> {
+        None
+    }
+
+    fn table(&mut self, shared_held: bool) -> Result<WriterLock, LedgerError> {
+        self.source.writer_of(self.file, shared_held)
+    }
+}
+
+/// When the lookups of one call were made, and how long the lock table is left alone.
+struct Lookups {
+    last: Option<Instant>,
+    /// The last read of the table: the journal it was about, and when.
+    table: Option<(JournalStamp, Instant)>,
+    table_spacing: Duration,
+}
+
+impl Lookups {
+    const NONE: Self = Self {
+        last: None,
+        table: None,
+        table_spacing: LOOKUP_SPACING,
+    };
+
+    /// Looks for the writer of this journal. `None` if it is too early, or if no other process writes
+    /// and it is too early to read the table again.
+    ///
+    /// The time between two reads of the table doubles while the journal stays the same. That is safe
+    /// only because the direct questions miss no writer: where one of them has no answer, the table is
+    /// read at every lookup. So it is after a read that missed the caller's own lock, because an open
+    /// reader is admitted when all of them do. `grace_over` says that this journal has looked abandoned
+    /// for the whole grace: only a read of the table can confirm it, so that read is not put off.
+    ///
+    /// This process is asked last, because the answer costs time for each of its descriptors. It is
+    /// needed only where the table names no writer and may then be left alone.
+    fn ask(
+        &mut self,
+        evidence: &mut impl Evidence,
+        stamp: JournalStamp,
+        shared_held: bool,
+        now: Instant,
+        grace_over: bool,
+    ) -> Result<Option<WriterLock>, LedgerError> {
+        let since = |earlier| now.duration_since(earlier);
+        if self.last.is_some_and(|last| since(last) < LOOKUP_SPACING) {
+            return Ok(None);
+        }
+        self.last = Some(now);
+        let others = evidence.other_process_writes();
+        if others == Some(true) {
+            // If this writer dies, its journal is asked about at once.
+            self.table = None;
+            return Ok(Some(WriterLock::Held));
+        }
+        let same_journal = self.table.filter(|(asked, _)| *asked == stamp);
+        let too_early = same_journal.is_some_and(|(_, at)| since(at) < self.table_spacing);
+        if others.is_some() && too_early && !grace_over {
+            return Ok(None);
+        }
+        let mut answer = evidence.table(shared_held)?;
+        let mut may_wait = others.is_some() && answer != WriterLock::OwnLockMissed;
+        if may_wait && answer != WriterLock::Held {
+            match evidence.own_process_writes(shared_held) {
+                Some(true) => answer = WriterLock::Held,
+                Some(false) => {}
+                None => may_wait = false,
+            }
+        }
+        self.table_spacing = if may_wait && same_journal.is_some() {
+            (self.table_spacing * 2).min(MAX_TABLE_SPACING)
+        } else {
+            LOOKUP_SPACING
+        };
+        self.table = Some((stamp, now));
+        Ok(Some(answer))
+    }
+}
 
 /// SQLite's answer to a request for the SHARED lock that does not wait.
 enum SharedLock<T> {
@@ -58,7 +180,7 @@ enum Pass<T> {
     CleanBusy,
     CleanRollback,
     HotBusy,
-    /// The journal is hot, and the call's last lookup is too recent for another. `granted` says
+    /// The journal is hot, and it is too early for a lookup that could say more. `granted` says
     /// whether SQLite granted SHARED, here and in [`Pass::Unheld`].
     Unasked {
         stamp: JournalStamp,
@@ -187,6 +309,8 @@ impl ReadGate {
             journal: append_suffix(ledger, "-journal"),
             file,
             source,
+            #[cfg(target_os = "linux")]
+            path_replaced: Cell::new(false),
         }
     }
 
@@ -198,11 +322,7 @@ impl ReadGate {
         conn: &'c Connection,
         caller: ReadCaller,
     ) -> Result<Transaction<'c>, LedgerError> {
-        let begin = |timing: &Timing<'_>| {
-            self.begin_with(conn, caller, timing, |shared_held| {
-                self.source.writer_of(self.file, shared_held)
-            })
-        };
+        let begin = |timing: &Timing<'_>| self.begin_asking(conn, caller, timing, &mut &*self);
         #[cfg(test)]
         if let Some(watch) = watched::current() {
             watch.entered(caller);
@@ -214,18 +334,18 @@ impl ReadGate {
         begin(&SYSTEM_TIMING)
     }
 
-    fn begin_with<'c>(
+    fn begin_asking<'c>(
         &self,
         conn: &'c Connection,
         caller: ReadCaller,
         timing: &Timing<'_>,
-        mut lookup: impl FnMut(bool) -> Result<WriterLock, LedgerError>,
+        evidence: &mut impl Evidence,
     ) -> Result<Transaction<'c>, LedgerError> {
         let deadline = (timing.now)() + WRITER_WAIT;
         let mut progress = Progress::START;
-        let mut last_lookup = None;
+        let mut lookups = Lookups::NONE;
         loop {
-            let pass = self.observe(conn, caller, timing, &mut last_lookup, &mut lookup)?;
+            let pass = self.observe(conn, caller, timing, &progress, &mut lookups, evidence)?;
             match decide(pass, caller, progress, (timing.now)(), deadline) {
                 Decision::Accept(tx) => return Ok(tx),
                 Decision::Refuse(refusal) => return Err(self.refusal_error(refusal)),
@@ -240,8 +360,9 @@ impl ReadGate {
         conn: &'c Connection,
         caller: ReadCaller,
         timing: &Timing<'_>,
-        last_lookup: &mut Option<Instant>,
-        lookup: &mut impl FnMut(bool) -> Result<WriterLock, LedgerError>,
+        progress: &Progress,
+        lookups: &mut Lookups,
+        evidence: &mut impl Evidence,
     ) -> Result<Pass<Transaction<'c>>, LedgerError> {
         let probe = probe_rollback_journal(&self.journal, caller)?;
         let (before, tx) = match (probe, self.try_shared(conn, caller)?) {
@@ -254,14 +375,15 @@ impl ReadGate {
         };
         let granted = tx.is_some();
         let now = (timing.now)();
-        if last_lookup.is_some_and(|last| now.duration_since(last) < LOOKUP_SPACING) {
+        let grace_over = progress
+            .record_of(before)
+            .is_some_and(|known| now.duration_since(known.since) >= RECOVERY_GRACE);
+        let Some(answer) = lookups.ask(evidence, before, granted, now, grace_over)? else {
             return Ok(Pass::Unasked {
                 stamp: before,
                 granted,
             });
-        }
-        *last_lookup = Some(now);
-        let answer = lookup(granted)?;
+        };
         Ok(match (answer, tx) {
             (WriterLock::Held, Some(tx)) => Pass::ListedShared(tx),
             (WriterLock::Held, None) => Pass::ListedRollback,

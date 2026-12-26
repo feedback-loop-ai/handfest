@@ -29,8 +29,16 @@ use std::sync::{
 };
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
+#[cfg(unix)]
+use rusqlite::Connection;
+
 use super::{FileIdentity, ReadCaller};
 use crate::LedgerError;
+
+#[path = "retired.rs"]
+mod retired;
+
+pub(crate) use retired::UncheckedConnection;
 
 #[cfg(unix)]
 pub(super) const MAX_DEFERRED_FDS: usize = 64;
@@ -46,7 +54,8 @@ pub(super) struct ActiveHandleRegistry {
     /// Retained descriptors per inode, counted by the cap.
     #[cfg(unix)]
     pub(super) deferred_fds: HashMap<InodeKey, usize>,
-    /// Retained descriptors of journals probed by an open reader, not counted by the cap.
+    /// Retained descriptors of journals probed by an open reader, and of ledgers that a reader asked
+    /// the kernel about. Not counted by the cap.
     #[cfg(unix)]
     pub(super) reader_journal_fds: HashMap<InodeKey, usize>,
     /// Places under the cap taken by raw opens that have not decided yet.
@@ -54,6 +63,9 @@ pub(super) struct ActiveHandleRegistry {
     reserved: usize,
     #[cfg(unix)]
     slots: HashMap<InodeKey, Arc<Slot>>,
+    /// Connections of dropped handles of files that still have a handle. See [`retired`].
+    #[cfg(unix)]
+    retired: HashMap<InodeKey, Vec<Connection>>,
 }
 
 /// The mutex of one inode. It owns the retained descriptors of that inode.
@@ -616,7 +628,8 @@ impl Drop for PendingWriterGuard {
 /// retained is retained also past `MAX_DEFERRED_FDS`; that access then fails, and uncached raw opens
 /// that the cap applies to are refused before they open. With no writer, uncounted probes close
 /// immediately, so a long-lived reader never exhausts the cap. Journals probed by an already open
-/// reader follow the same rule in a second set, which the cap does not count.
+/// reader, and a ledger whose writer a reader asks the kernel about, follow the same rule in a second
+/// set, which the cap does not count.
 ///
 /// Both sets are closed only when BOTH `active_writers == 0` and `counts.is_empty()`. Until then an
 /// inode is released only before a journal probe, and only once its file has no links left and no
@@ -686,17 +699,10 @@ impl ActiveHandleGuard {
 
 impl Drop for ActiveHandleGuard {
     fn drop(&mut self) {
-        {
+        self.end_count();
+        if self.is_writer {
             let mut state = lock_registry(self.registry);
-            if let Some(count) = state.counts.get_mut(&self.id) {
-                *count -= 1;
-                if *count == 0 {
-                    state.counts.remove(&self.id);
-                }
-            }
-            if self.is_writer {
-                state.active_writers = state.active_writers.saturating_sub(1);
-            }
+            state.active_writers = state.active_writers.saturating_sub(1);
         }
         #[cfg(unix)]
         drain(self.registry, drop);

@@ -8,6 +8,7 @@ mod anchored;
 mod audit;
 mod checkpoint_store;
 mod codec;
+mod connection;
 mod history;
 mod list;
 #[cfg(all(test, unix))]

@@ -75,6 +75,7 @@ The device is compared as major and minor numbers decoded from `st_dev`. An unpa
 | recovery grace | 500 ms |
 | poll | 50 µs, the one pause after every retry |
 | lookup spacing | a hot pass with a granted or rollback-required answer asks only if there is no last lookup or it began at least 1 ms ago |
+| table spacing | since the [later change](plan.md#later-change-the-table-is-read-more-rarely): a lookup reads the table only if it is due, first after 1 ms and then after twice as long each time, up to 32 ms. It is due at once when the recovery record is 500 ms old, or when another process was found writing at the last lookup that had an answer |
 
 `shown` transitions. No other transition exists, so it never moves back.
 
@@ -93,7 +94,7 @@ The device is compared as major and minor numbers decoded from `st_dev`. An unpa
 | Clean | taken | not asked | none | accept |
 | Clean | busy or rollback | not asked | none | wait |
 | Hot | busy | not asked | none | wait |
-| Hot | taken or rollback | not due | none | unasked, granted if taken |
+| Hot | taken or rollback | not due, or no other process writes and the table is not due | none | unasked, granted if taken |
 | Hot | taken | `Held` | none | accept |
 | Hot | rollback | `Held` | none | listed, wait |
 | Hot | taken | `Unprovable`, `OwnLockMissed` or `NoReadLock` | none | unproven |
