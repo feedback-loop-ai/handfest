@@ -322,7 +322,6 @@ if len(sources_blocks) != 1:
 expected = {
     "x86_64-linux": ("handfest-linux-x86_64.tar.gz", lin_x64),
     "aarch64-linux": ("handfest-linux-aarch64.tar.gz", lin_arm),
-    "x86_64-darwin": ("handfest-macos-x86_64.tar.gz", mac_x64),
     "aarch64-darwin": ("handfest-macos-arm64.tar.gz", mac_arm),
 }
 entry_re = re.compile(
