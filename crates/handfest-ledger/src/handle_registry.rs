@@ -29,8 +29,16 @@ use std::sync::{
 };
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
+#[cfg(unix)]
+use rusqlite::Connection;
+
 use super::{FileIdentity, ReadCaller};
 use crate::LedgerError;
+
+#[path = "retired.rs"]
+mod retired;
+
+pub(crate) use retired::UncheckedConnection;
 
 #[cfg(unix)]
 pub(super) const MAX_DEFERRED_FDS: usize = 64;
@@ -55,6 +63,9 @@ pub(super) struct ActiveHandleRegistry {
     reserved: usize,
     #[cfg(unix)]
     slots: HashMap<InodeKey, Arc<Slot>>,
+    /// Connections of dropped handles of files that still have a handle. See [`retired`].
+    #[cfg(unix)]
+    retired: HashMap<InodeKey, Vec<Connection>>,
 }
 
 /// The mutex of one inode. It owns the retained descriptors of that inode.
@@ -688,17 +699,10 @@ impl ActiveHandleGuard {
 
 impl Drop for ActiveHandleGuard {
     fn drop(&mut self) {
-        {
+        self.end_count();
+        if self.is_writer {
             let mut state = lock_registry(self.registry);
-            if let Some(count) = state.counts.get_mut(&self.id) {
-                *count -= 1;
-                if *count == 0 {
-                    state.counts.remove(&self.id);
-                }
-            }
-            if self.is_writer {
-                state.active_writers = state.active_writers.saturating_sub(1);
-            }
+            state.active_writers = state.active_writers.saturating_sub(1);
         }
         #[cfg(unix)]
         drain(self.registry, drop);
