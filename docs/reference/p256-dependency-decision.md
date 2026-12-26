@@ -565,6 +565,7 @@ After v0.1.0 the owner approved the deferred update. It was read on 26 December 
 | Anchors `lib.rs` | Key generation reads 32 bytes from the operating system through `getrandom` and builds the key from them, as the library did before. It still stops the program if the system gives none |
 | Ed25519 behaviour | In 864,000 comparisons `verify_strict` of 2.2.0 and 3.0.0 gave one answer: valid, altered and random signatures, `S` raised by the group order, malformed keys, and points of small order or in a non-canonical form. Keys, signatures, SHA-256 and SHA-512 were equal in 96,000 cases. This ran on one x86_64 machine |
 | Tests | The release tests of the anchors crate passed, 226 tests. Rust 1.89, the declared minimum, still builds the workspace |
+| Afterwards | Raising the version to 0.1.1 changed `Cargo.toml` and `Cargo.lock`. The packet was reissued to `a04b74df`, and three tests of the random draws were added to the anchors and approver crates, outside the reviewed files |
 | Unverified U11 | Answered for this workspace: the update alone adds no duplicate. Whether `p256` 0.14.0 then adds none was not tried |
 | Effect on this comparison | The seven duplicates named against `p256` 0.14.0 came from the older versions, so that point has to be measured again before the choice is reopened. The choice itself is unchanged |
 

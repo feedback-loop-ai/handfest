@@ -18,7 +18,7 @@ The [decision record](p256-dependency-decision.md) explains why the review is wa
 
 ## Content under review
 
-* The reviewed files are those of `26909467aeefa215404da395070aa06e294e9b36`, the content revision (`checked` against its Git objects). It adds the stories merged since the earlier basis `a5fadd82627fe6b41a3dfe00aec59f7898008591`, among them the trust policy, limits over time and the authentication of stored revocations. The decision record lists what changed [for v0.1](p256-dependency-decision.md#hf-111-recheck) and [with the Ed25519 update after it](p256-dependency-decision.md#ed25519-update-recheck). The digests in [reviewed-files](#1-reviewed-files) identify them.
+* The reviewed files are those of `a04b74dfae30d3905b316e2578f76d32a4bfd4ce`, the content revision (`checked` against its Git objects). It adds the stories merged since the earlier basis `a5fadd82627fe6b41a3dfe00aec59f7898008591`, among them the trust policy, limits over time and the authentication of stored revocations. The decision record lists what changed [for v0.1](p256-dependency-decision.md#hf-111-recheck) and [with the Ed25519 update after it](p256-dependency-decision.md#ed25519-update-recheck). The digests in [reviewed-files](#1-reviewed-files) identify them.
 * The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file. These steps were followed against a local clone only (`unverified U5`).
 
 ```text
@@ -184,8 +184,8 @@ c60de693930e386c3a5472d08081623ef8504decc54b38ac01ec6b2a2575c986  crates/handfes
 3a45c545483a5c7f13b233664b4055ddcf23d7eb0ea3d3394d8a3905dd6e643f  crates/handfest-anchors/tests/fixtures/p256/.gitattributes
 86b60a3edc9a497e2fcb75440423828099c76466cf327aac9c2652ee18ba52e6  crates/handfest-mcp/tests/p256_revocation_conformance.rs
 5130f97cdd447d50ea5a5a6ba773abb6336621c4e0f6e16317e52771ad61cbec  crates/handfest-mcp/tests/fixtures/hf105-ssh-sk-p256-revocation.json
-141f89281a32d669c49f6e3777c5e527005512bc162af990ce55998884ed9bdc  Cargo.toml
-b706cc51671ea3717717c9992e46109f5a7bb6f429bf338bb97ff9b66497ea22  Cargo.lock
+32c1689ef40ef4b1a2e706632c91f587859b8c491b5ae232df4fa8f24af67c50  Cargo.toml
+b83e2b04efa57bb960e5fbf544d2ffc4117420d44ed63d6184c43c1679ab97ed  Cargo.lock
 99b120f9f83d21c0cf550b72252676a366b866ce0ca5ee6309aed7d5dd0886a7  crates/handfest-anchors/Cargo.toml
 70c48d13e8fbc57265b4282dc52c3e74bf36424a92cda619202a836e5017c976  crates/handfest-core/Cargo.toml
 cb1b1fcced361c44e20f5c1f058e9fbaf4a14cedeabba002da92dcfe02408ab0  crates/handfest-mcp/Cargo.toml
