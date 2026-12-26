@@ -340,6 +340,27 @@ for ver_spec in \
   done
 done
 
+# 8j-2. An old or unknown C library is refused on Linux before anything is written.
+if [[ "$RAW_OS" == "Linux" ]]; then
+  GLIBC_MOCK_DIR="$INST_DIR/glibc-mock"
+  mkdir -p "$GLIBC_MOCK_DIR"
+  for libc_line in "glibc 2.38" "glibc 1.99" "" "musl 1.2"; do
+    printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$libc_line" > "$GLIBC_MOCK_DIR/getconf"
+    chmod 0755 "$GLIBC_MOCK_DIR/getconf"
+    if GLIBC_OUT="$(PATH="$GLIBC_MOCK_DIR:$CURL_MOCK_DIR:$PATH" "$REPO_ROOT/packaging/install-release.sh" \
+      --version v0.1.0 --bin-dir "$INST_DIR/glibc-bin" --handfest-home "$INST_DIR/glibc-hf" 2>&1)"; then
+      fail "install-release.sh installed on C library '${libc_line}'"
+    fi
+    [[ "$GLIBC_OUT" == *"Handfest needs glibc 2.39 or newer"* ]] \
+      || fail "install-release.sh gave another error on C library '${libc_line}': ${GLIBC_OUT}"
+    [[ ! -e "$INST_DIR/glibc-bin" && ! -e "$INST_DIR/glibc-hf" ]] \
+      || fail "install-release.sh wrote files on C library '${libc_line}'"
+  done
+  printf '#!/bin/sh\nprintf "glibc 2.39\\n"\n' > "$GLIBC_MOCK_DIR/getconf"
+  PATH="$GLIBC_MOCK_DIR:$CURL_MOCK_DIR:$PATH" "$REPO_ROOT/packaging/install-release.sh" \
+    --version v0.1.0 --bin-dir "$INST_DIR/glibc-bin" --handfest-home "$INST_DIR/glibc-hf" >/dev/null
+fi
+
 # 8k. Copy-before-hash verification: stub sha256sum/shasum asserts hashed path is inside 0700 private staging dir
 HASH_MOCK_DIR="$INST_DIR/hash-mock"
 HASH_LOG="$INST_DIR/hash-targets.log"

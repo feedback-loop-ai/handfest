@@ -103,7 +103,7 @@ Each planning phase commits only its assigned files. Use the exact headings and 
 - [ ] T002 [US1] Prove SC-001 after T001 in `tests/example.rs`
 ```
 
-Set `[X]` on completed tasks without editing the remaining text. Record commands and proof in run notes. The plan remains the original decision record. The delivery ledger carries the run evidence. Keep `repos.yaml` in the delivery format. The separate `retrospec` route uses historical Git pins and checked evidence links.
+Set `[X]` on completed tasks without editing the remaining text. Record commands and proof in run notes. The plan remains the original decision record. The delivery ledger carries the run evidence. For a run on a shared store it carries only the repository head and the commits, because the ship step cannot reach that store. Read the checks and review findings of such a run with `brokkr runs inspect --store <store> --run <run>`. Keep `repos.yaml` in the delivery format. The separate `retrospec` route uses historical Git pins and checked evidence links.
 
 ## Queue compatibility
 

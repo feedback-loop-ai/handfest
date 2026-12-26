@@ -65,7 +65,7 @@ import re, sys
 
 hb_path, ver, mac_arm, mac_x64, lin_x64, lin_arm = sys.argv[1:7]
 expected_bins = sys.argv[7:]
-base = "https://github.com/feedback-loop-ai/handfest/releases/download/v#{version}/"
+base = f"https://github.com/feedback-loop-ai/handfest/releases/download/v{ver}/"
 expected = {
     ("on_macos", "on_arm"): (f"{base}handfest-macos-arm64.tar.gz", mac_arm),
     ("on_macos", "on_intel"): (f"{base}handfest-macos-x86_64.tar.gz", mac_x64),
@@ -79,9 +79,9 @@ HOMEPAGE_RE = re.compile(r'homepage "https://[^"\\#`%\s]+"')
 LICENSE_RE = re.compile(
     r'license (?:"[^"\\#`%]+"|any_of: \["[^"\\#`%]+"(?:, "[^"\\#`%]+")*\])'
 )
-VERSION_RE = re.compile(r'version "([^"\\#`%\s]+)"')
-URL_RE = re.compile(r'url "(https://(?:[^"\\#`%\s]|#\{version\})+)"')
+URL_RE = re.compile(r'url "(https://[^"\\#`%\s]+)"')
 SHA_RE = re.compile(r'sha256 "([0-9a-f]{64})"')
+GLIBC_GUARD = 'odie "Handfest needs glibc 2.39 or newer" if OS.linux? && OS::Linux::Glibc.system_version < "2.39"'
 BIN_RE = re.compile(r'bin\.install "([a-z0-9-]+)"')
 TEST_STMT_RE = re.compile(r'assert_match version\.to_s, shell_output\("#{bin}/handfest --version"\)')
 ENCODING_COMMENT_RE = re.compile(r"(?i)\b(en)?coding\s*[:=]")
@@ -90,11 +90,8 @@ def fail(msg: str) -> None:
     sys.stderr.write(f"FAIL: {msg}\n")
     sys.exit(1)
 
-def handle_class_line(lineno: int, s: str, stack: list, versions: list, counts: dict) -> None:
-    m_ver = VERSION_RE.fullmatch(s)
-    if m_ver:
-        versions.append(m_ver.group(1))
-    elif DESC_RE.fullmatch(s):
+def handle_class_line(lineno: int, s: str, stack: list, counts: dict) -> None:
+    if DESC_RE.fullmatch(s):
         counts["desc"] += 1
     elif HOMEPAGE_RE.fullmatch(s):
         counts["homepage"] += 1
@@ -138,6 +135,9 @@ def handle_body_line(lineno: int, s: str, state: dict) -> None:
         state["seen_arch_blocks"].add(key)
         state["stack"].append(arch)
     elif top == "def":
+        if s == GLIBC_GUARD and not state["installed_bins"]:
+            state["counts"]["glibc_guard"] += 1
+            return
         m_bin = BIN_RE.fullmatch(s)
         if not m_bin:
             fail(f"disallowed Ruby statement inside def install at handfest.rb:{lineno}: {s}")
@@ -157,7 +157,7 @@ def handle_scoped_line(lineno: int, s: str, state: dict) -> None:
         state["counts"]["class"] += 1
         stack.append("class")
     elif stack == ["class"]:
-        handle_class_line(lineno, s, stack, state["versions"], state["counts"])
+        handle_class_line(lineno, s, stack, state["counts"])
     elif len(stack) == 2:
         handle_body_line(lineno, s, state)
     elif len(stack) == 3 and stack[2] in ("on_arm", "on_intel"):
@@ -167,9 +167,9 @@ def handle_scoped_line(lineno: int, s: str, state: dict) -> None:
 
 def check_final(state: dict) -> None:
     c = state["counts"]
-    if state["stack"] or state["versions"] != [ver] or state["found"] != expected:
-        fail(f"handfest.rb mismatch stack={state['stack']} versions={state['versions']} found={state['found']} expected={expected}")
-    for key in ("class", "desc", "homepage", "license", "on_macos", "on_linux", "def_install", "test_do"):
+    if state["stack"] or state["found"] != expected:
+        fail(f"handfest.rb mismatch stack={state['stack']} found={state['found']} expected={expected}")
+    for key in ("class", "desc", "homepage", "license", "on_macos", "on_linux", "def_install", "glibc_guard", "test_do"):
         if c[key] != 1:
             fail(f"handfest.rb expected exactly 1 {key}, found {c[key]}")
     bins = state["installed_bins"]
@@ -188,13 +188,12 @@ def handle_end_line(lineno: int, state: dict) -> None:
 
 state = {
     "stack": [],
-    "versions": [],
     "found": {},
     "seen_arch_blocks": set(),
     "installed_bins": [],
     "test_stmts": [],
     "pending_url": None,
-    "counts": {"class": 0, "desc": 0, "homepage": 0, "license": 0, "on_macos": 0, "on_linux": 0, "def_install": 0, "test_do": 0},
+    "counts": {"class": 0, "desc": 0, "homepage": 0, "license": 0, "on_macos": 0, "on_linux": 0, "def_install": 0, "glibc_guard": 0, "test_do": 0},
 }
 raw_text = open(hb_path, "rb").read().decode("utf-8")
 if "\r" in raw_text:
@@ -515,8 +514,8 @@ import sys
 p = sys.argv[1]
 txt = open(p, encoding="utf-8").read()
 txt = txt.replace(
-    '    on_arm do\n      url "https://github.com/feedback-loop-ai/handfest/releases/download/v#{version}/handfest-macos-arm64.tar.gz"',
-    '    on_arm do\n      if false\n        url "https://github.com/feedback-loop-ai/handfest/releases/download/v#{version}/handfest-macos-arm64.tar.gz"',
+    '    on_arm do\n      url "https://github.com/feedback-loop-ai/handfest/releases/download/v1.2.3/handfest-macos-arm64.tar.gz"',
+    '    on_arm do\n      if false\n        url "https://github.com/feedback-loop-ai/handfest/releases/download/v1.2.3/handfest-macos-arm64.tar.gz"',
     1,
 ).replace(
     '      sha256 "111111111111111111111111111111111111111111111111111111111111111a"\n    end',
@@ -536,7 +535,7 @@ p, case = sys.argv[1:3]
 orig = open(p, "rb").read().decode("utf-8")
 DESC = 'desc "Executable Ricardian mandates for humans, organizations, and AI agents"'
 TEST_BLK = '  test do\n    assert_match version.to_s, shell_output("#{bin}/handfest --version")\n  end\n'
-ARM_BLK = '    on_arm do\n      url "https://github.com/feedback-loop-ai/handfest/releases/download/v#{version}/handfest-macos-arm64.tar.gz"\n      sha256 "111111111111111111111111111111111111111111111111111111111111111a"\n    end\n'
+ARM_BLK = '    on_arm do\n      url "https://github.com/feedback-loop-ai/handfest/releases/download/v1.2.3/handfest-macos-arm64.tar.gz"\n      sha256 "111111111111111111111111111111111111111111111111111111111111111a"\n    end\n'
 MUTS = {
     "modifier-install": ('bin.install "handfest"', 'bin.install "handfest" if false'),
     "and-install": ('bin.install "handfest"', 'bin.install "handfest" && true'),
@@ -563,12 +562,12 @@ MUTS = {
     "percent-Q-desc": (DESC, 'desc %Q(ok #{system("id")})'),
     "backtick-desc": (DESC, 'desc `id`'),
     "qmark-brace-desc": (DESC, 'desc "ok" ?{ #'),
-    "inline-comment": ('version "1.2.3"', 'version "1.2.3" # inline comment'),
+    "inline-comment": (DESC, DESC + ' # inline comment'),
     "duplicate-desc": ('  homepage ', '  desc "extra"\n  homepage '),
     "missing-license": ('  license any_of: ["MIT", "Apache-2.0"]\n', ''),
-    "url-interp-inject": ('v#{version}/handfest-macos-arm64.tar.gz', 'v#{system("id")}/handfest-macos-arm64.tar.gz'),
-    "bare-cr": ('version "1.2.3"\n', 'version "1.2.3"\r# trailing\n'),
-    "crlf": ('version "1.2.3"\n', 'version "1.2.3"\r\n'),
+    "url-interp-inject": ('v1.2.3/handfest-macos-arm64.tar.gz', 'v#{system("id")}/handfest-macos-arm64.tar.gz'),
+    "bare-cr": (DESC + '\n', DESC + '\r# trailing\n'),
+    "crlf": (DESC + '\n', DESC + '\r\n'),
     "magic-encoding-comment": ('class Handfest < Formula\n', '# coding: no-such-encoding\nclass Handfest < Formula\n'),
     "empty-then-filled-arch": (ARM_BLK, '    on_arm do\n    end\n' + ARM_BLK),
     "filled-then-empty-arch": (ARM_BLK, ARM_BLK + '    on_arm do\n    end\n'),

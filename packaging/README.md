@@ -30,7 +30,7 @@ Every distribution channel consumes the **exact same release artifacts** compile
 
 Linux release binaries (`.tar.gz`, `.deb`, `.rpm`, Arch AUR `handfest-bin`, and Homebrew on Linux) are built on `ubuntu-24.04` (`x86_64`) and `ubuntu-24.04-arm` (`aarch64`), establishing a minimum runtime baseline of **glibc `>= 2.39`** (for example Ubuntu 24.04+, Debian 13+, Fedora 40+, or Arch Linux).
 
-Native `.deb` and `.rpm` packages declare explicit minimum dependencies in [`packaging/nfpm.yaml`](nfpm.yaml) (`libc6 (>= 2.39)` for Debian/Ubuntu and `glibc >= 2.39` for RPM distributions) so package managers refuse installation on incompatible older hosts instead of failing at runtime.
+Native `.deb` and `.rpm` packages declare explicit minimum dependencies in [`packaging/nfpm.yaml`](nfpm.yaml) (`libc6 (>= 2.39)` for Debian/Ubuntu and `glibc >= 2.39` for RPM distributions) so package managers refuse installation on incompatible older hosts instead of failing at runtime. The AUR package declares the same minimum, and the Homebrew formula and `packaging/install-release.sh` check it before they install anything.
 
 ---
 
@@ -58,7 +58,9 @@ The definitions below are checked in, and the offline packaging suite checks the
 
 A tag, a rendered manifest or a passing local installer test alone leaves a channel unverified. The [release checklist](../docs/reference/release-checklist.md) says what each step shows and what a person still has to do.
 
-> **Accuracy note:** The Homebrew, AUR and Nix definitions carry the digests of the published `SHA256SUMS` of [v0.1.1](https://github.com/feedback-loop-ai/handfest/releases/tag/v0.1.1), written by `packaging/bump-from-sums.sh`. The tap and the AUR package are not published yet. On 26 December 2026 all eight archives and packages matched `SHA256SUMS` and their attestations, and the five programs of the Linux x86-64 archive started. No channel was installed from yet.
+> **Accuracy note:** The Homebrew, AUR and Nix definitions carry the digests of the published `SHA256SUMS` of [v0.1.1](https://github.com/feedback-loop-ai/handfest/releases/tag/v0.1.1), written by `packaging/bump-from-sums.sh`. The tap and the AUR package are not published yet. On 26 December 2026 all eight archives and packages matched `SHA256SUMS` and their attestations, and the five programs of the Linux x86-64 archive started. On the same day the tarball, the attached `.deb` and `.rpm`, and these three definitions were installed in Linux x86-64 containers, from this repository and not from a published channel. No channel was installed from its published place yet, and macOS and ARM were not tried.
+>
+> **Nix on Intel Macs does not work:** the pinned nixpkgs no longer supports `x86_64-darwin`. Use the tarball there.
 
 ---
 
@@ -83,7 +85,7 @@ Configure the following repository settings and secrets in `feedback-loop-ai/han
    - Update `[workspace.package] version` and the versions of the five inner crates under `[workspace.dependencies]` in `Cargo.toml`, let Cargo update `Cargo.lock`, and merge to `main`. A pre-release does not build while the inner crates still ask for another version.
    - Tag and push `vX.Y.Z` (the `verify` job enforces an exact match between `vX.Y.Z` and `Cargo.toml`).
    - Pre-release tags containing `-` (such as `v0.1.0-rc.1`) publish a GitHub Pre-release only and automatically skip the stable APT/DNF `pages` deployment and Homebrew `tap` PR jobs; `packaging/bump-from-sums.sh` rejects pre-release versions to keep stable channels clean.
-   - After `SHA256SUMS` is published on a stable GitHub Release, run `./packaging/bump-from-sums.sh --version X.Y.Z --sums SHA256SUMS` to commit updated `flake.nix`, `packaging/homebrew/handfest.rb`, and `packaging/aur/PKGBUILD` (and push `packaging/aur/PKGBUILD` to the AUR `handfest-bin` repository).
+   - After `SHA256SUMS` is published on a stable GitHub Release, run `./packaging/bump-from-sums.sh --version X.Y.Z --sums SHA256SUMS` to commit updated `flake.nix`, `packaging/homebrew/handfest.rb`, and `packaging/aur/PKGBUILD` (and push `packaging/aur/PKGBUILD` to the AUR `handfest-bin` repository, together with the `.SRCINFO` that `makepkg --printsrcinfo > .SRCINFO` writes on Arch).
 
 ### Switching APT and DNF on
 

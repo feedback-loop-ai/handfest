@@ -1355,5 +1355,106 @@ class SourceReviewBindingTests(unittest.TestCase):
         for label, mutator, recipe, expected_code, detail_needle in cases:
             self._assert_source_refusal(label, mutator, recipe, expected_code, detail_needle)
 
+
+class ShipStepTests(unittest.TestCase):
+    """The ship step writes the delivery ledger, with a journal file and without one."""
+
+    SCRIPTS = (BROKKR / "scripts/ship-seat.sh", SPEC / "scripts/ship-seat.sh",
+               BROKKR / "recipes/arxiv-paper-verify/scripts/ship-seat.sh")
+    LEDGER = Path(".brokkr/state/ledger/known-run.md")
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def git(self, *args: str) -> str:
+        identity = ("-c", "commit.gpgsign=false", "-c", "user.name=Proof", "-c", "user.email=proof@example.invalid")
+        return subprocess.run(["git", *identity, *args], cwd=self.repo, check=True, text=True, capture_output=True).stdout.strip()
+
+    def checkout(self, name: str) -> None:
+        self.repo = self.root / name
+        self.repo.mkdir()
+        self.git("init", "-q")
+        (self.repo / ".gitignore").write_text(".brokkr/state/\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-qm", "base")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("commit", "-qm", "the delivered change", "--allow-empty")
+
+    def ship(self, script: Path, *, journal: str | None = None, closing: bool = False, brokkr: str = "false"):
+        context = {"last_decision": {"rule_id": "SHIP-READY" if closing else "REVIEW-CLEAN"}, "run_id": "known-run"}
+        text = json.dumps(context, indent=2)
+        if journal is not None:
+            text = text.replace("{\n", "{\n" + journal + "\n", 1)
+        out = self.root / f"{self.repo.name}-out"
+        out.mkdir(exist_ok=True)
+        result = out / "result.json"
+        result.unlink(missing_ok=True)
+        prompt = out / "prompt.md"
+        prompt.write_text(f"Run context (journal-derived, read-only):\n```json\n{text}\n```\n\n    {result}\n")
+        done = subprocess.run(["bash", str(script), str(prompt), brokkr], cwd=self.repo, text=True, capture_output=True)
+        return done, json.loads(result.read_text()) if result.exists() else None
+
+    def each_script(self):
+        for number, script in enumerate(self.SCRIPTS):
+            with self.subTest(script=str(script.relative_to(ROOT))):
+                self.checkout(f"repo-{number}")
+                yield script
+
+    def test_shared_store_run_gets_a_ledger_and_closes(self):
+        for script in self.each_script():
+            done, result = self.ship(script)
+            self.assertEqual((done.returncode, result["result"]), (0, "ready"), done.stderr)
+            ledger = (self.repo / self.LEDGER).read_text()
+            self.assertIn(f"Repository head: `{self.git('rev-parse', 'HEAD')}`\n", ledger)
+            self.assertIn("the delivered change", ledger)
+            self.assertNotIn(" base\n", ledger)
+            self.assertIn("Not copied here", ledger)
+            _, closed = self.ship(script, closing=True)
+            self.assertEqual(closed["result"], "shipped")
+            self.assertIn("close-out confirmed", closed["notes"])
+
+    def test_shared_store_run_reports_drift_and_dirt(self):
+        for script in self.each_script():
+            (self.repo / "left-over").write_text("x")
+            _, result = self.ship(script)
+            self.assertIn("left-over", result["notes"])
+            (self.repo / "left-over").unlink()
+            self.git("commit", "-qm", "later", "--allow-empty")
+            _, closed = self.ship(script, closing=True)
+            self.assertIn("close-out discrepancy: HEAD is", closed["notes"])
+
+    def test_missing_main_is_stated(self):
+        for script in self.each_script():
+            self.git("update-ref", "-d", "refs/remotes/origin/main")
+            done, _ = self.ship(script)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("no `origin/main` to compare with", (self.repo / self.LEDGER).read_text())
+
+    def test_local_journal_still_goes_to_brokkr(self):
+        fake = self.root / "brokkr"
+        fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" > called\nmkdir -p .brokkr/state/ledger\n: > .brokkr/state/ledger/known-run.md\n")
+        fake.chmod(0o755)
+        for script in self.each_script():
+            done, result = self.ship(script, journal='  "journal": "/a/forge.db",', brokkr=str(fake))
+            self.assertEqual((done.returncode, result["result"]), (0, "ready"), done.stderr)
+            self.assertEqual((self.repo / "called").read_text(), "stats ledger --run known-run --db /a/forge.db --repo .\n")
+
+    def test_failures_never_type_ready(self):
+        for script in self.each_script():
+            done, result = self.ship(script, journal='  "journal": "/a/forge.db",')
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIsNone(result)
+            done, result = self.ship(script, journal='  "journal": 7,')
+            self.assertEqual((done.returncode, result), (2, None))
+            self.assertIn("unreadable journal path", done.stderr)
+            shutil.rmtree(self.repo / ".git")
+            done, result = self.ship(script)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIsNone(result)
+            self.assertIn("ledger generation failed", done.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

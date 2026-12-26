@@ -391,6 +391,16 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
+# The Linux binaries need glibc 2.39. Refuse an older or unknown C library before any change.
+if [[ "$OS_KIND" == "linux" ]]; then
+  GLIBC="$(getconf GNU_LIBC_VERSION 2>/dev/null || true)"
+  if [[ ! "$GLIBC" =~ ^glibc\ ([0-9]+)\.([0-9]+) ]] \
+    || (( BASH_REMATCH[1] * 1000 + BASH_REMATCH[2] < 2039 )); then
+    echo "ERROR: Handfest needs glibc 2.39 or newer, found: ${GLIBC:-no glibc}" >&2
+    exit 1
+  fi
+fi
+
 if [[ "$VERSION_SET" -eq 1 && ( "$TARBALL_SET" -eq 1 || "$SUMS_SET" -eq 1 ) ]]; then
   echo "ERROR: --version cannot be combined with --tarball or --sums" >&2
   exit 2

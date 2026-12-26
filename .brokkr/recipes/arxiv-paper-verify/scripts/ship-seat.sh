@@ -9,6 +9,7 @@ result_path=""
 run_id=""
 rule_id=""
 journal=""
+journal_named=false
 in_context=false
 while IFS= read -r line; do
     trimmed="${line#"${line%%[![:space:]]*}"}"
@@ -27,7 +28,7 @@ while IFS= read -r line; do
     # last_decision at four. Inputs nested below it cannot impersonate either.
     if [ "$in_context" = true ]; then
         case "$line" in
-            '  "journal": '*) journal="$(printf '%s' "$line" | sed -n 's/^  "journal": "\([^"]*\)".*/\1/p')" ;;
+            '  "journal": '*) journal_named=true; journal="$(printf '%s' "$line" | sed -n 's/^  "journal": "\([^"]*\)".*/\1/p')" ;;
             '  "run_id": '*) run_id="$(printf '%s' "$line" | sed -n 's/^  "run_id": "\([^"]*\)".*/\1/p')" ;;
             '    "rule_id": '*) rule_id="$(printf '%s' "$line" | sed -n 's/^    "rule_id": "\([^"]*\)".*/\1/p')" ;;
         esac
@@ -59,11 +60,33 @@ write_result() {
 }
 
 ledger=".brokkr/state/ledger/$run_id.md"
+# A run on a shared store has no journal file, so its prompt names none. This ledger then records what
+# the checkout proves, and says where the journal's evidence is read.
+write_ledger_without_journal() {
+  local head
+  head="$(git rev-parse --verify HEAD)" || return 1
+  mkdir -p "$(dirname "$ledger")" || return 1
+  {
+    printf '# Delivery ledger: %s\n\nRepository head: `%s`\n\n## Commits\n\n' "$run_id" "$head"
+    if git rev-parse --verify --quiet origin/main >/dev/null; then
+      printf 'Commits that `origin/main` of this checkout does not contain:\n\n'
+      git log --format='- %h %s' origin/main..HEAD || return 1
+    else
+      printf 'This checkout has no `origin/main` to compare with.\n'
+    fi
+    printf '\n## Verify evidence and review residuals\n\nNot copied here: the journal of this run is on a shared store, which this step cannot reach. Read them there:\n\n    brokkr runs inspect --store <store> --run %s\n' "$run_id"
+  } > "$ledger"
+}
 if [ "$rule_id" != "SHIP-READY" ]; then
-    [ -n "$journal" ] || { echo "ship-seat: prompt lacks journal path" >&2; exit 2; }
+    [ -n "$journal" ] || [ "$journal_named" = false ] || { echo "ship-seat: prompt names an unreadable journal path" >&2; exit 2; }
     dirty="$(git status --porcelain 2>&1 || true)"
-    ledger_output="$("$brokkr" ledger --run "$run_id" --db "$journal" --repo . 2>&1)"
-    ledger_status=$?
+    if [ -n "$journal" ]; then
+        ledger_output="$("$brokkr" stats ledger --run "$run_id" --db "$journal" --repo . 2>&1)"
+        ledger_status=$?
+    else
+        ledger_output="$(write_ledger_without_journal 2>&1)"
+        ledger_status=$?
+    fi
     if [ "$ledger_status" -ne 0 ]; then
         printf 'ship-seat: ledger generation failed: %s\n' "$ledger_output" >&2
         exit "$ledger_status"

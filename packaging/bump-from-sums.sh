@@ -138,9 +138,7 @@ awk \
 '
 BEGIN { pending = ""; c_ver = 0; c_mac_arm = 0; c_mac_x64 = 0; c_lin_x64 = 0; c_lin_arm = 0 }
 {
-  if ($0 ~ /^[[:space:]]*version[[:space:]]+"[^"]+"[[:space:]]*$/) {
-    sub(/"[^"]+"/, "\"" ver "\""); c_ver++; print; next
-  }
+  if ($0 ~ /^[[:space:]]*url "/) c_ver += sub(/\/download\/v[0-9.]+\//, "/download/v" ver "/")
   if (index($0, "handfest-macos-arm64.tar.gz") > 0) { pending = "mac_arm"; print; next }
   if (index($0, "handfest-macos-x86_64.tar.gz") > 0) { pending = "mac_x64"; print; next }
   if (index($0, "handfest-linux-x86_64.tar.gz") > 0) { pending = "lin_x64"; print; next }
@@ -155,7 +153,7 @@ BEGIN { pending = ""; c_ver = 0; c_mac_arm = 0; c_mac_x64 = 0; c_lin_x64 = 0; c_
   pending = ""; print
 }
 END {
-  if (c_ver != 1 || c_mac_arm != 1 || c_mac_x64 != 1 || c_lin_x64 != 1 || c_lin_arm != 1) {
+  if (c_ver != 4 || c_mac_arm != 1 || c_mac_x64 != 1 || c_lin_x64 != 1 || c_lin_arm != 1) {
     printf "ERROR: Homebrew formula replacement mismatch (ver=%d mac_arm=%d mac_x64=%d lin_x64=%d lin_arm=%d)\n", c_ver, c_mac_arm, c_mac_x64, c_lin_x64, c_lin_arm > "/dev/stderr"
     exit 1
   }
