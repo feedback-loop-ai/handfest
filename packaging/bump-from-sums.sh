@@ -184,22 +184,19 @@ END {
 awk \
   -v ver="$VERSION" \
   -v mac_arm="$SUM_MACOS_ARM64" \
-  -v mac_x64="$SUM_MACOS_X86_64" \
   -v lin_x64="$SUM_LINUX_X86_64" \
   -v lin_arm="$SUM_LINUX_AARCH64" \
 '
-BEGIN { pending = ""; c_ver = 0; c_mac_arm = 0; c_mac_x64 = 0; c_lin_x64 = 0; c_lin_arm = 0 }
+BEGIN { pending = ""; c_ver = 0; c_mac_arm = 0; c_lin_x64 = 0; c_lin_arm = 0 }
 {
   if ($0 ~ /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[^"]+";[[:space:]]*$/) {
     sub(/"[^"]+"/, "\"" ver "\""); c_ver++; print; next
   }
   if (index($0, "handfest-macos-arm64.tar.gz") > 0) { pending = "mac_arm"; print; next }
-  if (index($0, "handfest-macos-x86_64.tar.gz") > 0) { pending = "mac_x64"; print; next }
   if (index($0, "handfest-linux-x86_64.tar.gz") > 0) { pending = "lin_x64"; print; next }
   if (index($0, "handfest-linux-aarch64.tar.gz") > 0) { pending = "lin_arm"; print; next }
   if (pending != "" && $0 ~ /^[[:space:]]*sha256[[:space:]]*=[[:space:]]*"[^"]+";[[:space:]]*$/) {
     if (pending == "mac_arm") { sub(/"[^"]+"/, "\"" mac_arm "\""); c_mac_arm++ }
-    else if (pending == "mac_x64") { sub(/"[^"]+"/, "\"" mac_x64 "\""); c_mac_x64++ }
     else if (pending == "lin_x64") { sub(/"[^"]+"/, "\"" lin_x64 "\""); c_lin_x64++ }
     else if (pending == "lin_arm") { sub(/"[^"]+"/, "\"" lin_arm "\""); c_lin_arm++ }
     pending = ""; print; next
@@ -207,8 +204,8 @@ BEGIN { pending = ""; c_ver = 0; c_mac_arm = 0; c_mac_x64 = 0; c_lin_x64 = 0; c_
   pending = ""; print
 }
 END {
-  if (c_ver != 1 || c_mac_arm != 1 || c_mac_x64 != 1 || c_lin_x64 != 1 || c_lin_arm != 1) {
-    printf "ERROR: flake.nix replacement mismatch (ver=%d mac_arm=%d mac_x64=%d lin_x64=%d lin_arm=%d)\n", c_ver, c_mac_arm, c_mac_x64, c_lin_x64, c_lin_arm > "/dev/stderr"
+  if (c_ver != 1 || c_mac_arm != 1 || c_lin_x64 != 1 || c_lin_arm != 1) {
+    printf "ERROR: flake.nix replacement mismatch (ver=%d mac_arm=%d lin_x64=%d lin_arm=%d)\n", c_ver, c_mac_arm, c_lin_x64, c_lin_arm > "/dev/stderr"
     exit 1
   }
 }
