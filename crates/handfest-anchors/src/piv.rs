@@ -519,6 +519,25 @@ fn open_new_private_file(path: &Path) -> std::io::Result<fs::File> {
 mod tests {
     use super::*;
 
+    /// Eight equal bytes at one place would come from a fair source once in 2^56 draws.
+    #[test]
+    fn every_byte_of_a_private_dir_name_is_drawn() {
+        let base = tempfile::tempdir().unwrap();
+        let nonces: Vec<_> = (0..8)
+            .map(|_| {
+                let dir = PrivateTempDir::create_in(base.path()).unwrap();
+                let name = dir.path.file_name().unwrap().to_str().unwrap();
+                hex::decode(name.rsplit('-').next().unwrap()).unwrap()
+            })
+            .collect();
+        for at in 0..16 {
+            assert!(
+                nonces.iter().any(|nonce| nonce[at] != nonces[0][at]),
+                "byte {at} of the name is the same in every directory"
+            );
+        }
+    }
+
     #[test]
     fn piv_signer_debug_and_temp_helpers_cover_error_paths() {
         let sk = ed25519_dalek::SigningKey::from_bytes(&[0x99; 32]);

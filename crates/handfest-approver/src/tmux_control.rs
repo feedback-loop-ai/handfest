@@ -109,3 +109,20 @@ pub(crate) fn send_protected(socket: &OwnedFd, bytes: &[u8]) -> Result<usize, Er
     let flags = SendFlags::NOSIGNAL;
     send(socket, bytes, flags)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::fresh_token;
+
+    /// Eight equal bytes at one place would come from a fair source once in 2^56 draws.
+    #[test]
+    fn every_byte_of_a_token_is_drawn() {
+        let tokens: Vec<_> = (0..8).map(|_| fresh_token().unwrap()).collect();
+        for at in 0..16 {
+            assert!(
+                tokens.iter().any(|token| token[at] != tokens[0][at]),
+                "byte {at} of the token is the same in every draw"
+            );
+        }
+    }
+}
