@@ -9,7 +9,8 @@ pkgrel=1
 pkgdesc="Executable Ricardian mandates for humans, organizations, and AI agents"
 arch=('x86_64' 'aarch64')
 url="https://github.com/feedback-loop-ai/handfest"
-license=('MIT' 'Apache-2.0')
+license=('MIT OR Apache-2.0')
+depends=('glibc>=2.39' 'libgcc')
 provides=('handfest')
 conflicts=('handfest')
 # Preserve attested release binaries unmodified by makepkg.
