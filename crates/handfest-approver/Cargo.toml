@@ -24,7 +24,7 @@ serde_json.workspace = true       # JSON wire protocol and key-file codecs (prot
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "event", "net", "pipe", "process", "stdio", "system", "termios", "time"] }
 # Independent fresh OS challenges for managed activation and private parent allocation.
 # Remove when a safe existing facility provides equivalent independent draws.
-rand_core.workspace = true
+getrandom.workspace = true
 # Process-local signal flags for the short-lived managed supervisor only.
 # Remove when std or an existing safe dependency provides the equivalent handling.
 signal-hook = { version = "=0.3.18", default-features = false }

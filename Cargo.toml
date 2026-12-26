@@ -37,9 +37,9 @@ dbg_macro = "warn"
 todo = "warn"
 
 [workspace.dependencies]
-sha2 = { version = "0.10", default-features = false }
-ed25519-dalek = { version = "2", default-features = false, features = ["rand_core"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
+sha2 = { version = "0.11", default-features = false }
+ed25519-dalek = { version = "3", default-features = false }
+getrandom = "0.4.3"
 hex = "0.4"
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 serde_json = "1.0.157"

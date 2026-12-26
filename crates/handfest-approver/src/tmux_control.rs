@@ -6,7 +6,6 @@
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
-use rand_core::RngCore;
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use rustix::io::Errno;
 use rustix::net::{send, socketpair, AddressFamily, SendFlags, SocketType};
@@ -27,8 +26,7 @@ pub(crate) const SLOT_OFFSET: usize = 16;
 /// Draws 16 bytes from the operating system.
 pub(crate) fn fresh_token() -> Result<[u8; 16], PromptError> {
     let mut token = [0; 16];
-    rand_core::OsRng
-        .try_fill_bytes(&mut token)
+    getrandom::fill(&mut token)
         .map_err(|err| PromptError::Io(format!("failed to draw a fresh popup token: {err}")))?;
     Ok(token)
 }

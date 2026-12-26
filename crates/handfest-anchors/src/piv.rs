@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::{Signature, VerifyingKey};
 use handfest_core::ast::KeyId;
 use handfest_core::gate::{VerifiedMandate, VerifiedRevocation};
-use rand_core::{OsRng, RngCore};
 
 use crate::{
     revocation::verify_revocation_ed25519_for_scheme, verify_ed25519_for_scheme, AnchorError,
@@ -446,7 +445,10 @@ struct PrivateTempDir {
 impl PrivateTempDir {
     fn create_in(base: &Path) -> Result<Self, AnchorError> {
         let mut nonce = [0u8; 16];
-        OsRng.fill_bytes(&mut nonce);
+        getrandom::fill(&mut nonce).map_err(|err| AnchorError::CommandIo {
+            program: PKCS11_TOOL_PROGRAM.to_string(),
+            detail: format!("failed to draw a private temp dir name: {err}"),
+        })?;
         let dir_name = format!("handfest-piv-{}-{}", std::process::id(), hex::encode(nonce));
         let path = base.join(dir_name);
         create_private_dir(&path).map_err(|err| AnchorError::CommandIo {
