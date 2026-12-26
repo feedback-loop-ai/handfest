@@ -49,7 +49,7 @@ Exit 0 writes the archive. It exits non-zero and leaves no output file when a me
 
 ### Dependency check
 
-CI job `dependencies` runs `cargo-deny --locked --all-features check licenses bans sources advisories`. It fails on a licence or source outside the policy, a second duplicate version, any advisory other than `RUSTSEC-2026-0620` (unmaintained and unsound included) and a lockfile that would have to change. A yanked version is a warning.
+CI job `dependencies` runs `cargo-deny --locked --all-features check licenses bans sources advisories`. It fails on a licence or source outside the policy, a second duplicate version, any advisory (unmaintained and unsound included; `v0.1.0` still ignored `RUSTSEC-2026-0620`) and a lockfile that would have to change. A yanked version is a warning.
 
 `bash scripts/install-cargo-deny.sh <root> [url]` installs the pinned tool under `<root>`, run from the checkout root. The URL defaults to the crates.io download of the pinned version; CI gives none. It exits non-zero before extracting anything when the download fails or the digest differs.
 

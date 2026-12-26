@@ -18,7 +18,7 @@ The [decision record](p256-dependency-decision.md) explains why the review is wa
 
 ## Content under review
 
-* The reviewed files are those of `59e8d83cbe18321cc1b86e471199816d6ff13b54`, the content revision (`checked` against its Git objects). It adds the stories merged since the earlier basis `a5fadd82627fe6b41a3dfe00aec59f7898008591`, among them the trust policy, limits over time and the authentication of stored revocations. The decision record lists [what changed](p256-dependency-decision.md#hf-111-recheck). The digests in [reviewed-files](#1-reviewed-files) identify them.
+* The reviewed files are those of `26909467aeefa215404da395070aa06e294e9b36`, the content revision (`checked` against its Git objects). It adds the stories merged since the earlier basis `a5fadd82627fe6b41a3dfe00aec59f7898008591`, among them the trust policy, limits over time and the authentication of stored revocations. The decision record lists what changed [for v0.1](p256-dependency-decision.md#hf-111-recheck) and [with the Ed25519 update after it](p256-dependency-decision.md#ed25519-update-recheck). The digests in [reviewed-files](#1-reviewed-files) identify them.
 * The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file. These steps were followed against a local clone only (`unverified U5`).
 
 ```text
@@ -102,7 +102,7 @@ The public functions `authenticate_mandate_evidence` and `authenticate_revocatio
 | Toolchain | Rust 1.98.0, pinned in [rust-toolchain.toml](../../rust-toolchain.toml). The workspace declares Rust 1.89 as its minimum | `checked` |
 | Features | None selected. `handfest-anchors` declares none | `checked` in its [manifest](../../crates/handfest-anchors/Cargo.toml) |
 | Platform | Linux on x86_64 is the only platform with internal test results | `internal` |
-| Release build | `cargo test --release --offline --locked -p handfest-anchors` passed on that platform at the content revision, 226 tests, on 25 December 2026 | `internal` |
+| Release build | `cargo test --release --offline --locked -p handfest-anchors` passed on that platform at the content revision, 226 tests, on 26 December 2026 | `internal` |
 | Other platforms | No result | `unverified U3` |
 | Tools | `git`, `bash`, GNU coreutils, `awk`, `grep`, Python 3, Cargo and a C compiler and linker for the SQLite source that one check builds. The network blocks also need `curl` and `cmp` | `internal` |
 | Dependencies | Registry packages at the versions and checksums in [Cargo.lock](../../Cargo.lock) | `checked` |
@@ -160,7 +160,7 @@ f4585bbdf1aeffe98d3cce19aafcb1164f0ea909ad1abc7804becdd0b5abc23d  crates/handfes
 1d4cd2eb5e1fd7be390736945311b258345831dedd47cd7428ad1808c6caaf52  crates/handfest-anchors/src/webauthn_p256_signer_tests.rs
 a490af158ea795b90d552be9af10c50f1eed63e0146bf50e983818b9f403c0eb  crates/handfest-anchors/src/fido2.rs
 c6c9028184e5465a3b7d39df4fa73973b8f783adee2d2117313e26a80e69772c  crates/handfest-anchors/tests/webauthn_p256_tests.rs
-dafd893f6b6fa558c68b0d230e8f8537886e23001d02bdb6940d99df09bba263  crates/handfest-anchors/src/lib.rs
+3572d0f17da46a8a1f1a21411772d3de0db9c247a91eefca1b06c294cffd1bb6  crates/handfest-anchors/src/lib.rs
 1acf7650376ccf9fdefc9eded58239b864f6b55c94aa3029587f37c557d42260  crates/handfest-anchors/src/revocation.rs
 603124de64b7ce415bc902de3a49b93f4c22679de3203f87a0636fec05504818  crates/handfest-anchors/src/error.rs
 031e4cc67bad830fb33d028ac7d5ac010b58dadbdef78e7d66f757a938283c83  crates/handfest-anchors/src/lower_hex.rs
@@ -184,12 +184,12 @@ c60de693930e386c3a5472d08081623ef8504decc54b38ac01ec6b2a2575c986  crates/handfes
 3a45c545483a5c7f13b233664b4055ddcf23d7eb0ea3d3394d8a3905dd6e643f  crates/handfest-anchors/tests/fixtures/p256/.gitattributes
 86b60a3edc9a497e2fcb75440423828099c76466cf327aac9c2652ee18ba52e6  crates/handfest-mcp/tests/p256_revocation_conformance.rs
 5130f97cdd447d50ea5a5a6ba773abb6336621c4e0f6e16317e52771ad61cbec  crates/handfest-mcp/tests/fixtures/hf105-ssh-sk-p256-revocation.json
-0c26e90177715711ed6bc58922c50dedeb7c1acc49b1eee604689642e893c0fa  Cargo.toml
-6249ad3f2a2cafcee5b30f7f39ff3e328b0fe58292c218436fe6efd8f96637d8  Cargo.lock
-9a0c7a9a4e5dd0bd4bf0076ba1efb19c97ad7133e3b1db88cdb23b0109a81b33  crates/handfest-anchors/Cargo.toml
+141f89281a32d669c49f6e3777c5e527005512bc162af990ce55998884ed9bdc  Cargo.toml
+b706cc51671ea3717717c9992e46109f5a7bb6f429bf338bb97ff9b66497ea22  Cargo.lock
+99b120f9f83d21c0cf550b72252676a366b866ce0ca5ee6309aed7d5dd0886a7  crates/handfest-anchors/Cargo.toml
 70c48d13e8fbc57265b4282dc52c3e74bf36424a92cda619202a836e5017c976  crates/handfest-core/Cargo.toml
 cb1b1fcced361c44e20f5c1f058e9fbaf4a14cedeabba002da92dcfe02408ab0  crates/handfest-mcp/Cargo.toml
-e54b29bfcd69d7a8573cc47d91b31da82f192b5c6d1c240c67543627ce26a6b1  deny.toml
+6050fb579f6cc0a1637610a074169c91604c335f99cb92538053ec9a085fddb1  deny.toml
 2d4ec63fa017442c601706b110ad05a05a7a075714832a9eb7f0914565fa30ad  rust-toolchain.toml
 DIGESTS
 ```
@@ -339,14 +339,14 @@ cargo test --offline --locked -p handfest-mcp --test p256_revocation_conformance
 
 ### 9. Packages locked at two versions
 
-The lockfile holds two names twice. [deny.toml](../../deny.toml) denies duplicate versions with one exception, `syn` 2.0.119, which a build-time crate of `curve25519-dalek` needs. The second `getrandom` comes in through a dev-dependency alone, which that check skips. With both, `cargo deny` passes at the content revision (`internal`, see the [recheck](p256-dependency-decision.md#hf-111-recheck)).
+The lockfile holds one name twice. [deny.toml](../../deny.toml) denies duplicate versions with one exception, `syn` 2.0.119, which a build-time crate of `curve25519-dalek` needs. With it, `cargo deny` passes at the content revision (`internal`, see the [recheck](p256-dependency-decision.md#ed25519-update-recheck)).
 
 ```sh packet:duplicate-versions tools:awk,sort,uniq,paste
 awk -F'"' '/^name = /{print $2}' Cargo.lock | sort | uniq -d | paste -sd, -
 ```
 
 ```expect:duplicate-versions
-1 getrandom,syn
+1 syn
 ```
 
 ### 10. Recorded owner decision

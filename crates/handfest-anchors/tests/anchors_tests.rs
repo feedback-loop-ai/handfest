@@ -58,6 +58,20 @@ fn child_canonical(parent: MandateId, from_key: &KeyId, to_key: &KeyId) -> Strin
     render_canonical(&ast)
 }
 
+/// Eight equal bytes at one place would come from a fair source once in 2^56 draws.
+#[test]
+fn every_byte_of_a_generated_secret_is_drawn() {
+    let secrets: Vec<_> = (0..8)
+        .map(|_| hex::decode(Ed25519Keypair::generate().to_secret_hex()).unwrap())
+        .collect();
+    for at in 0..32 {
+        assert!(
+            secrets.iter().any(|secret| secret[at] != secrets[0][at]),
+            "byte {at} of the secret is the same in every key"
+        );
+    }
+}
+
 #[test]
 fn keypair_generation_hex_roundtrip_and_strict_validation() {
     let kp = Ed25519Keypair::generate();

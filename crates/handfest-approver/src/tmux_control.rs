@@ -6,7 +6,6 @@
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
-use rand_core::RngCore;
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use rustix::io::Errno;
 use rustix::net::{send, socketpair, AddressFamily, SendFlags, SocketType};
@@ -27,8 +26,7 @@ pub(crate) const SLOT_OFFSET: usize = 16;
 /// Draws 16 bytes from the operating system.
 pub(crate) fn fresh_token() -> Result<[u8; 16], PromptError> {
     let mut token = [0; 16];
-    rand_core::OsRng
-        .try_fill_bytes(&mut token)
+    getrandom::fill(&mut token)
         .map_err(|err| PromptError::Io(format!("failed to draw a fresh popup token: {err}")))?;
     Ok(token)
 }
@@ -110,4 +108,21 @@ pub(crate) fn send_protected(socket: &OwnedFd, bytes: &[u8]) -> Result<usize, Er
     #[cfg(not(target_vendor = "apple"))]
     let flags = SendFlags::NOSIGNAL;
     send(socket, bytes, flags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fresh_token;
+
+    /// Eight equal bytes at one place would come from a fair source once in 2^56 draws.
+    #[test]
+    fn every_byte_of_a_token_is_drawn() {
+        let tokens: Vec<_> = (0..8).map(|_| fresh_token().unwrap()).collect();
+        for at in 0..16 {
+            assert!(
+                tokens.iter().any(|token| token[at] != tokens[0][at]),
+                "byte {at} of the token is the same in every draw"
+            );
+        }
+    }
 }

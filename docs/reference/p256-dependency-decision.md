@@ -552,6 +552,22 @@ The changes to the 42 reviewed files since the HF-201 recheck were read on 25 De
 
 No security gap was seen in this reading. The packet still asks for the first independent review.
 
+## Ed25519 update recheck
+
+After v0.1.0 the owner approved the deferred update. It was read on 26 December 2026 at `26909467aeefa215404da395070aa06e294e9b36`, against `59e8d83c`. Every finding is `internal` unless it says otherwise. The reading is not a review, and the library comparison was not repeated.
+
+| Subject | Finding |
+| --- | --- |
+| Advisory | RUSTSEC-2026-0620 is closed. `curve25519-dalek` is locked at 5.1.0, the first corrected version, and [deny.toml](../../deny.toml) ignores no advisory (`checked`) |
+| Versions | `ed25519-dalek` 3.0.0 and `sha2` 0.11.3 came with it. `rand_core`, the second `getrandom`, `generic-array`, `version_check` and one `wasi` left the lockfile (`checked`) |
+| Changed files | Five of the 42: anchors `lib.rs`, `Cargo.toml`, `Cargo.lock`, the manifest of the anchors crate and `deny.toml` |
+| Verifier and adapters | The files of the P-256 verifier, both adapters and the signer are unchanged. They now hash with `sha2` 0.11.3 |
+| Anchors `lib.rs` | Key generation reads 32 bytes from the operating system through `getrandom` and builds the key from them, as the library did before. It still stops the program if the system gives none |
+| Ed25519 behaviour | In 864,000 comparisons `verify_strict` of 2.2.0 and 3.0.0 gave one answer: valid, altered and random signatures, `S` raised by the group order, malformed keys, and points of small order or in a non-canonical form. Keys, signatures, SHA-256 and SHA-512 were equal in 96,000 cases. This ran on one x86_64 machine |
+| Tests | The release tests of the anchors crate passed, 226 tests. Rust 1.89, the declared minimum, still builds the workspace |
+| Unverified U11 | Answered for this workspace: the update alone adds no duplicate. Whether `p256` 0.14.0 then adds none was not tried |
+| Effect on this comparison | The seven duplicates named against `p256` 0.14.0 came from the older versions, so that point has to be measured again before the choice is reopened. The choice itself is unchanged |
+
 ## Statements bound to this revision
 
 The comparison holds for the content of `0be4a6717802d36d081f94afcf433a07ac9ec063`. None of the six stories below is merged into it (`checked` in its history), so nothing is said about conflicts or compatibility with them. HF-201 was worked through afterwards, in its own [recheck](#hf-201-recheck).

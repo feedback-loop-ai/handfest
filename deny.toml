@@ -19,9 +19,6 @@ all-features = true
 yanked = "warn"
 unmaintained = "all"
 unsound = "all"
-ignore = [
-  { id = "RUSTSEC-2026-0620", reason = "deferred until after v0.1 by the operator's ruling of 2026-12-23, owner: the operator. curve25519-dalek 4.1.3 is affected only when built with nightly Rust and run on a processor with AVX-512; rust-toolchain.toml pins stable" },
-]
 
 [sources]
 unknown-registry = "deny"

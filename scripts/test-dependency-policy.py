@@ -130,13 +130,6 @@ class Policy(Copies):
                 self.assertIn("RUSTSEC-2026-9999", output)
                 self.assertNotIn("error[vulnerability]: Scalar", output)
 
-    def test_ignored_advisory_is_needed(self):
-        need_database()
-        self.edit("deny.toml", 'id = "RUSTSEC-2026-0620"', 'id = "RUSTSEC-2024-0344"')
-        code, output = deny(self.tree, "advisories")
-        self.assertNotEqual(code, 0)
-        self.assertIn("RUSTSEC-2026-0620", output)
-
 
 def rules(text):
     """The whole policy without the reasons."""
@@ -165,10 +158,10 @@ class PolicyText(unittest.TestCase):
                 "handfest-cli"]},
             {"crate": "handfest-ledger", "wrappers": ["handfest-pep", "handfest-mcp", "handfest-exec", "handfest-http", "handfest-cli"]},
         ]},
-        "advisories": {"yanked": "warn", "unmaintained": "all", "unsound": "all", "ignore": [{"id": "RUSTSEC-2026-0620"}]},
+        "advisories": {"yanked": "warn", "unmaintained": "all", "unsound": "all"},
     }
 
-    def test_one_exception_and_one_ignored_advisory(self):
+    def test_one_exception_and_no_ignored_advisory(self):
         self.assertEqual(rules((ROOT / "deny.toml").read_text()), self.ONLY)
 
     def test_every_form_of_a_further_exception_is_seen(self):
@@ -176,7 +169,7 @@ class PolicyText(unittest.TestCase):
         for old, new in (
             ("skip = [\n", 'skip = [\n  { crate = "getrandom", reason = "x" },\n'), ("skip = [\n", 'skip = [\n  { name = "clap" },\n'),
             ("skip = [\n", 'skip = [\n  "getrandom@0.2.17",\n'), ("[bans]\n", '[bans]\nskip-tree = ["clap"]\n'),
-            ("ignore = [\n", 'ignore = [\n  "RUSTSEC-2024-0344",\n'), ("ignore = [\n", 'ignore = [\n  { crate = "itoa@1.0.0" },\n'),
+            ("[advisories]\n", '[advisories]\nignore = ["RUSTSEC-2024-0344"]\n'), ("[advisories]\n", '[advisories]\nignore = [{ crate = "itoa@1.0.0" }]\n'),
             ("[graph]\n", '[graph]\nexclude = ["rusqlite"]\n'), ('  "MIT",\n', '  "MIT",\n  "GPL-3.0",\n'),
             ('unknown-git = "deny"', 'unknown-git = "allow"'), ('yanked = "warn"', 'yanked = "allow"'),
             ('wrappers = ["handfest-anchors", ', 'wrappers = ["other", "handfest-anchors", '),

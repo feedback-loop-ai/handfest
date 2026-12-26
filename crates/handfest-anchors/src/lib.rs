@@ -10,7 +10,6 @@ use handfest_core::gate::{
     validate_proof_shape, ProofShapeError, VerifiedAnchorProof, VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::ActorKind;
-use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 
 mod error;
@@ -136,10 +135,15 @@ impl fmt::Debug for Ed25519Keypair {
 
 impl Ed25519Keypair {
     /// Generates a fresh Ed25519 keypair using the OS CSPRNG.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the operating system gives no random bytes, so that no weak key is ever made.
     #[must_use]
     pub fn generate() -> Self {
-        let signing_key = SigningKey::generate(&mut OsRng);
-        Self { signing_key }
+        let mut seed = [0; 32];
+        getrandom::fill(&mut seed).expect("the operating system must supply random bytes");
+        Self::from_secret_bytes(seed)
     }
 
     /// Constructs a keypair from a raw 32-byte Ed25519 secret seed.
