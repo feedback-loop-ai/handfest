@@ -19,9 +19,10 @@ use rusqlite::{Connection, OpenFlags};
 
 #[cfg(test)]
 use crate::audit::{run_audit_tx, LedgerSource};
+use crate::connection::{LedgerConnection, Registration};
 #[cfg(test)]
 use crate::log_files::faults::{self, Step};
-use crate::preflight::{open_writable_guarded, ActiveHandleGuard, ReadCaller};
+use crate::preflight::{open_writable_guarded, ActiveHandleGuard, ReadCaller, UncheckedConnection};
 use crate::preflight_open::{map_open_existing_error, validate_file_path};
 use crate::read_gate::ReadGate;
 use crate::schema::{classify_layout, verify_or_create_layout, LedgerLayout};
@@ -94,17 +95,16 @@ pub(crate) const EXISTING_LEDGER_OPEN_FLAGS: OpenFlags =
 /// A process without a free file descriptor cannot check a journal. That is
 /// [`LedgerError::Storage`] with the operating system's error, and says nothing about the journal.
 pub struct SqliteLedger<A = NoRevocationAuthenticator> {
-    // Field order matters: `conn` drops before `handle_guard` so the in-process handle entry,
-    // active-writer count, and any deferred raw header fds remain registered until SQLite finishes
-    // closing the connection and releasing POSIX locks.
-    conn: Option<Connection>,
+    /// The connection with its registration, which stays until the connection is closed.
+    conn: LedgerConnection,
     /// The absolute path that the handle resolved when it opened, or `:memory:`.
     path: PathBuf,
     /// Admits the reads of a read-only handle. Writable and in-memory handles have none.
     read_gate: Option<ReadGate>,
-    handle_guard: Option<ActiveHandleGuard>,
     authenticator: A,
 }
+
+type WriteParts<'a, A> = (&'a mut Connection, &'a Path, &'a A, Registration<'a>);
 
 impl<A> fmt::Debug for SqliteLedger<A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -128,7 +128,8 @@ impl SqliteLedger<NoRevocationAuthenticator> {
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let opened = open_writable_guarded(path, || {
-            Connection::open_with_flags(path, flags).map_err(LedgerError::from)
+            let conn = Connection::open_with_flags(path, flags)?;
+            Ok(UncheckedConnection::new(conn))
         })?;
         Self::from_opened(path, opened)?.init("delete", true)
     }
@@ -145,6 +146,7 @@ impl SqliteLedger<NoRevocationAuthenticator> {
     pub(crate) fn open_existing_unclassified(path: &Path) -> Result<Self, LedgerError> {
         let opened = open_writable_guarded(path, || {
             Connection::open_with_flags(path, EXISTING_LEDGER_OPEN_FLAGS)
+                .map(UncheckedConnection::new)
                 .map_err(|err| map_open_existing_error(path, err))
         })?;
         let mut ledger = Self::from_opened(path, opened)?;
@@ -154,14 +156,12 @@ impl SqliteLedger<NoRevocationAuthenticator> {
 
     fn from_opened(
         path: &Path,
-        (conn, handle_guard): (Connection, ActiveHandleGuard),
+        (conn, handle_guard): (UncheckedConnection, ActiveHandleGuard),
     ) -> Result<Self, LedgerError> {
-        // Bind `Self` immediately so `conn` always drops before `handle_guard` on any error.
         let mut ledger = Self {
-            conn: Some(conn),
+            conn: LedgerConnection::new(conn.checked(), Some(handle_guard)),
             path: PathBuf::new(),
             read_gate: None,
-            handle_guard: Some(handle_guard),
             authenticator: NoRevocationAuthenticator,
         };
         ledger.path = fs::canonicalize(path).map_err(|err| {
@@ -176,10 +176,9 @@ impl SqliteLedger<NoRevocationAuthenticator> {
     /// Opens an in-memory SQLite ledger for testing or ephemeral execution.
     pub fn open_in_memory() -> Result<Self, LedgerError> {
         let ledger = Self {
-            conn: Some(Connection::open_in_memory()?),
+            conn: LedgerConnection::new(Connection::open_in_memory()?, None),
             path: PathBuf::from(IN_MEMORY_PATH),
             read_gate: None,
-            handle_guard: None,
             authenticator: NoRevocationAuthenticator,
         };
         ledger.init("memory", true)
@@ -217,7 +216,6 @@ impl<A> SqliteLedger<A> {
             conn: self.conn,
             path: self.path,
             read_gate: self.read_gate,
-            handle_guard: self.handle_guard,
             authenticator,
         }
     }
@@ -240,6 +238,8 @@ impl<A> SqliteLedger<A> {
     pub(crate) fn classify(&self) -> Result<LedgerLayout, LedgerError> {
         let tx = self.begin_read(ReadCaller::Reader)?;
         let layout = classify_layout(&tx)?;
+        // The classification has read the schema, so `tx` holds a lock.
+        self.conn.registration().close_retired();
         tx.commit()?;
         Ok(layout)
     }
@@ -263,21 +263,21 @@ impl<A> SqliteLedger<A> {
     }
 
     pub(crate) fn is_file_backed(&self) -> bool {
-        self.handle_guard.is_some()
+        self.conn.is_file_backed()
     }
 
     pub(crate) fn connection(&self) -> Result<&Connection, LedgerError> {
-        self.conn.as_ref().ok_or_else(closed_handle)
+        self.conn.get().ok_or_else(closed_handle)
     }
 
     pub(crate) fn connection_mut(&mut self) -> Result<(&mut Connection, &Path), LedgerError> {
-        self.write_parts().map(|(conn, path, _)| (conn, path))
+        self.write_parts().map(|(conn, path, _, _)| (conn, path))
     }
 
-    /// The connection of a write with the ledger's path and its verifier.
-    pub(crate) fn write_parts(&mut self) -> Result<(&mut Connection, &Path, &A), LedgerError> {
-        let conn = self.conn.as_mut().ok_or_else(closed_handle)?;
-        Ok((conn, &self.path, &self.authenticator))
+    /// The connection of a write with the ledger's path, its verifier and the registration.
+    pub(crate) fn write_parts(&mut self) -> Result<WriteParts<'_, A>, LedgerError> {
+        let (conn, registration) = self.conn.get_mut().ok_or_else(closed_handle)?;
+        Ok((conn, &self.path, &self.authenticator, registration))
     }
 
     #[cfg(test)]
@@ -290,7 +290,7 @@ impl<A> SqliteLedger<A> {
 
     /// Closes the connection, which releases its lock. Every later call on the handle fails.
     pub(crate) fn close(&mut self) {
-        self.conn = None;
+        self.conn.close();
     }
 
     /// Opens the file that this handle had open, without creating one, to read a commit back.
@@ -307,7 +307,7 @@ impl<A> SqliteLedger<A> {
             conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
             Ok(())
         };
-        if self.conn.as_ref().map(release).is_none_or(|r| r.is_err()) {
+        if self.conn.get().map(release).is_none_or(|r| r.is_err()) {
             self.close();
         }
     }

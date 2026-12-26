@@ -14,8 +14,9 @@ use super::SqliteLedger;
 use crate::audit::{
     run_audit, run_full_audit_with, run_verified_chain_hashes_with, run_verified_list_receipts,
 };
+use crate::connection::LedgerConnection;
 use crate::history::RecordedDecision;
-use crate::preflight::{open_read_only_guarded, ReadCaller};
+use crate::preflight::{open_read_only_guarded, ReadCaller, UncheckedConnection};
 use crate::preflight_open::map_read_only_canonicalize_error;
 use crate::read_gate::ReadGate;
 use crate::revocations::{load_authenticated_revocations, verify_and_load_revocations};
@@ -66,15 +67,14 @@ impl SqliteLedger<NoRevocationAuthenticator> {
 
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let (conn, handle_guard) = open_read_only_guarded(&canonical, |p| {
-            Connection::open_with_flags(p, flags).map_err(LedgerError::from)
+            let conn = Connection::open_with_flags(p, flags)?;
+            Ok(UncheckedConnection::new(conn))
         })?;
         let gate = ReadGate::new(&canonical, handle_guard.device_and_inode(), source);
-        // Bind `Self` immediately so `conn` always drops before `handle_guard` on any error.
         let ledger = Self {
-            conn: Some(conn),
+            conn: LedgerConnection::new(conn.checked(), Some(handle_guard)),
             path: canonical,
             read_gate: Some(gate),
-            handle_guard: Some(handle_guard),
             authenticator: NoRevocationAuthenticator,
         };
         // The gate owns the only wait for writers.
@@ -94,7 +94,11 @@ impl<A> SqliteLedger<A> {
     pub(super) fn begin_read(&self, caller: ReadCaller) -> Result<Transaction<'_>, LedgerError> {
         let conn = self.connection()?;
         match &self.read_gate {
-            Some(gate) => gate.begin(conn, caller),
+            Some(gate) => {
+                let tx = gate.begin(conn, caller)?;
+                self.conn.registration().close_retired();
+                Ok(tx)
+            }
             None => Ok(conn.unchecked_transaction()?),
         }
     }
